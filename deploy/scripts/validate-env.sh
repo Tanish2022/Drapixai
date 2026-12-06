@@ -189,13 +189,12 @@ case "$profile" in
       DRAPIXAI_WEB_BASE_URL
       DRAPIXAI_STRIPE_BILLING_ENABLED
       DRAPIXAI_STRIPE_LIVE_MODE
-      DRAPIXAI_STRIPE_CURRENCY
-      DRAPIXAI_STRIPE_SECRET_KEY
-      DRAPIXAI_STRIPE_WEBHOOK_SECRET
-      DRAPIXAI_STRIPE_PRICE_STARTER
-      DRAPIXAI_STRIPE_PRICE_GROWTH
-      DRAPIXAI_STRIPE_PRICE_PRO
     )
+    if [[ "${DRAPIXAI_RAZORPAY_BILLING_ENABLED:-0}" == "1" ]]; then
+      require_equals DRAPIXAI_API_ENVIRONMENT "sandbox"
+      require_prefix DRAPIXAI_RAZORPAY_KEY_ID "rzp_test_"
+      required_vars+=(DRAPIXAI_RAZORPAY_ACCOUNT_ID DRAPIXAI_RAZORPAY_KEY_SECRET DRAPIXAI_RAZORPAY_WEBHOOK_SECRET DRAPIXAI_RAZORPAY_TOTAL_COUNT)
+    fi
     ;;
   web)
     required_vars=(
@@ -220,8 +219,7 @@ case "$profile" in
       DRAPIXAI_REDIS_URL
       DRAPIXAI_REDIS_PASSWORD
       DRAPIXAI_TRYON_ENGINE
-      DRAPIXAI_MODEL_DIR
-      DRAPIXAI_CATVTON_MODEL_DIR
+      DRAPIXAI_FASHN_WEIGHTS_DIR
       DRAPIXAI_GARMENT_CACHE_DIR
       DRAPIXAI_ADMIN_TOKEN
       DRAPIXAI_AI_SERVICE_TOKEN
@@ -278,14 +276,15 @@ if [[ "$profile" == "api" ]]; then
   require_min_length DRAPIXAI_ADMIN_TOTP_SECRET 16
   require_min_length DRAPIXAI_STOREFRONT_TOKEN_SECRET 32
   require_min_length DRAPIXAI_AUDIT_LOG_SECRET 32
-  require_equals DRAPIXAI_STRIPE_BILLING_ENABLED "1"
-  require_equals DRAPIXAI_STRIPE_CURRENCY "usd"
-  require_min_length DRAPIXAI_STRIPE_SECRET_KEY 32
-  require_prefix DRAPIXAI_STRIPE_WEBHOOK_SECRET "whsec_"
-  require_min_length DRAPIXAI_STRIPE_WEBHOOK_SECRET 32
-  require_stripe_price DRAPIXAI_STRIPE_PRICE_STARTER
-  require_stripe_price DRAPIXAI_STRIPE_PRICE_GROWTH
-  require_stripe_price DRAPIXAI_STRIPE_PRICE_PRO
+  if [[ "${DRAPIXAI_RAZORPAY_BILLING_ENABLED:-0}" != "1" || "$DRAPIXAI_STRIPE_BILLING_ENABLED" != "0" ]]; then
+    require_equals DRAPIXAI_STRIPE_BILLING_ENABLED "1"
+    require_equals DRAPIXAI_STRIPE_CURRENCY "usd"
+    require_min_length DRAPIXAI_STRIPE_SECRET_KEY 32
+    require_prefix DRAPIXAI_STRIPE_WEBHOOK_SECRET "whsec_"
+    require_min_length DRAPIXAI_STRIPE_WEBHOOK_SECRET 32
+    require_stripe_price DRAPIXAI_STRIPE_PRICE_STARTER
+    require_stripe_price DRAPIXAI_STRIPE_PRICE_GROWTH
+  fi
   if [[ "$DRAPIXAI_API_ENVIRONMENT" != "live" && "$DRAPIXAI_API_ENVIRONMENT" != "sandbox" ]]; then
     echo "DRAPIXAI_API_ENVIRONMENT must be live or sandbox" >&2
     exit 1
@@ -295,7 +294,7 @@ if [[ "$profile" == "api" ]]; then
     require_prefix DRAPIXAI_STRIPE_SECRET_KEY "sk_live_"
   else
     require_equals DRAPIXAI_STRIPE_LIVE_MODE "0"
-    require_prefix DRAPIXAI_STRIPE_SECRET_KEY "sk_test_"
+    if [[ "$DRAPIXAI_STRIPE_BILLING_ENABLED" == "1" ]]; then require_prefix DRAPIXAI_STRIPE_SECRET_KEY "sk_test_"; fi
   fi
   require_base64_bytes DRAPIXAI_WEBHOOK_ENCRYPTION_KEY 32
   require_equals DRAPIXAI_AWS_USE_WORKLOAD_IDENTITY "1"
@@ -339,7 +338,8 @@ PY
   require_equals DRAPIXAI_ALLOW_LOCAL_STORAGE_FALLBACK "0"
   require_equals DRAPIXAI_GARMENT_APPROVAL_REQUIRED "1"
   require_equals DRAPIXAI_SDK_PREFER_ORIGINAL_GARMENT_FOR_TRYON "0"
-  require_equals DRAPIXAI_SDK_GENERATION_SOURCE "original_verified"
+  require_equals DRAPIXAI_SDK_GENERATION_SOURCE "cache"
+  require_equals DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256 "93a662649c68b7346e192621d653a0ef3e1df6e94a66ee77ffde4af0394d8fe5"
   require_equals DRAPIXAI_AI_PRIVATE_NETWORK "1"
   require_equals DRAPIXAI_AI_MTLS_ENABLED "1"
   require_var DRAPIXAI_AI_MTLS_CERT_FILE
@@ -378,7 +378,7 @@ if [[ "$profile" == "ai" || "$profile" == "ai-reference" ]]; then
   require_min_length DRAPIXAI_REDIS_PASSWORD 32
   require_min_length DRAPIXAI_AI_SERVICE_TOKEN 32
   require_min_length DRAPIXAI_ADMIN_TOKEN 32
-  require_equals DRAPIXAI_TRYON_ENGINE "catvton"
+  require_equals DRAPIXAI_TRYON_ENGINE "fashn_vton"
   if [[ "$profile" == "ai" ]]; then
     require_equals DRAPIXAI_ENV "production"
     require_digest_pinned_release_image DRAPIXAI_AI_RELEASE_IMAGE
@@ -390,16 +390,13 @@ if [[ "$profile" == "ai" || "$profile" == "ai-reference" ]]; then
     require_pinned_pytorch_runtime_image
     require_equals DRAPIXAI_ENABLE_XFORMERS "0"
   fi
-  require_equals DRAPIXAI_CATVTON_SKIP_SAFETY_CHECK "0"
-  require_equals DRAPIXAI_CATVTON_MODEL_REVISION "2969fcf85fe62f2036605716f0b56f0b81d01d79"
-  require_equals DRAPIXAI_CATVTON_GIT_COMMIT "7818397f25613beedb3d861a34769f607cfcf3b1"
-  require_equals DRAPIXAI_CATVTON_BASE_REVISION "8a4288a76071f7280aedbdb3253bdb9e9d5d84bb"
-  require_equals DRAPIXAI_CATVTON_VAE_REVISION "31f26fdeee1355a5c34592e401dd41e45d25a493"
-  require_var DRAPIXAI_CATVTON_BASE_MODEL
-  require_var DRAPIXAI_CATVTON_VAE_MODEL
+  require_var DRAPIXAI_FASHN_WEIGHTS_DIR
+  require_equals DRAPIXAI_FASHN_NUM_TIMESTEPS "50"
+  require_equals DRAPIXAI_FASHN_GUIDANCE_SCALE "1.5"
+  require_equals DRAPIXAI_FASHN_ENABLE_POSTPROCESS "0"
   require_equals DRAPIXAI_CANDIDATE_COUNT "1"
   require_number_at_least DRAPIXAI_MIN_QUALITY_SCORE "0.95"
-  require_equals DRAPIXAI_GARMENT_CACHE_VERSION "v3-1024x1365"
+  require_equals DRAPIXAI_GARMENT_CACHE_VERSION "fashn-v15-stock-upper-v1-1024x1365"
   require_equals DRAPIXAI_GARMENT_TARGET_WIDTH "1024"
   require_equals DRAPIXAI_GARMENT_TARGET_HEIGHT "1365"
   require_equals DRAPIXAI_GARMENT_CONDITION_MAX_EDGE "1536"

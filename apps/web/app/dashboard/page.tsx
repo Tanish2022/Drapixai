@@ -8,11 +8,13 @@ import { ArrowRight, CheckCircle2, Copy, ExternalLink, KeyRound, Sparkles, Store
 import { PUBLIC_API_BASE_URL, getSdkScriptUrl } from '@/app/lib/public-env';
 import { useThemePreference } from '@/app/lib/theme-client';
 import WorkspaceHeader from '@/app/components/WorkspaceHeader';
+import CustomerId from '@/app/components/CustomerId';
 import { useWorkspaceAnchor } from '@/app/lib/use-workspace-anchor';
 import FeedbackMessage, { LoadFailure, useFeedback } from '@/app/components/FeedbackMessage';
 import { getApiErrorMessage, requestJson, userError, WebsiteError, timedFetch as fetch, copyText } from '@/app/lib/user-feedback';
 
 interface UsageData {
+  customerId?: string | null;
   email?: string | null;
   companyName?: string | null;
   planType: string;
@@ -409,7 +411,7 @@ export default function Dashboard() {
       return;
     }
 
-    setCatalogSyncStatus('Syncing upper-body catalog IDs...');
+    setCatalogSyncStatus('Syncing catalog products...');
 
     try {
       const csvText = await catalogCsvFile.text();
@@ -435,7 +437,7 @@ export default function Dashboard() {
 
       const syncedCount = Array.isArray(data?.items) ? data.items.length : 0;
       const skippedCount = Array.isArray(data?.skipped) ? data.skipped.length : 0;
-      setCatalogSyncStatus(`Synced ${syncedCount} upper-body products.${skippedCount ? ` Skipped ${skippedCount} non-upper-body rows.` : ''}`);
+      setCatalogSyncStatus(`Synced ${syncedCount} products.${skippedCount ? ` Rows skipped: ${skippedCount}.` : ''}`);
       setToast(`Catalog discovery complete. ${syncedCount} products are now available for matching.`);
       setCatalogCsvFile(null);
       await Promise.all([refreshUsage(), refreshGarments(), refreshCatalog()]);
@@ -451,7 +453,7 @@ export default function Dashboard() {
       return;
     }
 
-    setBulkGarmentStatus(`Uploading ${bulkGarmentType === 'lower' ? 'lower-body V1' : 'upper-body'} garments...`);
+    setBulkGarmentStatus(`Uploading ${bulkGarmentType === 'lower' ? 'bottoms' : 'tops'}...`);
 
     const form = new FormData();
     form.append('garment_type', bulkGarmentType);
@@ -593,7 +595,7 @@ export default function Dashboard() {
   const onboardingSteps = [
     {
       title: '1. Garment upload and validation',
-      summary: 'Upload a few clean upper-body assets first. DrapixAI validates the files so weak inputs get blocked early.',
+      summary: 'Upload a clear photo of each garment on its own so DrapixAI can check it before matching it to a product.',
       done: hasGarments,
       actionLabel: 'Upload Garments',
       actionHref: '#garment-onboarding',
@@ -857,6 +859,7 @@ export default function Dashboard() {
                 <p className={`text-sm ${mutedTextClass}`}>Workspace owner</p>
                 <p className={`text-lg font-semibold mt-1 ${strongTextClass}`}>{usage.companyName || usage.email?.split('@')[0] || 'Account owner'}</p>
                 <p className={`text-xs mt-2 break-all ${mutedTextClass}`}>{usage.email || 'Not available'}</p>
+                <div className="mt-4"><CustomerId value={usage.customerId} /></div>
               </div>
             </div>
             <div className="flex flex-wrap gap-3 mt-4">
@@ -1099,7 +1102,7 @@ export default function Dashboard() {
             ) : null}
           </div>
           <p className={`mb-4 ${mutedTextClass}`}>
-            Upper-body remains the production path. Lower-body V1 assets can be tested only when the server-side beta flag is enabled; those uploads stay review-gated before any public rollout.
+            Use approved tops for storefront previews. When the bottoms beta is enabled, you can also upload eligible bottoms for private testing and review.
           </p>
           <div id="mapping-flow" className={`mb-6 ${panelClass}`}>
             <p className={`text-sm font-medium mb-3 ${strongTextClass}`}>Confirmed mapping flow for brands</p>
@@ -1111,11 +1114,11 @@ export default function Dashboard() {
                 },
                 {
                   title: '2. Preprocessing complete',
-                  body: 'The AI service validates the image, removes weak backgrounds when needed, and normalizes the garment for upper-body try-on.',
+                  body: 'DrapixAI checks the image, cleans up the background when needed, and prepares the garment for try-on.',
                 },
                 {
                   title: '3. Try-on cache ready',
-                  body: 'A high-quality cached try-on asset is generated during onboarding, currently at v3-1024x1365, so shopper requests stay fast.',
+                  body: 'A high-quality cached try-on asset is generated during onboarding, at 1024 × 1365 pixels, so shopper requests stay fast.',
                 },
                 {
                   title: '4. Approved or rejected',
@@ -1134,16 +1137,16 @@ export default function Dashboard() {
             </div>
           </div>
           <div className={`mb-6 ${panelClass}`}>
-            <p className={`text-sm font-medium mb-3 ${strongTextClass}`}>Launch garment standard</p>
+            <p className={`text-sm font-medium mb-3 ${strongTextClass}`}>Garment photo requirements</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
               <div>
                 <p className={`mb-2 font-medium ${strongTextClass}`}>Use these</p>
                 <ul className={`space-y-2 ${mutedTextClass}`}>
                   <li>Garment-only product image</li>
                   <li>Plain, white, or transparent background</li>
-                  <li>One centered upper-body item per file</li>
+                  <li>One centered garment per file, with every edge visible</li>
                   <li>Sharp image, at least 512x512</li>
-                  <li>Front-facing shirts, tees, tops, blouses, short kurtis</li>
+                  <li>A front view that shows the neckline and sleeves of a top, or the waistband and hem of a bottom</li>
                 </ul>
               </div>
               <div>
@@ -1151,7 +1154,7 @@ export default function Dashboard() {
                 <ul className={`space-y-2 ${mutedTextClass}`}>
                   <li>Photos with a person wearing the garment</li>
                   <li>Visible face, arms, hands, legs, or torso in the garment file</li>
-                  <li>Long full-body garments cropped with pants or feet visible</li>
+                  <li>Images with a cropped hem or another garment in the frame</li>
                   <li>Busy lifestyle shots, mannequins, or multi-product layouts</li>
                   <li>Dark, blurry, or heavily shadowed catalog images</li>
                 </ul>
@@ -1176,8 +1179,8 @@ export default function Dashboard() {
                 onChange={(e) => setBulkGarmentType(e.target.value === 'lower' ? 'lower' : 'upper')}
                 className={`${inputClass} mt-3 w-full`}
               >
-                <option value="upper">Upper-body production</option>
-                <option value="lower">Lower-body V1 beta</option>
+                <option value="upper">Tops</option>
+                <option value="lower">Bottoms (private beta)</option>
               </select>
               {bulkGarmentFiles.length ? (
                 <p className={`text-xs mt-2 ${mutedTextClass}`}>
@@ -1219,7 +1222,7 @@ export default function Dashboard() {
                     const url = URL.createObjectURL(blob);
                     const anchor = document.createElement('a');
                     anchor.href = url;
-                    anchor.download = 'drapixai-upper-body-template.csv';
+                    anchor.download = 'drapixai-catalog-template.csv';
                     anchor.click();
                     URL.revokeObjectURL(url);
                   }}
@@ -1273,8 +1276,8 @@ export default function Dashboard() {
                 onChange={(e) => setGarmentUploadType(e.target.value === 'lower' ? 'lower' : 'upper')}
                 className={inputClass}
               >
-                <option value="upper">Upper-body production</option>
-                <option value="lower">Lower-body V1 beta</option>
+                <option value="upper">Tops</option>
+                <option value="lower">Bottoms (private beta)</option>
               </select>
               <input aria-label="Garment photo"
                 type="file"
@@ -1312,10 +1315,10 @@ export default function Dashboard() {
                   }
                   const warningSuffix =
                     Array.isArray(data?.warnings) && data.warnings.length
-                      ? ' This category is still beta, so review the preview carefully before using it live.'
+                      ? ' Review the preparation warnings before using this garment in a preview.'
                       : '';
                   setGarmentStatus(
-                    `Uploaded ${data?.displayName || data?.garmentId || 'garment'} as ${data?.category || garmentUploadCategory || 'an upper-body garment'} and refreshed suggestions.${warningSuffix}`
+                    `Uploaded ${data?.displayName || data?.garmentId || 'garment'} as ${data?.category || garmentUploadCategory || (garmentUploadType === 'lower' ? 'a bottom' : 'a top')} and refreshed suggestions.${warningSuffix}`
                   );
                   setToast('Garment uploaded successfully.');
                   setGarmentUploadId('');
@@ -1499,7 +1502,7 @@ export default function Dashboard() {
             </Link>
           </div>
           <p className={`mb-4 ${mutedTextClass}`}>
-            Upper-body garments only. You can embed the launcher on a single product page or auto-attach it across eligible product cards in your storefront.
+            This example uses approved tops. Embed the launcher on a single product page or attach it to eligible product cards across your storefront.
           </p>
           <pre tabIndex={0} aria-label="Storefront integration example" className={`p-4 rounded-lg overflow-x-auto text-sm ${themePreference === 'light' ? 'bg-slate-950 text-slate-100 border border-slate-800' : 'bg-white/5 border border-white/10'}`}>
 {`<script src="${getSdkScriptUrl()}"></script>

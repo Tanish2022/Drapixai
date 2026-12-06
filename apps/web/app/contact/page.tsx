@@ -17,7 +17,8 @@ export default function ContactPage() {
           heading: 'General Support',
           body: [
             <>For support, account access and general enquiries, email <a href={`mailto:${BUSINESS_DETAILS.email}`} className="font-semibold underline">{BUSINESS_DETAILS.email}</a> or call <a href={BUSINESS_DETAILS.phoneHref} className="font-semibold underline">{BUSINESS_DETAILS.phone}</a>.</>,
-            'For an account-specific issue, include only the account email or product reference needed to investigate. Do not attach shopper photos or identity documents unless a proportionate, secure process has been agreed.',
+            'For account or billing help, include the Customer ID shown on your dashboard or in Settings. If you cannot sign in, use your account email. For a product issue, include the product reference.',
+            'Do not attach shopper photos or identity documents unless a proportionate, secure process has been agreed.',
           ],
         },
         {

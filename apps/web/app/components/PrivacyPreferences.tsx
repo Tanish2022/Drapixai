@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import {
-  clearAnalyticsIdentifier, PRIVACY_CHANGE_EVENT, readPrivacyPreferences, savePrivacyPreferences,
+  clearAnalyticsIdentifier, readPrivacyPreferences, savePrivacyPreferences, subscribeToPrivacyChanges,
 } from '@/app/lib/privacy-preferences';
 
 const choiceClass = 'min-h-11 border border-[#183f32] bg-white px-4 py-2 text-sm font-semibold text-[#183f32] hover:bg-[#edf3ee]';
@@ -30,13 +30,16 @@ export default function PrivacyPreferences() {
       setVisible(!preferences);
     };
     sync();
-    window.addEventListener('storage', sync);
-    window.addEventListener(PRIVACY_CHANGE_EVENT, sync);
-    return () => {
-      window.removeEventListener('storage', sync);
-      window.removeEventListener(PRIVACY_CHANGE_EVENT, sync);
-    };
+    return subscribeToPrivacyChanges(sync);
   }, []);
+
+  const openPreferences = () => {
+    setAnalytics(readPrivacyPreferences()?.analytics === true);
+    setCustomize(true);
+    setVisible(true);
+    setStatus('');
+    setOpenRequest((request) => request + 1);
+  };
 
   const save = (allowAnalytics: boolean) => {
     const saved = savePrivacyPreferences(allowAnalytics);
@@ -47,11 +50,7 @@ export default function PrivacyPreferences() {
   };
 
   return <>
-    <button ref={triggerRef} type="button" onClick={() => {
-      setAnalytics(readPrivacyPreferences()?.analytics === true);
-      setCustomize(true); setVisible(true); setStatus('');
-      setOpenRequest((request) => request + 1);
-    }} className="relative mx-5 my-3 inline-flex min-h-11 items-center border border-[#183f32] bg-[#fbfcf9] px-3 py-2 text-sm font-semibold text-[#183f32] shadow-sm sm:fixed sm:bottom-3 sm:left-3 sm:z-[60] sm:m-0">
+    <button ref={triggerRef} type="button" onClick={openPreferences} className="relative mx-5 my-3 inline-flex min-h-11 items-center border border-[#183f32] bg-[#fbfcf9] px-3 py-2 text-sm font-semibold text-[#183f32] shadow-sm sm:fixed sm:bottom-3 sm:left-3 sm:z-[60] sm:m-0">
       Cookie preferences
     </button>
     {visible ? <section aria-labelledby="privacy-preferences-heading" className="relative z-[80] border-b border-[#183f32] bg-[#fbfcf9] p-5 text-[#172019] sm:px-8 lg:px-12">

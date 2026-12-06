@@ -30,6 +30,16 @@ class TryOnResult:
 class TryOnEngine(ABC):
     name: str
 
+    def check_output_safety(self, image: Image.Image) -> bool | None:
+        """Return True for blocked, False for cleared, or None when unavailable."""
+        return None
+
+    def render_identity(
+        self, garment_type: str | None, *, inference_steps: int | None = None, guidance_scale: float | None = None
+    ) -> dict:
+        """Return the verified identity of the model that rendered the garment."""
+        raise NotImplementedError
+
     @abstractmethod
     def load(self) -> None:
         """Load model weights and supporting processors."""
@@ -68,8 +78,13 @@ class TryOnEngine(ABC):
         batch_types = list(garment_types) if garment_types is not None else [None] * count
         if not (len(batch_masks) == len(batch_seeds) == len(batch_types) == count):
             raise ValueError("BATCH_INPUT_LENGTH_MISMATCH")
-        return [
-            self.generate(
+        images = []
+        safety_flags = []
+        generation_masks = []
+        for person, garment, mask, seed, garment_type in zip(
+            persons, garments, batch_masks, batch_seeds, batch_types
+        ):
+            image = self.generate(
                 person,
                 garment,
                 mask,
@@ -78,11 +93,9 @@ class TryOnEngine(ABC):
                 seed=seed,
                 garment_type=garment_type,
             )
-            for person, garment, mask, seed, garment_type in zip(
-                persons,
-                garments,
-                batch_masks,
-                batch_seeds,
-                batch_types,
-            )
-        ]
+            images.append(image)
+            safety_flags.append(getattr(self, "last_safety_blocked", None))
+            generation_masks.append(getattr(self, "last_generation_mask", None))
+        self.last_safety_blocked_flags = safety_flags
+        self.last_generation_masks = generation_masks
+        return images

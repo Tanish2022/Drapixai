@@ -16,6 +16,14 @@ class TryOnTerminalFailure(RuntimeError):
     """The worker is already failed or a completed result is unusable."""
 
 
+class TryOnSafetyRejected(TryOnTerminalFailure):
+    """The worker withheld a blocked render before releasing image bytes."""
+
+
+class TryOnSafetyUnavailable(TryOnTerminalFailure):
+    """The worker could not establish a valid output safety decision."""
+
+
 class AdmissionProtocolMiddleware:
     def __init__(self, app):
         self.app = app

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import errno
 import os
 import tempfile
 import time
@@ -17,6 +18,29 @@ from drapixai_ai.services.transient_spool import (
     run_transient_cleanup_loop,
 )
 from drapixai_ai.services import transient_spool
+
+
+def verify_write_failure_cleanup(directory: Path) -> None:
+    # Model a full mount after the writer has already created and written its file.
+    with patch.object(transient_spool.os, "fsync", side_effect=OSError(errno.ENOSPC, "Spool full")):
+        try:
+            write_transient_bytes(b"unfinished synthetic input")
+        except OSError as error:
+            assert error.errno == errno.ENOSPC
+        else:
+            raise AssertionError("Spool write failure was ignored")
+    assert not list(directory.glob("*.bin")), "Incomplete input survived a failed write"
+
+    with patch.object(transient_spool.secrets, "token_hex", return_value="a" * 48):
+        existing = write_transient_bytes(b"first writer")
+        try:
+            write_transient_bytes(b"second writer")
+        except FileExistsError:
+            pass
+        else:
+            raise AssertionError("Spool reference was reused")
+        assert read_transient_bytes(existing) == b"first writer"
+        assert delete_transient(existing)
 
 
 async def verify_idle_cleanup() -> None:
@@ -120,6 +144,7 @@ def main() -> None:
             assert read_transient_bytes(reference) == b"private-image-bytes"
             assert delete_transient(reference) is True
             assert delete_transient(reference) is False
+            verify_write_failure_cleanup(Path(temporary_dir))
 
             try:
                 read_transient_bytes("spool:../../outside")

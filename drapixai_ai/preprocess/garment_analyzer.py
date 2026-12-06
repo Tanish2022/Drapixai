@@ -29,8 +29,8 @@ def isolate_garment(image: Image.Image) -> Image.Image:
     """Return an RGBA garment cutout with transparent background.
 
     Production inputs often arrive as product photos on white/gray backgrounds.
-    CatVTON behaves better when the garment is isolated before being fitted to
-    the condition canvas. Prefer rembg when present; otherwise use a conservative
+    Isolate the garment before fitting it to the condition canvas. Prefer
+    rembg when present; otherwise use a conservative
     corner-color matte so deployment still works without an ONNX session.
     """
 

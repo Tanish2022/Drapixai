@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 Usage:
-  bash deploy/staging/verify-release-images.sh <cpu|edge|ai> [deploy/staging/.images.env] [40-character-commit]
+  bash deploy/staging/verify-release-images.sh <cpu|edge|ai|fashn-ai|fashn-edge> [deploy/staging/.images.env] [40-character-commit]
 
 Proves that running staging application containers use the exact sha256-pinned
 release images and OCI revision label from the approved release artifact record.
@@ -14,7 +14,7 @@ EOF
 
 [[ $# -ge 1 && $# -le 3 ]] || usage
 role="$1"
-[[ "$role" == "cpu" || "$role" == "edge" || "$role" == "ai" ]] || usage
+case "$role" in cpu|edge|ai|fashn-ai|fashn-edge) ;; *) usage ;; esac
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 images_env="${2:-$repo_root/deploy/staging/.images.env}"
 [[ -f "$images_env" ]] || { echo "Missing staging images env file: $images_env" >&2; exit 2; }
@@ -47,6 +47,18 @@ case "$role" in
     services=(ai-api ai-worker)
     variables=(DRAPIXAI_AI_RELEASE_IMAGE DRAPIXAI_AI_RELEASE_IMAGE)
     ;;
+  fashn-ai)
+    compose_args=(--env-file "$images_env" -f "$repo_root/deploy/staging/docker-compose.ai.yml"
+      -f "$repo_root/deploy/staging/docker-compose.workstation-cache.yml" -f "$repo_root/deploy/staging/docker-compose.fashn-upper-ai.yml")
+    services=(ai-api ai-worker redis)
+    variables=(DRAPIXAI_FASHN_RELEASE_IMAGE DRAPIXAI_FASHN_RELEASE_IMAGE DRAPIXAI_REDIS_IMAGE)
+    ;;
+  fashn-edge)
+    compose_args=(--env-file "$images_env" -f "$repo_root/deploy/staging/docker-compose.edge.yml"
+      -f "$repo_root/deploy/staging/docker-compose.neon-cpu.yml" -f "$repo_root/deploy/staging/docker-compose.fashn-upper-edge.yml")
+    services=(api web redis)
+    variables=(DRAPIXAI_API_RELEASE_IMAGE DRAPIXAI_WEB_RELEASE_IMAGE DRAPIXAI_REDIS_IMAGE)
+    ;;
 esac
 
 service_identities=""
@@ -69,7 +81,7 @@ for index in "${!services[@]}"; do
     exit 1
   }
   revision_source="$actual_image"
-  if [[ "$role" == cpu ]]; then
+  if [[ "$role" == cpu || "$role" == fashn-* ]]; then
     expected_id="$(docker image inspect --format '{{.Id}}' "$expected_image")"
     running_id="$(docker inspect --format '{{.Image}}' "$container_id")"
     [[ "$running_id" =~ ^sha256:[a-f0-9]{64}$ && "$expected_id" == "$running_id" && "$(docker inspect --format '{{.State.Running}}' "$container_id")" == true ]] || {
@@ -95,7 +107,7 @@ for index in "${!services[@]}"; do
   # so they can safely form the versioned JSON evidence without shell escaping.
   [[ -z "$service_identities" ]] || service_identities+=","
   identity="\"image\":\"$actual_image\",\"revision\":\"$revision\""
-  if [[ "$role" == cpu ]]; then identity+=",\"image_id\":\"$running_id\""; fi
+  if [[ "$role" == cpu || "$role" == fashn-* ]]; then identity+=",\"image_id\":\"$running_id\""; fi
   service_identities+="\"$service\":{$identity}"
 done
 

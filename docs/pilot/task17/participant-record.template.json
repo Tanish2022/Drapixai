@@ -1,0 +1,62 @@
+{
+  "template_version": "2026-10-29",
+  "document_kind": "blank_planning_template_not_runtime_authorization",
+  "state": "DRAFT",
+  "pilot_id": null,
+  "restricted_merchant_record_ref": null,
+  "approved_store_domain": null,
+  "platform": null,
+  "participant_manifest_ref": null,
+  "asset_rights_manifest_ref": null,
+  "account_assent_evidence_ref": null,
+  "agreement_and_dpa_ref": null,
+  "retention_schedule_ref": null,
+  "outreach_authorization_ref": null,
+  "scope": {
+    "purpose_and_private_audience": null,
+    "approved_product_refs": [],
+    "start_utc": null,
+    "end_utc": null,
+    "support_windows_and_contacts_ref": null,
+    "accepted_result_allowance": null,
+    "total_attempt_limit": null,
+    "request_rate_limit": null,
+    "certified_concurrency_cap": null,
+    "cost_cap_and_currency": null,
+    "acceptance_thresholds_ref": null,
+    "offer_and_approved_benefits_ref": null
+  },
+  "release": {
+    "commit": null,
+    "api_image_digest": null,
+    "web_image_digest": null,
+    "ai_image_digest": null,
+    "standard_profile_sha256": null,
+    "deployment_and_security_evidence_ref": null,
+    "quality_and_capacity_evidence_ref": null,
+    "privacy_and_operations_evidence_ref": null,
+    "no_charge_and_cap_enforcement_evidence_ref": null
+  },
+  "approvals": {
+    "business_sponsor": { "status": "PENDING", "signed_evidence_ref": null },
+    "merchant_authority": { "status": "PENDING", "signed_evidence_ref": null },
+    "qualified_legal_privacy": { "status": "PENDING", "signed_evidence_ref": null },
+    "independent_security": { "status": "PENDING", "signed_evidence_ref": null },
+    "technical_and_visual": { "status": "PENDING", "signed_evidence_ref": null },
+    "support_and_retention": { "status": "PENDING", "signed_evidence_ref": null }
+  },
+  "recording_authorized": false,
+  "public_attribution_authorized": false,
+  "private_activation_authorized": false,
+  "live_storefront_authorized": false,
+  "automatic_paid_conversion_authorized": false,
+  "attempt_records_ref": null,
+  "feedback_and_issue_records_ref": null,
+  "offboarding_evidence_ref": null,
+  "exit": {
+    "decision": "PENDING",
+    "results_and_risks_ref": null,
+    "signed_review_ref": null,
+    "founder_exact_release_go_live_ref": null
+  }
+}

@@ -1,5 +1,7 @@
 # Standard CatVTON RC1
 
+Historical record of the retired engine. The current [Standard release profile](../../deploy/release/standard-fashn-v15-upper-v1.env) selects stock FASHN v1.5. Results below belong to the original release.
+
 ## Scope
 
 This release candidate freezes DrapixAI's proven upper-body path. It does not

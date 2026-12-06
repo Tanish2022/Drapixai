@@ -13,24 +13,18 @@ def _apply_gpu_preset() -> None:
     mapping = {
         "4060": {
             "DRAPIXAI_INPUT_MAX_SIDE": "448",
-            "DRAPIXAI_INFERENCE_STEPS": "22",
-            "DRAPIXAI_GUIDANCE_SCALE": "2.5",
             "DRAPIXAI_LOW_VRAM": "1",
             "DRAPIXAI_OPENPOSE_DEVICE": "cpu",
             "DRAPIXAI_PRELOAD_MODEL": "0",
         },
         "a10": {
             "DRAPIXAI_INPUT_MAX_SIDE": "512",
-            "DRAPIXAI_INFERENCE_STEPS": "22",
-            "DRAPIXAI_GUIDANCE_SCALE": "2.5",
             "DRAPIXAI_JOB_TIMEOUT": "1200",
             "DRAPIXAI_MAX_WAIT": "180",
             "DRAPIXAI_PRELOAD_MODEL": "1",
         },
         "a100": {
             "DRAPIXAI_INPUT_MAX_SIDE": "640",
-            "DRAPIXAI_INFERENCE_STEPS": "22",
-            "DRAPIXAI_GUIDANCE_SCALE": "2.5",
             "DRAPIXAI_JOB_TIMEOUT": "1800",
             "DRAPIXAI_MAX_WAIT": "300",
             "DRAPIXAI_LOW_VRAM": "0",
@@ -39,8 +33,6 @@ def _apply_gpu_preset() -> None:
         },
         "runpod-a100": {
             "DRAPIXAI_INPUT_MAX_SIDE": "640",
-            "DRAPIXAI_INFERENCE_STEPS": "22",
-            "DRAPIXAI_GUIDANCE_SCALE": "2.5",
             "DRAPIXAI_JOB_TIMEOUT": "1800",
             "DRAPIXAI_MAX_WAIT": "300",
             "DRAPIXAI_LOW_VRAM": "0",
@@ -60,8 +52,6 @@ def _apply_gpu_preset() -> None:
         },
         "t4": {
             "DRAPIXAI_INPUT_MAX_SIDE": "512",
-            "DRAPIXAI_INFERENCE_STEPS": "22",
-            "DRAPIXAI_GUIDANCE_SCALE": "2.5",
             "DRAPIXAI_PRELOAD_MODEL": "0",
         },
     }
@@ -84,39 +74,7 @@ class Settings:
         "DRAPIXAI_LOWER_BODY_QUEUE_NAME", "drapixai_lower_tryon"
     )
     worker_role: str = os.getenv("DRAPIXAI_WORKER_ROLE", "upper")
-    model_dir: str = os.getenv("DRAPIXAI_MODEL_DIR", "models/catvton")
-    tryon_engine: str = os.getenv("DRAPIXAI_TRYON_ENGINE", "catvton")
-    catvton_model_dir: str = os.getenv("DRAPIXAI_CATVTON_MODEL_DIR", "models/catvton")
-    catvton_repo_id: str = os.getenv("DRAPIXAI_CATVTON_REPO_ID", "zhengchong/CatVTON")
-    catvton_model_revision: str = os.getenv(
-        "DRAPIXAI_CATVTON_MODEL_REVISION",
-        "2969fcf85fe62f2036605716f0b56f0b81d01d79",
-    )
-    catvton_base_model: str = os.getenv("DRAPIXAI_CATVTON_BASE_MODEL", "runwayml/stable-diffusion-inpainting")
-    catvton_base_revision: str = os.getenv(
-        "DRAPIXAI_CATVTON_BASE_REVISION",
-        "8a4288a76071f7280aedbdb3253bdb9e9d5d84bb",
-    )
-    catvton_vae_model: str = os.getenv("DRAPIXAI_CATVTON_VAE_MODEL", "stabilityai/sd-vae-ft-mse")
-    catvton_vae_revision: str = os.getenv(
-        "DRAPIXAI_CATVTON_VAE_REVISION",
-        "31f26fdeee1355a5c34592e401dd41e45d25a493",
-    )
-    catvton_attn_version: str = os.getenv("DRAPIXAI_CATVTON_ATTN_VERSION", "mix")
-    catvton_mixed_precision: str = os.getenv("DRAPIXAI_CATVTON_MIXED_PRECISION", "bf16")
-    catvton_width: int = int(os.getenv("DRAPIXAI_CATVTON_WIDTH", "768"))
-    catvton_height: int = int(os.getenv("DRAPIXAI_CATVTON_HEIGHT", "1024"))
-    catvton_mask_blur: int = int(os.getenv("DRAPIXAI_CATVTON_MASK_BLUR", "9"))
-    catvton_mask_source: str = os.getenv("DRAPIXAI_CATVTON_MASK_SOURCE", "automasker")
-    catvton_skip_safety_check: bool = os.getenv("DRAPIXAI_CATVTON_SKIP_SAFETY_CHECK", "0") == "1"
-    catvton_preserve_untucked_hem: bool = os.getenv("DRAPIXAI_CATVTON_PRESERVE_UNTUCKED_HEM", "1") == "1"
-    catvton_hem_extension_ratio: float = float(os.getenv("DRAPIXAI_CATVTON_HEM_EXTENSION_RATIO", "0.84"))
-    catvton_upper_hem_max_ratio: float = float(os.getenv("DRAPIXAI_CATVTON_UPPER_HEM_MAX_RATIO", "0.78"))
-    catvton_upper_hem_side_lift_ratio: float = float(os.getenv("DRAPIXAI_CATVTON_UPPER_HEM_SIDE_LIFT_RATIO", "0.032"))
-    catvton_preserve_long_sleeves: bool = os.getenv("DRAPIXAI_CATVTON_PRESERVE_LONG_SLEEVES", "1") == "1"
-    catvton_long_sleeve_wrist_ratio: float = float(os.getenv("DRAPIXAI_CATVTON_LONG_SLEEVE_WRIST_RATIO", "0.755"))
-    catvton_folded_cuff_wrist_ratio: float = float(os.getenv("DRAPIXAI_CATVTON_FOLDED_CUFF_WRIST_RATIO", "0.715"))
-    catvton_rolled_sleeve_wrist_ratio: float = float(os.getenv("DRAPIXAI_CATVTON_ROLLED_SLEEVE_WRIST_RATIO", "0.640"))
+    tryon_engine: str = os.getenv("DRAPIXAI_TRYON_ENGINE", "fashn_vton")
     enable_garment_color_fix: bool = os.getenv("DRAPIXAI_ENABLE_GARMENT_COLOR_FIX", "1") == "1"
     garment_color_fix_strength: float = float(os.getenv("DRAPIXAI_GARMENT_COLOR_FIX_STRENGTH", "0.94"))
     garment_color_fix_edge_guard: bool = os.getenv("DRAPIXAI_GARMENT_COLOR_FIX_EDGE_GUARD", "1") == "1"
@@ -160,14 +118,10 @@ class Settings:
     request_max_bytes: int = int(os.getenv("DRAPIXAI_REQUEST_MAX_BYTES", "10485760"))
     request_max_pixels: int = int(os.getenv("DRAPIXAI_REQUEST_MAX_PIXELS", "40000000"))
     output_format: str = os.getenv("DRAPIXAI_OUTPUT_FORMAT", "png")
-    inference_steps: int = int(os.getenv("DRAPIXAI_INFERENCE_STEPS", "28"))
-    guidance_scale: float = float(os.getenv("DRAPIXAI_GUIDANCE_SCALE", "2.5"))
+    inference_steps: int = int(os.getenv("DRAPIXAI_INFERENCE_STEPS", os.getenv("DRAPIXAI_FASHN_NUM_TIMESTEPS", "50")))
+    guidance_scale: float = float(os.getenv("DRAPIXAI_GUIDANCE_SCALE", os.getenv("DRAPIXAI_FASHN_GUIDANCE_SCALE", "1.5")))
     input_max_side: int = int(os.getenv("DRAPIXAI_INPUT_MAX_SIDE", "512"))
 
-    enable_xformers: bool = os.getenv("DRAPIXAI_ENABLE_XFORMERS", "1") == "1"
-    enable_tf32: bool = os.getenv("DRAPIXAI_ENABLE_TF32", "1") == "1"
-    enable_cpu_offload: bool = os.getenv("DRAPIXAI_ENABLE_CPU_OFFLOAD", "0") == "1"
-    enable_vae_tiling: bool = os.getenv("DRAPIXAI_ENABLE_VAE_TILING", "1") == "1"
     low_vram_mode: bool = os.getenv("DRAPIXAI_LOW_VRAM", "0") == "1"
     preload_model_on_start: bool = os.getenv("DRAPIXAI_PRELOAD_MODEL", "0") == "1"
 
@@ -177,7 +131,7 @@ class Settings:
     upper_body_edge_ratio: float = float(os.getenv("DRAPIXAI_UPPER_BODY_EDGE_RATIO", "0.7"))
     upper_body_reject_edge_ratio: bool = os.getenv("DRAPIXAI_UPPER_BODY_REJECT_EDGE_RATIO", "0") == "1"
     enable_lower_body: bool = os.getenv("DRAPIXAI_ENABLE_LOWER_BODY", "0") == "1"
-    lower_body_engine: str = os.getenv("DRAPIXAI_LOWER_BODY_ENGINE", "catvton")
+    lower_body_engine: str = os.getenv("DRAPIXAI_LOWER_BODY_ENGINE", "fashn_vton")
     fashn_weights_dir: str = os.getenv(
         "DRAPIXAI_FASHN_WEIGHTS_DIR", "models/fashn-vton-1.5"
     )
@@ -228,7 +182,7 @@ class Settings:
     garment_cache_ttl_seconds: int = int(os.getenv("DRAPIXAI_GARMENT_CACHE_TTL", "7776000"))  # 90 days
     garment_cache_purge_interval_seconds: int = int(os.getenv("DRAPIXAI_GARMENT_CACHE_PURGE_INTERVAL_SECONDS", "21600"))
     garment_cache_purge_limit: int = int(os.getenv("DRAPIXAI_GARMENT_CACHE_PURGE_LIMIT", "1000"))
-    garment_cache_version: str = os.getenv("DRAPIXAI_GARMENT_CACHE_VERSION", "v3-1024x1365")
+    garment_cache_version: str = os.getenv("DRAPIXAI_GARMENT_CACHE_VERSION", "fashn-v15-stock-upper-v1-1024x1365")
     admin_token: str = os.getenv("DRAPIXAI_ADMIN_TOKEN", "")
     ai_service_token: str = os.getenv("DRAPIXAI_AI_SERVICE_TOKEN", "")
     garment_cache_backend: str = os.getenv("DRAPIXAI_GARMENT_CACHE_BACKEND", "local")

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { signOut, useSession } from 'next-auth/react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { trialAvailability, trialDetailsUrl, trialPrice } from '@/app/lib/trial-offer';
 import BrandLogo from '@/app/components/BrandLogo';
 import MarketingFooter from '@/app/components/MarketingFooter';
@@ -34,22 +34,72 @@ const supportedDetails = [
   'Folded cuffs',
   'Checks and prints',
   'Logos and embroidery',
-  'Short kurtis',
+  'Waistbands and hems',
   'Complex sleeves',
   'Dark and white garments',
   'Low-contrast fabrics',
 ];
 
-function PhonePhotoLegend({ labels }: { labels: string[] }) {
+const blouseDetails = [
+  { label: 'Face + pose', side: 'left', position: 'top-[11%] right-[61%]' },
+  { label: 'Collar', side: 'left', position: 'top-[18%] right-[51%]' },
+  { label: 'Teal tone', side: 'right', position: 'top-[29%] left-[59%]' },
+  { label: 'Sleeve length', side: 'left', position: 'top-[40%] right-[62%]' },
+  { label: 'Fabric detail', side: 'right', position: 'top-[35%] left-[61%]' },
+  { label: 'Curved hem', side: 'right', position: 'top-[48%] left-[54%]' },
+] as const;
+
+const shirtDetails = [
+  { label: 'Face + pose', side: 'left', position: 'top-[16%] right-[61%]' },
+  { label: 'Collar', side: 'left', position: 'top-[26%] right-[53%]' },
+  { label: 'Green tone', side: 'right', position: 'top-[36%] left-[60%]' },
+  { label: 'Cuff shape', side: 'left', position: 'top-[68%] right-[72%]' },
+  { label: 'Fabric detail', side: 'right', position: 'top-[48%] left-[57%]' },
+  { label: 'Hemline', side: 'right', position: 'top-[77%] left-[55%]' },
+] as const;
+
+type SkuPhotoProps = {
+  sku: string;
+  details: readonly { label: string; side: 'left' | 'right'; position: string }[];
+  children: ReactNode;
+  className?: string;
+};
+
+function SkuPhoto({ sku, details, children, className = '' }: SkuPhotoProps) {
   return (
-    <ol className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 min-[560px]:hidden">
-      {labels.map((label, index) => (
-        <li key={label} className="flex items-baseline gap-1.5">
-          <span className="font-mono font-bold text-[#31725b]">{String(index + 1).padStart(2, '0')}</span>
-          {label}
-        </li>
-      ))}
-    </ol>
+    <figure className={`@container mx-auto w-full max-w-[583px] ${className}`}>
+      <div className="relative overflow-hidden border border-black/10 bg-[#dde3de]">
+        {children}
+        <div className="absolute left-3 top-3 border border-black/10 bg-white/95 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-[#183f32] shadow-sm">SKU {sku}</div>
+        {details.map(({ label, side, position }, index) => {
+          const number = String(index + 1).padStart(2, '0');
+          const fromLeft = side === 'left';
+          return (
+            <div key={label} aria-hidden="true" className={`absolute flex h-0 items-center ${position} ${fromLeft ? 'left-2' : 'right-2 flex-row-reverse'}`}>
+              <span className="hidden w-28 max-w-[calc(100%_-_1rem)] shrink-0 items-center gap-2 whitespace-nowrap border border-black/10 bg-white/95 px-2 py-1.5 text-xs font-semibold text-[#344038] shadow-sm @min-[26rem]:flex">
+                <span className="font-mono text-[#31725b]">{number}</span>{label}
+              </span>
+              <span className="hidden h-px grow bg-[#183f32]/60 @min-[26rem]:block" />
+              <span className={`absolute flex size-6 items-center justify-center rounded-full border border-white bg-[#183f32] font-mono text-[10px] font-bold text-white shadow-sm @min-[26rem]:size-7 ${fromLeft ? 'right-0 translate-x-1/2' : 'left-0 -translate-x-1/2'}`}>{number}</span>
+            </div>
+          );
+        })}
+        <div className="absolute bottom-3 right-3 inline-flex items-center gap-2 border border-white/80 bg-[#183f32]/95 px-3 py-2 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm sm:bottom-4 sm:right-4 sm:px-4 sm:text-xs">
+          <BadgeCheck aria-hidden="true" className="h-4 w-4" /> DrapixAI Ready
+        </div>
+      </div>
+      <figcaption className="border border-t-0 border-black/10 bg-white px-4 py-3 text-xs font-semibold text-[#344038]">
+        <span className="block text-[10px] font-bold uppercase tracking-wide text-[#2b654f]">Illustrative SKU review and readiness badge</span>
+        <ol className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 @min-[26rem]:sr-only">
+          {details.map(({ label }, index) => (
+            <li key={label} className="flex items-baseline gap-1.5">
+              <span className="font-mono font-bold text-[#31725b]">{String(index + 1).padStart(2, '0')}</span>
+              {label}
+            </li>
+          ))}
+        </ol>
+      </figcaption>
+    </figure>
   );
 }
 
@@ -130,7 +180,7 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-[#f7f8f5] text-[#172019]">
-      <header className="sticky top-0 z-50 border-b border-black/10 bg-[#fbfcf9]/95 backdrop-blur-xl">
+      <header className="sticky top-0 z-50 border-b border-black/10 bg-[#fbfcf9]">
         <div className="mx-auto flex h-20 max-w-[1440px] items-center justify-between px-5 sm:px-8 lg:px-12">
           <Link href="/" className="flex items-center" aria-label="DrapixAI home">
             <BrandLogo />
@@ -222,7 +272,7 @@ export default function Home() {
                 DrapixAI virtual try-on
               </h1>
               <p className="mt-7 max-w-[570px] text-lg leading-8 text-[#3f4a42] sm:text-xl">
-                Offer shoppers an AI-generated preview of an upper-body garment. Start with one product, compare the details and review the result before publishing.
+                DrapixAI is developing virtual try-on for tops, bottoms and one-piece garments. Start with a top in the demo and compare the preview with your original product.
               </p>
               <div className="mt-9 flex flex-col gap-3 sm:flex-row">
                 <Link href={showDashboardCta ? '/dashboard' : trialDetailsUrl} className="inline-flex h-14 items-center justify-center gap-2 bg-[#183f32] px-7 py-4 font-semibold text-white hover:bg-[#245a48]">
@@ -240,45 +290,14 @@ export default function Home() {
               </div>
 
             </div>
-            <figure className="mx-auto w-full max-w-[583px]">
-              <div className="relative overflow-hidden border border-black/10 bg-[#dde3de]">
-                <Image src="/hero-female-tryon-v2.png" alt="Woman wearing a teal blouse in an illustrative virtual try-on sample" width={583} height={777} sizes="(max-width: 768px) 100vw, (max-width: 1200px) 48vw, 42vw" className="h-auto w-full" priority />
-                <div className="absolute left-3 top-3 border border-black/10 bg-white/95 px-3 py-2 text-[10px] font-bold uppercase tracking-wide text-[#183f32] shadow-sm backdrop-blur-sm sm:left-4 sm:top-4 sm:text-[11px]">SKU SH-2071 · sample</div>
-                {[
-                  ['01', 'left-[59%] top-[11%]'],
-                  ['02', 'left-[49%] top-[18%]'],
-                  ['03', 'left-[59%] top-[29%]'],
-                  ['04', 'left-[38%] top-[40%]'],
-                  ['05', 'left-[48%] top-[35%]'],
-                  ['06', 'left-[54%] top-[48%]'],
-                ].map(([number, position]) => (
-                  <span key={number} aria-hidden="true" className={`absolute ${position} flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white bg-[#183f32] text-[10px] font-bold text-white shadow-md sm:h-8 sm:w-8`}>{number}</span>
-                ))}
-                <div className="absolute left-2 top-[21%] hidden w-[28%] flex-col gap-3 min-[560px]:flex">
-                  {[
-                    ['01', 'Face + pose'], ['02', 'Collar'], ['04', 'Sleeve length'],
-                  ].map(([number, label]) => <div key={number} className="flex w-full items-center gap-2 whitespace-nowrap border border-black/10 bg-white/90 px-2 py-2 text-[10px] font-semibold text-[#344038] shadow-sm backdrop-blur-sm"><span className="font-mono font-bold text-[#31725b]">{number}</span>{label}</div>)}
-                </div>
-                <div className="absolute right-2 top-[34%] hidden w-[28%] flex-col gap-3 min-[560px]:flex">
-                  {[
-                    ['03', 'Teal tone'], ['05', 'Fabric detail'], ['06', 'Curved hem'],
-                  ].map(([number, label]) => <div key={number} className="flex w-full items-center gap-2 whitespace-nowrap border border-black/10 bg-white/90 px-2 py-2 text-[10px] font-semibold text-[#344038] shadow-sm backdrop-blur-sm"><span className="font-mono font-bold text-[#31725b]">{number}</span>{label}</div>)}
-                </div>
-                <div className="absolute bottom-3 right-3 inline-flex items-center gap-2 border border-white/80 bg-[#183f32]/95 px-3 py-2 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm sm:bottom-4 sm:right-4 sm:px-4 sm:text-xs">
-                  <BadgeCheck aria-hidden="true" className="h-4 w-4" /> DrapixAI Ready
-                </div>
-              </div>
-              <figcaption className="border border-t-0 border-black/10 bg-white px-4 py-3 text-xs font-semibold text-[#344038]">
-                <span className="block text-[10px] font-bold uppercase tracking-wide text-[#2b654f]">Illustrative SKU review · readiness badge is a sample UI</span>
-                <PhonePhotoLegend labels={['Face + pose', 'Collar', 'Teal tone', 'Sleeve length', 'Fabric detail', 'Curved hem']} />
-                <span className="mt-1 hidden min-[560px]:block font-normal">Face and pose · collar · teal tone · sleeve length · fabric detail · curved hem</span>
-              </figcaption>
-            </figure>
+            <SkuPhoto sku="SH-2071" details={blouseDetails}>
+              <Image src="/hero-female-tryon-v2.png" alt="Woman wearing a teal blouse in an illustrative virtual try-on" width={583} height={777} sizes="(max-width: 768px) 100vw, (max-width: 1200px) 48vw, 42vw" className="h-auto w-full" priority />
+            </SkuPhoto>
           </div>
           <div className="absolute inset-x-0 bottom-0 border-t border-black/10 bg-[rgba(247,248,245,0.96)] backdrop-blur-md">
             <div className="mx-auto grid max-w-[1440px] grid-cols-3 divide-x divide-black/10 px-5 sm:px-8 lg:px-12">
               {[
-                ['Upper-body', 'Current garment scope'],
+                ['Per product', 'Garment approval'],
                 ['Standard', 'Configured quality mode'],
                 ['Review', 'Before publishing'],
               ].map(([value, label]) => (
@@ -362,44 +381,13 @@ export default function Home() {
         <section className="border-b border-black/10 bg-white py-20 lg:py-28">
           <div className="mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
             <div className="grid gap-10 lg:grid-cols-[0.82fr_1.18fr] lg:items-center lg:gap-12">
-              <figure className="order-2 mx-auto w-full max-w-[583px] lg:order-1">
-                <div className="relative overflow-hidden border border-black/10 bg-[#dde3de]">
-                  <Image src="/hero-standard-tryon.png" alt="Man wearing a green shirt in an illustrative virtual try-on sample" width={583} height={777} sizes="(max-width: 1024px) 100vw, 42vw" className="h-auto w-full" />
-                  <div className="absolute left-3 top-3 border border-black/10 bg-white/95 px-3 py-2 text-[10px] font-bold uppercase tracking-wide text-[#183f32] shadow-sm backdrop-blur-sm sm:left-4 sm:top-4 sm:text-[11px]">SKU SH-1042 · sample</div>
-                  {[
-                    ['01', 'left-[59%] top-[16%]'],
-                    ['02', 'left-[47%] top-[26%]'],
-                    ['03', 'left-[60%] top-[36%]'],
-                    ['04', 'left-[25%] top-[68%]'],
-                    ['05', 'left-[52%] top-[48%]'],
-                    ['06', 'left-[53%] top-[77%]'],
-                  ].map(([number, position]) => (
-                    <span key={number} aria-hidden="true" className={`absolute ${position} flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white bg-[#183f32] text-[10px] font-bold text-white shadow-md sm:h-8 sm:w-8`}>{number}</span>
-                  ))}
-                  <div className="absolute left-2 top-[20%] hidden w-[28%] flex-col gap-3 min-[560px]:flex">
-                    {[
-                      ['01', 'Face + pose'], ['02', 'Collar'], ['04', 'Cuff shape'],
-                    ].map(([number, label]) => <div key={number} className="flex w-full items-center gap-2 whitespace-nowrap border border-black/10 bg-white/90 px-2 py-2 text-[10px] font-semibold text-[#344038] shadow-sm backdrop-blur-sm"><span className="font-mono font-bold text-[#31725b]">{number}</span>{label}</div>)}
-                  </div>
-                  <div className="absolute right-2 top-[31%] hidden w-[28%] flex-col gap-3 min-[560px]:flex">
-                    {[
-                      ['03', 'Green tone'], ['05', 'Fabric detail'], ['06', 'Hemline'],
-                    ].map(([number, label]) => <div key={number} className="flex w-full items-center gap-2 whitespace-nowrap border border-black/10 bg-white/90 px-2 py-2 text-[10px] font-semibold text-[#344038] shadow-sm backdrop-blur-sm"><span className="font-mono font-bold text-[#31725b]">{number}</span>{label}</div>)}
-                  </div>
-                  <div className="absolute bottom-3 right-3 inline-flex items-center gap-2 border border-white/80 bg-[#183f32]/95 px-3 py-2 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm sm:bottom-4 sm:right-4 sm:px-4 sm:text-xs">
-                    <BadgeCheck aria-hidden="true" className="h-4 w-4" /> DrapixAI Ready
-                  </div>
-                </div>
-                <figcaption className="border border-t-0 border-black/10 bg-white px-4 py-3 text-xs font-semibold text-[#344038]">
-                  <span className="block text-[10px] font-bold uppercase tracking-wide text-[#2b654f]">Illustrative SKU review · readiness badge is a sample UI</span>
-                  <PhonePhotoLegend labels={['Face + pose', 'Collar', 'Green tone', 'Cuff shape', 'Fabric detail', 'Hemline']} />
-                  <span className="mt-1 hidden min-[560px]:block font-normal">Face and pose · collar · green tone · cuff shape · fabric detail · hemline</span>
-                </figcaption>
-              </figure>
+              <SkuPhoto sku="SH-1042" details={shirtDetails} className="order-2 lg:order-1">
+                <Image src="/hero-standard-tryon.png" alt="Man wearing a green shirt in an illustrative virtual try-on" width={583} height={777} sizes="(max-width: 1024px) 100vw, 42vw" className="h-auto w-full" />
+              </SkuPhoto>
               <div className="order-1 lg:order-2">
-                <p className="text-xs font-bold uppercase text-[#2b654f]">Launch scope</p>
+                <p className="text-xs font-bold uppercase text-[#2b654f]">Garment coverage</p>
                 <h2 className="mt-5 font-serif text-4xl font-normal leading-tight sm:text-5xl">Built for the garment details generic try-on loses.</h2>
-                <p className="mt-6 text-lg leading-8 text-[#59645c]">Our launch scope prioritizes difficult upper-body products instead of making an unverified all-garment promise.</p>
+                <p className="mt-6 text-lg leading-8 text-[#59645c]">The demo previews tops. Selected bottoms can be tested in the private beta. Dresses and other one-piece garments are in development.</p>
                 <div className="mt-8 grid grid-cols-2 border-l border-t border-black/10">
                   {supportedDetails.map((detail, index) => (
                     <div key={detail} className="flex min-h-28 flex-col justify-between gap-5 border-b border-r border-black/10 p-3 sm:p-5">

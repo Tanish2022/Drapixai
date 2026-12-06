@@ -7,13 +7,14 @@ import { sendGarmentApprovalEmail } from '../services/emailer';
 import { createStorageClient, getStorageSummary } from '../lib/storage';
 import { resolveActiveApiKey } from '../lib/api-key-auth';
 import { createRateLimitMiddleware } from '../lib/rate-limit';
-import { formatPlanLabel } from '../lib/plans';
+import { formatPlanLabel, getPlanAccessContext } from '../lib/plans';
 import { buildProductAccuracyReport, getTryOnConfidenceBadge, normalizeWarnings } from '../lib/tryon-quality';
 import { formatLogError, readLocalUploadFile } from '../lib/security';
 import { withOperationTimeout } from '../lib/operation-timeout';
 import { appendSecurityAudit } from '../lib/audit-log';
 import { isConfiguredSystemAdmin } from '../lib/authorization';
 import { ADMIN_MFA_SCOPE } from '../lib/admin-mfa';
+import { stockSkuApproved, stockWorkerReady, STOCK_UPPER_CACHE, STOCK_LOWER_CACHE } from '../lib/stock-fashn-receipt';
 
 const router = Router();
 const s3 = createStorageClient();
@@ -108,6 +109,33 @@ router.use(adminAuth);
 router.get('/verify', async (req: any, res) => {
   await auditAdminAction(req, { action: 'admin.session.verified', targetType: 'admin_session' });
   res.json({ ok: true });
+});
+
+router.post('/customers/lookup', async (req, res) => {
+  const customerId = typeof req.body?.customerId === 'string' ? req.body.customerId.trim().toUpperCase() : '';
+  if (!/^DPX-[0-9A-F]{16}$/.test(customerId)) {
+    return res.status(400).json({ error: 'INVALID_CUSTOMER_ID' });
+  }
+  const merchant = await prisma.user.findUnique({
+    where: { customerId, role: { in: ['brand_admin', 'brand_member'] } },
+    select: {
+      id: true, customerId: true, companyName: true, email: true, mobileNumber: true,
+      planType: true, subscriptionProvider: true, subscriptionStatus: true,
+      trialExpiresAt: true, subscriptionCurrentPeriodEndsAt: true,
+    },
+  });
+  await auditAdminAction(req, {
+    action: 'admin.customer.lookup', targetType: 'merchant', targetId: merchant?.id,
+    metadata: { found: Boolean(merchant) },
+  });
+  if (!merchant) return res.status(404).json({ error: 'CUSTOMER_NOT_FOUND' });
+  const plan = getPlanAccessContext(merchant);
+  return res.json({
+    customerId: merchant.customerId, companyName: merchant.companyName,
+    email: merchant.email, mobileNumber: merchant.mobileNumber,
+    planName: plan.planName, active: plan.active, subscriptionStatus: merchant.subscriptionStatus,
+    validUntil: plan.normalizedPlan === 'trial' ? merchant.trialExpiresAt : merchant.subscriptionCurrentPeriodEndsAt,
+  });
 });
 
 router.get('/overview', async (req, res) => {
@@ -254,12 +282,15 @@ router.get('/ops', async (_req, res) => {
     try {
       const healthResponse = await aiFetch(`${aiBaseUrl}/health`, { signal: AbortSignal.timeout(5000) });
       aiReachable = healthResponse.ok;
-      const readyResponse = await aiFetch(`${aiBaseUrl}/ready`, { signal: AbortSignal.timeout(5000) });
+      const readyResponse = await aiFetch(`${aiBaseUrl}/ready`, {
+        headers: { 'x-drapixai-service-token': process.env.DRAPIXAI_AI_SERVICE_TOKEN || '' },
+        signal: AbortSignal.timeout(5000),
+      });
       const readyPayload = await readyResponse.json().catch(() => null);
       const readyJson: { status?: string } =
         readyPayload && typeof readyPayload === 'object' ? (readyPayload as { status?: string }) : {};
-      aiReady = readyResponse.ok && readyJson?.status === 'ready';
-      aiStatus = readyJson?.status || (readyResponse.ok ? 'ok' : 'not_ready');
+      aiReady = readyResponse.ok && stockWorkerReady(readyPayload);
+      aiStatus = readyJson.status === 'ready' && !aiReady ? 'engine_mismatch' : readyJson.status || 'not_ready';
     } catch {
       aiReachable = false;
       aiReady = false;
@@ -347,7 +378,8 @@ router.get('/garments', async (req, res) => {
       thumbnailUrl: g.thumbnailUrl,
       updatedAt: g.updatedAt,
       rejectedReason: g.rejectedReason,
-      certification: g.status === 'ready' && g.cacheKey ? 'DrapixAI-ready' : 'Not certified',
+      certification: stockSkuApproved(g)
+        ? 'DrapixAI-ready' : 'Not certified',
     }))
   });
 });
@@ -359,16 +391,24 @@ router.post('/garments/:id/approve', async (req: any, res) => {
   const id = Number(req.params.id);
   const garment = await prisma.$transaction(async (transaction) => {
     const approved = await transaction.garment.update({
-      where: { id },
+      where: { id, OR: [
+        { OR: [{ garmentType: null }, { garmentType: { in: ['upper', 'upper_body'] } }], cacheKey: { startsWith: STOCK_UPPER_CACHE + ':' } },
+        { garmentType: { in: ['lower', 'lower_body'] }, cacheKey: { startsWith: STOCK_LOWER_CACHE + ':' } },
+      ] },
       data: { status: 'ready', rejectedReason: null },
       include: { user: true }
+    }).catch(error => {
+      if (error.code === 'P2025') return null;
+      throw error;
     });
+    if (!approved) return null;
     await transaction.catalogProduct.updateMany({
       where: { userId: approved.userId, preparedGarmentId: approved.garmentId },
       data: { preparationStatus: 'prepared' },
     });
     return approved;
   });
+  if (!garment) return res.status(409).json({ error: 'STOCK_GARMENT_PREPARATION_REQUIRED' });
   if (garment.user?.email) {
     await sendGarmentApprovalEmail(garment.userId, garment.user.email, garment.garmentId, 'approved', null);
   }
@@ -446,7 +486,7 @@ router.get('/garments/:id/thumbnail', async (req: any, res) => {
 
 /**
  * GET /admin/tryon-results
- * Quality review queue for CatVTON result review and feedback learning.
+ * Quality review queue for try-on result review and feedback learning.
  */
 router.get('/tryon-results', async (req, res) => {
   const status = typeof req.query.status === 'string' ? req.query.status : undefined;

@@ -17,8 +17,10 @@ fs.writeFileSync(emptyEnv, '');
 const sources = [
   'deploy/docker-compose.edge.yml', 'deploy/docker-compose.ai.yml',
   'deploy/staging/docker-compose.edge.yml', 'deploy/staging/docker-compose.ai.yml',
-  'deploy/staging/docker-compose.neon-cpu.yml', 'deploy/release/standard-catvton-rc1.env',
+  'deploy/staging/docker-compose.neon-cpu.yml', 'deploy/release/standard-fashn-v15-upper-v1.env',
   'deploy/scripts/private-redis.sh', 'deploy/staging/docker-compose.workstation-cache.yml',
+  'deploy/release/private-stock-fashn-v15-upper-v1.env',
+  'deploy/staging/docker-compose.fashn-upper-edge.yml', 'deploy/staging/docker-compose.fashn-upper-ai.yml',
 ];
 const env = Object.fromEntries(['SystemRoot', 'WINDIR', 'PATH', 'PATHEXT', 'TEMP', 'TMP', 'USERPROFILE',
   'LOCALAPPDATA', 'APPDATA', 'ProgramFiles', 'ProgramData', 'ComSpec', 'DOCKER_CONFIG']
@@ -28,6 +30,7 @@ Object.assign(env, {
   DRAPIXAI_INTERNAL_TLS_SECRETS_DIR: mirror,
   DRAPIXAI_TRYON_INTAKE_ENABLED: '0',
   DRAPIXAI_STAGING_S3_BUCKET: 'synthetic-private-staging',
+  DRAPIXAI_FASHN_RELEASE_IMAGE: `fixture.invalid/fashn-stock@sha256:${'b'.repeat(64)}`,
   ...Object.fromEntries(['API_RELEASE', 'WEB_RELEASE', 'AI_RELEASE', 'POSTGRES', 'REDIS']
     .map(role => [`DRAPIXAI_${role}_IMAGE`, `fixture.invalid/${role.toLowerCase()}@sha256:${'a'.repeat(64)}`])),
 });
@@ -46,6 +49,39 @@ const docker = (args, options) => {
   return result.stdout.trim();
 };
 const pass = message => report.checks.push(message);
+function verifySharedSpool(config, volumeKey) {
+  const spoolPath = '/dev/shm/drapixai-tryon-spool';
+  const volume = config.volumes[volumeKey];
+  assert.ok(volume && !volume.external, 'The AI spool must be created for this Compose project');
+  assert.equal(volume.name, `${config.name}_${volumeKey}`, 'Keep staging and production spool names isolated');
+  assert.equal(volume.driver, 'local');
+  assert.equal(volume.driver_opts?.type, 'tmpfs');
+  assert.equal(volume.driver_opts?.device, 'tmpfs');
+  assert.deepEqual(volume.driver_opts.o.split(',').sort(),
+    ['size=256m', 'uid=10001', 'gid=10001', 'mode=0700', 'nosuid', 'nodev', 'noexec'].sort(),
+    'The shared in-memory spool must be bounded and private to the non-root AI user');
+
+  for (const [name, service] of Object.entries(config.services)) {
+    const mounts = service.volumes || [];
+    const spoolMounts = mounts.filter(mount => mount.source === volumeKey || mount.target === spoolPath);
+    if (name !== 'ai-api' && name !== 'ai-worker') {
+      assert.equal(spoolMounts.length, 0, `${name} must not have access to shopper files`);
+      continue;
+    }
+    assert.equal(service.environment.DRAPIXAI_TRANSIENT_SPOOL_DIR, spoolPath);
+    assert.equal(spoolMounts.length, 1, `${name} must see the shared spool at its configured path`);
+    const [mount] = spoolMounts;
+    assert.equal(mount.type, 'volume');
+    assert.equal(mount.source, volumeKey);
+    assert.equal(mount.target, spoolPath);
+    assert.ok(!mount.read_only, `${name} needs a writable spool`);
+    assert.deepEqual(mount.volume, { nocopy: true }, `${name} must mount the same volume root without image copy-up`);
+    assert.ok(!service.user || service.user === '10001:10001', `${name} must run as the image's spool owner`);
+    assert.ok(!service.tmpfs?.some(item => item.split(':', 1)[0] === spoolPath),
+      `${name} must not shadow the shared mount with a private tmpfs`);
+  }
+}
+
 const get = port => new Promise((resolve, reject) => {
   const req = http.get({ host: '127.0.0.1', port, signal: AbortSignal.timeout(5000) }, response => {
     response.resume();
@@ -119,8 +155,16 @@ try {
   const documents = sources.slice(0, 4).map(file => [file, render(file)]);
   let cpuTotal = 0, memoryTotal = 0;
   for (const [file, config] of documents) {
+    if (file === 'deploy/docker-compose.ai.yml') verifySharedSpool(config, 'ai_transient_spool');
+    if (file === 'deploy/staging/docker-compose.ai.yml') verifySharedSpool(config, 'staging_ai_transient_spool');
     let cpus = 0, memory = 0;
     for (const [name, service] of Object.entries(config.services)) {
+      if (name === 'ai-api' || name === 'ai-worker') {
+        assert.equal(service.environment.DRAPIXAI_TRYON_ENGINE, 'fashn_vton', file);
+        assert.equal(service.environment.DRAPIXAI_RELEASE_PROFILE, 'standard-fashn-v15-upper-v1', file);
+        assert.equal(service.environment.DRAPIXAI_GARMENT_CACHE_VERSION, 'fashn-v15-stock-upper-v1-1024x1365', file);
+        assert.equal(service.environment.DRAPIXAI_FASHN_ENABLE_POSTPROCESS, '0', file);
+      }
       assert.ok(Number(service.cpus) > 0 && Number(service.cpus) <= 12, `${file}/${name} CPU cap`);
       assert.ok(Number(service.mem_limit) >= 1024 ** 3 && Number(service.mem_limit) <= 96 * 1024 ** 3, `${file}/${name} RAM cap`);
       assert.equal(service.memswap_limit, service.mem_limit, `${file}/${name} swap disabled`);
@@ -165,6 +209,7 @@ try {
   assert.ok(!cpuStage.services.redis.ports);
   assert.equal(cpuStage.networks.data.internal, true);
   const gpuStage = render(sources[3], 'deploy/staging/docker-compose.workstation-cache.yml');
+  verifySharedSpool(gpuStage, 'staging_ai_transient_spool');
   for (const name of ['ai-api', 'ai-worker']) {
     const service = gpuStage.services[name];
     for (const [directory, target] of Object.entries({
@@ -176,8 +221,48 @@ try {
       assert.ok(!mount.bind.create_host_path);
       assert.equal(Boolean(mount.read_only), directory === 'models');
     }
-    assert.equal(service.environment.DRAPIXAI_TRANSIENT_SPOOL_DIR, '/dev/shm/drapixai-tryon-spool');
   }
+  const stockGpu = render(sources[3], 'deploy/staging/docker-compose.workstation-cache.yml',
+    'deploy/staging/docker-compose.fashn-upper-ai.yml');
+  const stockEdgeFiles = [sources[2], sources[4], 'deploy/staging/docker-compose.fashn-upper-edge.yml'];
+  const stockEdge = render(...stockEdgeFiles);
+  verifySharedSpool(stockGpu, 'staging_ai_transient_spool');
+  assert.deepEqual(Object.keys(stockEdge.services).sort(), ['api', 'redis', 'web']);
+  assert.equal(stockEdge.services.api.environment.DRAPIXAI_TRYON_INTAKE_ENABLED, '0');
+  assert.equal(stockEdge.services.api.environment.DRAPIXAI_DISABLE_STAGING_MAIL, '1');
+  assert.equal(stockEdge.services.api.environment.DRAPIXAI_RAZORPAY_BILLING_ENABLED, '0');
+  assert.equal(stockEdge.services.api.environment.DRAPIXAI_AI_MTLS_ENABLED, '1');
+  assert.match(stockEdge.services.api.environment.DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256, /^[0-9a-f]{64}$/);
+  assert.equal(stockEdge.services.api.environment.DRAPIXAI_SDK_GENERATION_SOURCE, 'cache');
+  assert.equal(stockEdge.services.api.environment.DRAPIXAI_GARMENT_APPROVAL_REQUIRED, '1');
+  for (const name of ['ai-api', 'ai-worker']) {
+    const service = stockGpu.services[name];
+    const settings = service.environment;
+    assert.equal(service.image, env.DRAPIXAI_FASHN_RELEASE_IMAGE);
+    assert.equal(settings.DRAPIXAI_RELEASE_PROFILE, 'private-stock-fashn-v15-upper-v1');
+    assert.equal(settings.DRAPIXAI_TRYON_ENGINE, 'fashn_vton');
+    assert.equal(settings.DRAPIXAI_WORKER_ROLE, 'upper');
+    assert.equal(settings.DRAPIXAI_QUEUE_NAME, 'drapixai_staging_fashn_15_upper_v1');
+    assert.equal(settings.DRAPIXAI_GARMENT_CACHE_VERSION, 'fashn-v15-stock-upper-v1-1024x1365');
+    assert.equal(settings.DRAPIXAI_GARMENT_CACHE_VERSION, stockEdge.services.api.environment.DRAPIXAI_GARMENT_CACHE_VERSION);
+    for (const key of ['DRAPIXAI_FASHN_ENABLE_POSTPROCESS', 'DRAPIXAI_ADAPTIVE_BATCHING', 'DRAPIXAI_ENABLE_LOWER_BODY']) {
+      assert.equal(settings[key], '0');
+    }
+    assert.equal(settings.HF_HUB_OFFLINE, '1');
+    assert.equal(settings.U2NET_HOME, settings.DRAPIXAI_FASHN_WEIGHTS_DIR + '/garment-preprocessing');
+    assert.equal(settings.DRAPIXAI_FASHN_NUM_TIMESTEPS, '50');
+    assert.equal(settings.DRAPIXAI_FASHN_GUIDANCE_SCALE, '1.5');
+    assert.equal(settings.DRAPIXAI_MIN_QUALITY_SCORE, '0.95');
+    assert.ok(!Object.hasOwn(settings, 'DRAPIXAI_CATVTON_MODEL_REVISION'));
+    assert.deepEqual(service.volumes, gpuStage.services[name].volumes);
+  }
+  env.DRAPIXAI_TRYON_INTAKE_ENABLED = '1';
+  const fixtureEdge = render(...stockEdgeFiles);
+  env.DRAPIXAI_TRYON_INTAKE_ENABLED = '0';
+  assert.equal(fixtureEdge.services.api.environment.DRAPIXAI_TRYON_INTAKE_ENABLED, '1');
+  assert.deepEqual(fixtureEdge.services.api.ports.map(port => port.host_ip), ['127.0.0.1']);
+  pass('Private stock FASHN uses the same upper SKU cache on the API and worker, with protected staging storage and opt-in intake');
+  pass('Production, staging and the workstation cache override give both GPU services the same project-private tmpfs spool');
   pass('First-start gates, private ports, staging storage and workstation GPU cache mounts verified');
   pass('All production/staging services and the Neon CPU override retain CPU, RAM, swap and process limits');
   pass('Combined one-replica ceilings total 33.5 CPU equivalents and 212 GiB, with Redis overhead headroom');

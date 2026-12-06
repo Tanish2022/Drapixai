@@ -1,6 +1,52 @@
 import assert from 'assert';
 import { getTryOnConfidenceBadge, shouldAutoRejectTryOn, TryOnQualityInput } from '../lib/tryon-quality';
 import { acceptPublicDemoOutput } from '../lib/public-demo-result';
+import { stockFashnReceipt, stockSkuApproved, stockWorkerReady, stockPreparationKey, STOCK_UPPER_PROFILE } from '../lib/stock-fashn-receipt';
+
+const expectedProfile = STOCK_UPPER_PROFILE;
+const stockHeaders = {
+  'x-drapixai-model-revision': '7720683168567eb5a2a4c67f15116c6e29c83ded',
+  'x-drapixai-model-category': 'tops',
+  'x-drapixai-model-adapter': 'none',
+  'x-drapixai-stock-profile-sha256': expectedProfile,
+};
+const workerReceipt = new Headers({ ...stockHeaders, 'x-drapixai-engine': 'fashn_vton_1_5', 'x-internal-test-header': 'private' });
+assert.deepEqual(stockFashnReceipt(workerReceipt), stockHeaders);
+assert.equal(stockFashnReceipt(workerReceipt, 'lower'), null);
+const lowerReceipt = new Headers(workerReceipt);
+lowerReceipt.set('x-drapixai-model-category', 'bottoms');
+lowerReceipt.delete('x-drapixai-stock-profile-sha256');
+assert.ok(stockFashnReceipt(lowerReceipt, 'lower'));
+assert.equal(stockFashnReceipt(lowerReceipt), null);
+for (const name of [...Object.keys(stockHeaders), 'x-drapixai-engine']) {
+  const received = new Headers(workerReceipt);
+  received.delete(name);
+  assert.equal(stockFashnReceipt(received), null, 'Missing stock evidence: ' + name);
+  received.set(name, 'unexpected');
+  assert.equal(stockFashnReceipt(received), null, 'Wrong stock evidence: ' + name);
+}
+const stockVersion = 'fashn-v15-stock-upper-v1-1024x1365';
+const readyStock = { status: 'ready', cacheKey: stockVersion + ':fixture' };
+assert.ok(stockSkuApproved(readyStock));
+for (const garment of [
+  { ...readyStock, status: 'pending' }, { ...readyStock, status: 'rejected' },
+  { ...readyStock, garmentType: 'dress' }, { ...readyStock, garmentType: 'lower' },
+  { ...readyStock, cacheKey: 'old-upper:fixture' }, { ...readyStock, cacheKey: null },
+]) assert.equal(stockSkuApproved(garment), false);
+
+const clothHash = 'a'.repeat(64);
+const ownPreparation = `${stockVersion}:1:shirt:standard:${clothHash}`;
+assert.ok(stockPreparationKey(ownPreparation, 'upper', 1, 'shirt', clothHash));
+for (const key of [ownPreparation.replace(':1:', ':2:'), ownPreparation.replace(':shirt:', ':blouse:'), ownPreparation + '0', ownPreparation.replace(':standard:', ':standard:extra:')]) {
+  assert.equal(stockPreparationKey(key, 'upper', 1, 'shirt', clothHash), false);
+}
+assert.equal(stockPreparationKey(ownPreparation, 'dress', 1, 'shirt', clothHash), false);
+
+const loaded = { status: 'ready', model_ready: true, worker_ready: true, engine: 'fashn_vton', expected_stock_profile_sha256: STOCK_UPPER_PROFILE };
+assert.ok(stockWorkerReady(loaded));
+for (const key of Object.keys(loaded)) {
+  assert.equal(stockWorkerReady({ ...loaded, [key]: undefined }), false, 'Readiness lacks ' + key);
+}
 
 const valid: TryOnQualityInput = {
   qualityScore: 0.95,

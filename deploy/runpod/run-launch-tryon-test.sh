@@ -46,19 +46,19 @@ EOF
 ensure_python_runtime() {
   if "$PYTHON_BIN" - <<'PY' >/dev/null 2>&1
 import sys
-raise SystemExit(0 if sys.version_info[:2] == (3, 11) else 1)
+raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)
 PY
   then
     return
   fi
 
-  if command -v python3.11 >/dev/null 2>&1; then
-    PYTHON_BIN="$(command -v python3.11)"
+  if command -v python3.12 >/dev/null 2>&1; then
+    PYTHON_BIN="$(command -v python3.12)"
     export PYTHON_BIN
     return
   fi
 
-  echo "Python 3.11 is required for DrapixAI CatVTON tests." >&2
+  echo "Python 3.12 is required for DrapixAI FASHN tests." >&2
   exit 1
 }
 
@@ -71,7 +71,7 @@ check_services() {
 }
 
 run_direct_tryon() {
-  log "Running direct Standard CatVTON try-on through the warm AI API"
+  log "Running direct Standard FASHN v1.5 try-on through the warm AI API"
   mkdir -p "$RESULT_DIR"
   local started ended ai_service_token headers_file
   ai_service_token="${DRAPIXAI_AI_SERVICE_TOKEN:-}"
@@ -127,6 +127,7 @@ timings = parse_json_header("x-drapixai-timing-json", {})
 quality_metrics = parse_json_header("x-drapixai-quality-json", {})
 data = {
     "engine": headers.get("x-drapixai-engine"),
+    "stock_profile": headers.get("x-drapixai-stock-profile-sha256"),
     "quality_score": float(headers.get("x-drapixai-quality-score") or 0),
     "candidate_count": int(headers.get("x-drapixai-candidate-count") or 0),
     "warnings": warnings,
@@ -255,6 +256,8 @@ summary = {
     },
     "direct": {
         "image": str(result_dir / "direct_standard.png"),
+        "engine": direct.get("engine"),
+        "stock_profile": direct.get("stock_profile"),
         "quality_score": direct.get("quality_score"),
         "candidate_count": direct.get("candidate_count"),
         "wall_latency_ms": direct.get("wall_latency_ms"),
@@ -263,6 +266,8 @@ summary = {
     },
     "sdk": {
         "image": str(result_dir / "sdk_standard.png"),
+        "engine": headers.get("x-drapixai-engine"),
+        "stock_profile": headers.get("x-drapixai-stock-profile-sha256"),
         "quality_score": headers.get("x-drapixai-quality-score"),
         "candidate_count": headers.get("x-drapixai-candidate-count"),
         "latency_ms": headers.get("x-drapixai-latency-ms"),
@@ -292,6 +297,9 @@ elif direct_score < min_quality:
     failures.append(f"direct quality {direct_score:.3f} is below launch minimum {min_quality:.3f}")
 if summary["direct"].get("candidate_count") != 1:
     failures.append(f"direct candidate_count must be 1, got {summary['direct'].get('candidate_count')!r}")
+for route in ("direct", "sdk"):
+    if summary[route].get("engine") != "fashn_vton_1_5" or summary[route].get("stock_profile") != "93a662649c68b7346e192621d653a0ef3e1df6e94a66ee77ffde4af0394d8fe5":
+        failures.append(f"{route} did not return the stock FASHN upper-body receipt")
 if summary["direct"].get("warnings"):
     failures.append(f"direct warnings must be empty, got {summary['direct'].get('warnings')!r}")
 if sdk_score is None:
@@ -314,8 +322,8 @@ if summary["sdk"].get("warnings"):
     failures.append(f"SDK warnings must be empty, got {summary['sdk'].get('warnings')!r}")
 if summary["sdk"].get("quality_mode") != "standard":
     failures.append(f"SDK quality mode must be standard, got {summary['sdk'].get('quality_mode')!r}")
-if summary["sdk"].get("garment_source") != "original_verified_cache_gate":
-    failures.append(f"SDK garment source must be original_verified_cache_gate, got {summary['sdk'].get('garment_source')!r}")
+if summary["sdk"].get("garment_source") != "cache":
+    failures.append(f"SDK garment source must be cache, got {summary['sdk'].get('garment_source')!r}")
 if summary["sdk"].get("garment_cache_status") != "verified":
     failures.append(f"SDK garment cache status must be verified, got {summary['sdk'].get('garment_cache_status')!r}")
 if failures:

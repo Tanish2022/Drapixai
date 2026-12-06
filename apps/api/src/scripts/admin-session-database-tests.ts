@@ -18,6 +18,10 @@ export const verifyAdminSessions = async (prisma: PrismaClient, ownedUsers: numb
       email: `p0-admin-${crypto.randomUUID()}@example.invalid`, passwordHash: 'synthetic-not-a-login', role: 'system_admin', emailVerifiedAt: new Date(),
     } });
     ownedUsers.push(admin.id);
+    process.env.NODE_ENV = 'development';
+    delete process.env.DRAPIXAI_ADMIN_TOTP_SECRET;
+    assert.equal(await consumeAdminTotp(prisma, admin, '', 59000), false,
+      'A local operator cannot sign in when the authenticator secret is missing');
     process.env.NODE_ENV = 'production';
     process.env.DRAPIXAI_ADMIN_EMAIL = admin.email;
     // Public RFC 6238 test vector, never an operator authenticator.

@@ -9,6 +9,7 @@ datasource db {
 
 model User {
   id                              Int                   @id @default(autoincrement())
+  customerId                      String                @unique @default(dbgenerated("('DPX-'::text || upper(substr(encode(sha256(uuid_send(gen_random_uuid())), 'hex'::text), 1, 16)))"))
   email                           String                @unique
   emailVerifiedAt                 DateTime?
   passwordHash                    String
@@ -419,6 +420,17 @@ model BillingCheckoutAttempt {
   userId            Int
   idempotencyKeyHash String
   plan              String
+  provider          String   @default("stripe")
+  providerPlanId    String?
+  currency          String?
+  monthlyAmountMinor Int?
+  billingCycles     Int?
+  recurringStartAt  DateTime?
+  trialInvoiceId    String?  @unique
+  trialPaymentId    String?  @unique
+  renewalInvoiceId  String?
+  renewalPaymentId  String?
+  syncRevision      Int      @default(0)
   providerSessionId String?  @unique
   status            String   @default("creating")
   expiresAt         DateTime

@@ -25,6 +25,7 @@ const resolveAnalyticsKey = async (authorizationHeader: string | undefined, res:
 router.get('/summary', async (req, res) => {
   const validKey = await resolveAnalyticsKey(req.headers.authorization, res);
   if (!validKey) return;
+  if (validKey.kind !== 'dashboard') return res.status(403).json({ error: 'DASHBOARD_CREDENTIAL_REQUIRED' });
   
   const user = await prisma.user.findUnique({ where: { id: validKey.userId } });
   const now = new Date();
@@ -119,6 +120,7 @@ router.get('/summary', async (req, res) => {
     quotaReserved,
     quota: plan.quota,
     quotaRemaining: Math.max(0, plan.quota - rendersUsed - quotaReserved),
+    customerId: user?.customerId ?? null,
     email: user?.email || null,
     companyName: user?.companyName || null,
     selectedPlan: user?.selectedPlan || null,

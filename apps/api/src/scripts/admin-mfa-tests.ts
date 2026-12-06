@@ -28,11 +28,13 @@ try {
   );
 
   delete process.env.DRAPIXAI_ADMIN_TOTP_SECRET;
-  assert.equal(
-    verifyAdminTotp('admin@drapixai.test', '287082', rfcTimestampMs),
-    false,
-    'Production administrator login must fail closed when TOTP is not configured',
-  );
+  for (const environment of ['production', 'development', 'test']) {
+    process.env.NODE_ENV = environment;
+    assert.equal(verifyAdminTotp('admin@drapixai.test', '287082', rfcTimestampMs), false,
+      'Administrator login must fail closed when TOTP is not configured in ' + environment);
+    assert.equal(verifyAdminTotp('other-admin@drapixai.test', '', rfcTimestampMs, true), false);
+    assert.equal(verifyAdminTotp('ordinary-user@drapixai.test', '', rfcTimestampMs), true);
+  }
   console.log('Administrator MFA tests passed.');
 } finally {
   if (previous.nodeEnv === undefined) delete process.env.NODE_ENV;

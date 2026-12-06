@@ -34,7 +34,7 @@ Combine one cached upper garment and one cached lower garment on the same full-b
 - Shoes and background
 - A natural waist transition between both garments
 
-Full-length dresses and other one-piece garments are not upper-plus-lower compositions. They require a separate CatVTON `overall` pipeline.
+Full-length dresses and other one-piece garments are not upper-plus-lower compositions. They require a separately qualified one-piece route.
 
 ## Architecture
 
@@ -73,7 +73,7 @@ Do not join two images with a straight horizontal waist cut.
 The two-pass pipeline is the quality reference but will likely require approximately two model inference times on one GPU. After it passes quality review:
 
 1. Pre-compose the approved upper and lower assets into a normalized outfit-conditioning cache.
-2. Generate once through CatVTON `overall` mode.
+2. When one-piece routing is approved, generate once with its dedicated category.
 3. Compare the single-pass result against the two-pass reference matrix.
 4. Adopt single-pass production only if garment accuracy, pose preservation, and realism remain equivalent.
 

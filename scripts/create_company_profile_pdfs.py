@@ -396,9 +396,8 @@ def create_business_pdf() -> Path:
     story.extend(section_title("08", "Pricing, Revenue Model, and Go-to-Market"))
     story.append(Paragraph("Planned subscription structure", STYLES["h2"]))
     pricing = [
-        ["Starter", "$49 per month", "1,000 successful try-ons", "$0.049 per successful result"],
-        ["Growth", "$199 per month", "7,500 successful try-ons", "$0.0265 per successful result"],
-        ["Pro", "$499 per month", "25,000 successful try-ons", "$0.0200 per successful result"],
+        ["Starter", "INR 2,999 or US$39/month", "500 successful try-ons", "Shared monthly SDK and API quota"],
+        ["Growth", "INR 14,999 or US$199/month", "5,000 successful try-ons", "Shared monthly SDK and API quota"],
         ["Enterprise", "Custom", "100,000+ or dedicated capacity", "Contracted volume, onboarding, support, and SLA"],
     ]
     story.append(Table([[Paragraph("Plan", STYLES["eyebrow"]), Paragraph("Price", STYLES["eyebrow"]), Paragraph("Included usage", STYLES["eyebrow"]), Paragraph("Commercial basis", STYLES["eyebrow"])]] + [[Paragraph(cell, STYLES["body_small"]) for cell in row] for row in pricing], colWidths=[28 * mm, 36 * mm, 50 * mm, 60 * mm], repeatRows=1, style=TableStyle([("BACKGROUND", (0, 0), (-1, 0), MINT), ("BOX", (0, 0), (-1, -1), 0.7, LINE), ("INNERGRID", (0, 0), (-1, -1), 0.4, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 7)])))
@@ -620,7 +619,7 @@ def create_website_pdf() -> Path:
 
     add_screenshot_page(
         "Pricing and Billing Model",
-        "The pricing page uses a trial-first model and one shared quota for the storefront SDK and REST API. Starter is $49 for 1,000 successful results, Growth is $199 for 7,500, and Pro is $499 for 25,000. Only the first successful publishable result is counted; quality rejections, validation failures, idempotent retries, token exchange, usage reads, webhooks, and OpenAPI access are not counted. Every plan uses the same Standard quality pipeline.",
+        "Starter includes 500 successful try-ons for INR 2,999 or US$39 per month. Growth includes 5,000 for INR 14,999 or US$199 per month. The storefront SDK and REST API share the allowance. Only the first successful publishable result uses quota. Both plans use the Standard quality pipeline.",
         "pricing.png",
     )
 

@@ -95,6 +95,14 @@ async function main() {
     const headers={'authorization':`Bearer ${dashboard}`,'x-drapixai-dashboard-proxy-token':process.env.DRAPIXAI_DASHBOARD_PROXY_TOKEN!,'idempotency-key':'fixture-checkout-123456789'};
     assert.equal((await request('/billing/checkout',{plan:'starter'},{...headers,'x-drapixai-dashboard-proxy-token':''})).status,403);
     assert.equal((await request('/billing/checkout',{plan:'starter'},{...headers,authorization:`Bearer ${manual}`})).status,403);
+    for (const plan of ['pro', 'unknown']) {
+      const rejected = await request('/billing/checkout', {plan}, {...headers, 'idempotency-key': crypto.randomUUID()});
+      assert.equal(rejected.status, 400);
+      assert.equal(rejected.body.error, 'BILLING_PLAN_INVALID');
+    }
+    assert.equal(checkoutCalls, 0);
+    assert.equal(await prisma.billingCheckoutAttempt.count(), 0);
+    pass('Retired and unknown plans cannot create a checkout attempt or call Stripe');
     const firstCheckout = request('/billing/checkout', {plan:'starter'}, headers);
     await Promise.race([checkoutEntered, firstCheckout.then(() => { throw Error('CHECKOUT_DID_NOT_REACH_PROVIDER'); })]);
     const competingHeaders = { ...headers, 'idempotency-key': 'competing-checkout-123456789' };
@@ -106,7 +114,7 @@ async function main() {
     assert.equal((await firstCheckout).status,200);
     assert.equal((await request('/billing/checkout',{plan:'starter'},competingHeaders)).body.reused,true);
     assert.equal((await request('/billing/checkout',{plan:'starter'},headers)).body.reused,true);
-    assert.equal((await request('/billing/checkout',{plan:'pro'},headers)).status,409);
+    assert.equal((await request('/billing/checkout',{plan:'growth'},headers)).status,409);
     assert.equal(checkoutCalls,1);assert.equal((await prisma.user.findUniqueOrThrow({where:{id:a.id}})).planType,'none');
     pass('Real checkout authorization, tenant-owned metadata, competing-key exclusion, open-session reuse and plan conflict');
     const base=Math.floor(Date.now()/1000)-1000;
@@ -133,6 +141,53 @@ async function main() {
     const invertedPeriod=snapshot();invertedPeriod.items.data[0].current_period_start=fixturePeriodEnd;
     assert.equal((await send(event('customer.subscription.updated',invertedPeriod))).status,500);
     pass('Unknown price plus forged plan metadata and missing active period fail closed without paid entitlement');
+
+    const legacyCustomer = await prisma.user.create({data: {
+      email: 'billing-http-legacy@example.invalid', passwordHash: 'synthetic-not-a-login', planType: 'none',
+    }});
+    const readLegacyCustomer = () => prisma.user.findUniqueOrThrow({where: {id: legacyCustomer.id}});
+    const legacySnapshot = {
+      ...snapshot('active', 'price_fixturePro'), id: 'sub_fixtureLegacy', customer: 'cus_fixtureLegacy',
+      metadata: {drapixai_user_id: String(legacyCustomer.id), plan: 'pro'},
+    };
+    const legacyCheckout = {
+      id: 'cs_fixtureLegacy', customer: legacySnapshot.customer, subscription: legacySnapshot.id,
+      metadata: legacySnapshot.metadata,
+    };
+    async function assertIgnoredProEvent(ignored: ReturnType<typeof event>, reason: 'ignored_retired' | 'ignored_stale') {
+      assert.equal((await send(ignored)).status, 200);
+      const receipt = await prisma.billingWebhookEvent.findUniqueOrThrow({where: {id: ignored.id}});
+      assert.equal(receipt.status, 'processed');
+      assert.equal((await send(ignored)).body.duplicate, true);
+      const audit = await prisma.securityAuditLog.findFirstOrThrow({where: {targetId: ignored.id}});
+      assert.deepEqual(audit.metadata, {plan: 'pro', status: reason, livemode: false});
+    }
+    await assertIgnoredProEvent(event('customer.subscription.updated', legacySnapshot), 'ignored_retired');
+    await assertIgnoredProEvent(event('checkout.session.completed', legacyCheckout), 'ignored_retired');
+    assert.deepEqual(await readLegacyCustomer(), legacyCustomer);
+    await prisma.billingCheckoutAttempt.create({data: {
+      userId: legacyCustomer.id, plan: 'pro', providerSessionId: legacyCheckout.id, status: 'created',
+      idempotencyKeyHash: crypto.randomBytes(32).toString('hex'), expiresAt: new Date(fixturePeriodEnd * 1000),
+    }});
+    const firstLegacyUpdate = event('customer.subscription.updated', legacySnapshot);
+    assert.equal((await send(firstLegacyUpdate)).status, 500);
+    assert.equal((await prisma.billingWebhookEvent.findUniqueOrThrow({where: {id: firstLegacyUpdate.id}})).errorCode, 'BILLING_CHECKOUT_LINK_PENDING');
+    assert.equal((await send(event('checkout.session.completed', legacyCheckout))).status, 200);
+    assert.equal((await readLegacyCustomer()).planType, 'none');
+    assert.equal((await send(firstLegacyUpdate)).status, 200);
+    const legacyAccess = getPlanAccessContext(await readLegacyCustomer());
+    assert.equal(legacyAccess.active, true);
+    assert.equal(legacyAccess.quota, 25000);
+    assert.equal((await send(event('customer.subscription.deleted', {...legacySnapshot, status: 'canceled'}))).status, 200);
+    assert.equal(getPlanAccessContext(await readLegacyCustomer()).active, false);
+    pass('Only a recorded earlier Pro checkout can link a new account; retry honors its historical quota and cancellation');
+    const growthSnapshot = {...legacySnapshot, items: snapshot('active', 'price_fixtureGrowth').items};
+    assert.equal((await send(event('customer.subscription.updated', growthSnapshot))).status, 200);
+    await assertIgnoredProEvent(event('customer.subscription.updated', legacySnapshot, firstLegacyUpdate.created), 'ignored_stale');
+    await assertIgnoredProEvent(event('customer.subscription.updated', legacySnapshot), 'ignored_retired');
+    assert.equal((await readLegacyCustomer()).planType, 'growth');
+    pass('A stale Pro notification or a fresh Pro price switch cannot revert an account that has moved to Growth');
+
     // A database/audit outage must roll back entitlement and event completion.
     // The fixture owns an empty disposable database; never install this trigger
     // through application configuration or against a real environment.

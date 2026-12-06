@@ -8,6 +8,7 @@ import json
 import os
 import time
 import uuid
+from pathlib import Path
 from typing import Optional
 from redis.exceptions import RedisError
 
@@ -21,15 +22,16 @@ from rq import Worker
 from drapixai_ai.api.monitoring import router as monitoring_router
 from drapixai_ai.configs.settings import settings
 from drapixai_ai.queue.redis_queue import get_redis
-from drapixai_ai.services.garment_cache import GarmentCache
+from drapixai_ai.services.garment_cache import GarmentCache, GarmentCacheHit
 from drapixai_ai.services.garment_preprocessor import (
     GarmentPreprocessOptions,
     GarmentValidationError,
     preprocess_garment,
 )
-from drapixai_ai.services.garment_rules import resolve_garment_rule
+from drapixai_ai.services.garment_rules import is_upper_garment_category, resolve_garment_rule
 from drapixai_ai.services.ai_ingress import normalize_request_id, read_limited_chunks
 from drapixai_ai.services.logger import get_logger
+from drapixai_ai.services.lower_body_artifacts import is_fashn, read_fashn_artifacts, stock_upper_profile_digest, worker_name_prefix
 from drapixai_ai.services.lower_body_validator import validate_lower_body_person
 from drapixai_ai.services.tryon_service import TryOnService
 from drapixai_ai.services.admission_protocol import (
@@ -37,6 +39,8 @@ from drapixai_ai.services.admission_protocol import (
     AdmissionProtocolMiddleware,
     TryOnLimitExceeded,
     TryOnPreDispatchFailure,
+    TryOnSafetyRejected,
+    TryOnSafetyUnavailable,
     TryOnTerminalFailure,
 )
 from drapixai_ai.services.transient_spool import run_transient_cleanup_loop
@@ -188,6 +192,7 @@ def _ready_payload(model_ready: bool, worker_ready: bool, include_details: bool)
         "model_ready": model_ready,
         "worker_ready": worker_ready,
         "engine": settings.tryon_engine,
+        **({"expected_stock_profile_sha256": stock_upper_profile_digest(settings)} if is_fashn(settings.tryon_engine) else {}),
         "lower_body_engine": settings.lower_body_engine if settings.enable_lower_body else "disabled",
         "adaptive_batching": settings.adaptive_batching,
         "gpu_batch_max": settings.gpu_batch_max if settings.adaptive_batching else 1,
@@ -206,8 +211,6 @@ def _require_production_config() -> None:
         missing.append("DRAPIXAI_ADMIN_TOKEN")
     if not settings.redis_password:
         missing.append("DRAPIXAI_REDIS_PASSWORD")
-    if settings.catvton_skip_safety_check:
-        raise RuntimeError("PRODUCTION_CONFIG_INVALID DRAPIXAI_CATVTON_SKIP_SAFETY_CHECK must equal 0")
     if missing:
         raise RuntimeError(f"PRODUCTION_CONFIG_INVALID missing={','.join(missing)}")
 
@@ -241,37 +244,32 @@ def _quality_mode(value: Optional[str]) -> str:
 
 
 def _model_ready() -> bool:
-    engine = settings.tryon_engine.strip().lower().replace("-", "_")
-    if engine not in {"catvton", "cat_vton"}:
+    if not is_fashn(settings.tryon_engine) or (settings.enable_lower_body and not is_fashn(settings.lower_body_engine)):
         return False
-    upper_ready = os.path.isdir(settings.catvton_model_dir) and os.path.exists(
-        os.path.join(settings.catvton_model_dir, "mix-48k-1024", "attention")
-    )
-    if not upper_ready or not settings.enable_lower_body:
-        return upper_ready
-    lower_engine = settings.lower_body_engine.strip().lower().replace("-", "_")
-    if lower_engine in {"catvton", "cat_vton"}:
-        return upper_ready
-    if lower_engine in {"fashn", "fashn_vton", "fashn_vton_1_5"}:
-        required = (
-            os.path.join(settings.fashn_weights_dir, "model.safetensors"),
-            os.path.join(settings.fashn_weights_dir, "dwpose", "yolox_l.onnx"),
-            os.path.join(settings.fashn_weights_dir, "dwpose", "dw-ll_ucoco_384.onnx"),
-            os.path.join(settings.fashn_weights_dir, "model-manifest.json"),
-        )
-        return all(os.path.isfile(path) for path in required)
-    return False
+    from drapixai_ai.services.output_safety import output_safety_artifacts_present
+
+    weights = Path(settings.fashn_weights_dir)
+    try:
+        # Full hash verification happens once in the worker before registration.
+        read_fashn_artifacts(weights, hash_contents=False)
+        return output_safety_artifacts_present(weights)
+    except (OSError, ValueError):
+        return False
 
 
 def _worker_ready(connection) -> bool:
-    required_queues = {settings.queue_name}
+    combined = worker_name_prefix("both", settings)
+    prefixes = {settings.queue_name: (worker_name_prefix("upper", settings), combined)}
     if settings.enable_lower_body:
-        required_queues.add(settings.lower_body_queue_name)
-    ready_queues: set[str] = set()
+        prefixes[settings.lower_body_queue_name] = (worker_name_prefix("lower", settings), combined)
+    ready_queues = set()
     for worker in Worker.all(connection=connection):
         if worker.get_state() in {"idle", "busy"}:
-            ready_queues.update(worker.queue_names())
-    return required_queues <= ready_queues
+            for queue in set(worker.queue_names()).intersection(prefixes):
+                if not worker.name.startswith(prefixes[queue]):
+                    return False
+                ready_queues.add(queue)
+    return prefixes.keys() <= ready_queues
 
 
 def _is_admin(token: Optional[str]) -> bool:
@@ -279,7 +277,7 @@ def _is_admin(token: Optional[str]) -> bool:
 
 
 def _normalize_garment_type(value: Optional[str]) -> str:
-    normalized = (value or "upper").strip().lower().replace("-", "_")
+    normalized = ("upper" if value is None else value).strip().lower().replace("-", "_")
     if normalized in {"upper", "upper_body"}:
         return "upper"
     if normalized in {"lower", "lower_body"}:
@@ -319,6 +317,8 @@ def _normalize_lower_category(value: Optional[str]) -> Optional[str]:
 
 def _tryon_profile_type(garment_type: str, garment_category: Optional[str]) -> str:
     if garment_type != "lower":
+        if garment_category is not None and not is_upper_garment_category(garment_category):
+            raise HTTPException(status_code=422, detail="GARMENT_INVALID:UPPER_BODY_CATEGORY_NOT_ALLOWED")
         return garment_type
     category = _normalize_lower_category(garment_category)
     return f"lower:{category}" if category else "lower"
@@ -351,6 +351,25 @@ def _cache_version_for_garment_type(garment_type: str) -> str:
     if garment_type == "lower":
         return settings.lower_body_cache_version
     return settings.garment_cache_version
+
+
+def _get_tryon_garment(key: str, garment_type: str) -> GarmentCacheHit | None:
+    if key.partition(":")[0] != _cache_version_for_garment_type(garment_type):
+        raise HTTPException(status_code=404, detail="GARMENT_CACHE_MISS")
+    return garment_cache.get(key)
+
+
+def _stock_result_headers(metadata: dict) -> dict[str, str]:
+    if not all(metadata.get(key) for key in ("model_revision", "model_category", "model_adapter")):
+        return {}
+    headers = {
+        "x-drapixai-model-revision": metadata["model_revision"],
+        "x-drapixai-model-category": metadata["model_category"],
+        "x-drapixai-model-adapter": metadata["model_adapter"],
+    }
+    if "stock_profile_sha256" in metadata:
+        headers["x-drapixai-stock-profile-sha256"] = metadata["stock_profile_sha256"]
+    return headers
 
 
 def _rule_warnings(rule) -> list[str]:
@@ -488,8 +507,9 @@ async def tryon(
     person_bytes = await _read_upload_limited(person_image, "person_image")
     cloth_bytes = b""
     garment_source = "direct_upload"
+    normalized_garment_type = _normalize_garment_type(garment_type)
     if cloth_cache_key:
-        hit = garment_cache.get(cloth_cache_key)
+        hit = _get_tryon_garment(cloth_cache_key, normalized_garment_type)
         if not hit:
             raise HTTPException(status_code=404, detail="GARMENT_CACHE_MISS")
         cloth_bytes = hit.image_bytes
@@ -504,7 +524,6 @@ async def tryon(
     _validate_image_bytes(person_bytes, "person_image")
     _validate_image_bytes(cloth_bytes, "cloth_image")
 
-    normalized_garment_type = _normalize_garment_type(garment_type)
     profile_garment_type = _tryon_profile_type(normalized_garment_type, garment_category)
     await _validate_person_for_garment_type(person_bytes, normalized_garment_type)
 
@@ -536,6 +555,12 @@ async def tryon(
     except TryOnLimitExceeded:
         request.state.admission_work_state = "terminal"
         raise HTTPException(status_code=429, detail="TRY_ON_LIMIT_EXCEEDED")
+    except TryOnSafetyRejected:
+        request.state.admission_work_state = "terminal"
+        raise HTTPException(status_code=422, detail="SAFETY_CHECK_BLOCKED")
+    except TryOnSafetyUnavailable:
+        request.state.admission_work_state = "terminal"
+        raise HTTPException(status_code=503, detail="SAFETY_CHECK_UNAVAILABLE")
     except TryOnTerminalFailure:
         request.state.admission_work_state = "terminal"
         raise HTTPException(status_code=500, detail="TRY_ON_FAILED")
@@ -613,6 +638,7 @@ async def tryon(
         "x-drapixai-media-retention": "transient-only",
         "x-drapixai-training-use": "none",
     }
+    headers.update(_stock_result_headers(metadata))
     return Response(content=image_bytes, media_type=f"image/{result['format']}", headers=headers)
 
 
@@ -655,7 +681,7 @@ async def tryon_base64(payload: TryOnBase64Request, request: Request):
     cloth_bytes = b""
     garment_source = "direct_upload"
     if payload.cloth_cache_key:
-        hit = garment_cache.get(payload.cloth_cache_key)
+        hit = _get_tryon_garment(payload.cloth_cache_key, normalized_garment_type)
         if not hit:
             raise HTTPException(status_code=404, detail="GARMENT_CACHE_MISS")
         if len(hit.image_bytes) > settings.request_max_bytes:
@@ -696,6 +722,12 @@ async def tryon_base64(payload: TryOnBase64Request, request: Request):
     except TryOnLimitExceeded:
         request.state.admission_work_state = "terminal"
         raise HTTPException(status_code=429, detail="TRY_ON_LIMIT_EXCEEDED")
+    except TryOnSafetyRejected:
+        request.state.admission_work_state = "terminal"
+        raise HTTPException(status_code=422, detail="SAFETY_CHECK_BLOCKED")
+    except TryOnSafetyUnavailable:
+        request.state.admission_work_state = "terminal"
+        raise HTTPException(status_code=503, detail="SAFETY_CHECK_UNAVAILABLE")
     except TryOnTerminalFailure:
         request.state.admission_work_state = "terminal"
         raise HTTPException(status_code=500, detail="TRY_ON_FAILED")
@@ -778,6 +810,7 @@ async def tryon_base64(payload: TryOnBase64Request, request: Request):
             headers["x-drapixai-demo-receipt"] = await asyncio.to_thread(service.limiter.issue_demo_receipt)
         except RedisError as exc:
             raise HTTPException(status_code=503, detail="TRY_ON_USAGE_UNAVAILABLE") from exc
+    headers.update(_stock_result_headers(metadata))
     return Response(content=image_bytes, media_type=f"image/{result['format']}", headers=headers)
 
 

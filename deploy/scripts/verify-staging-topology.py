@@ -35,7 +35,7 @@ def main() -> int:
             load_compose((root / "deploy/staging/docker-compose.ai.yml").read_text(encoding="utf-8")),
             parse_env(root / "deploy/staging/.images.env.example"),
             parse_env(root / "deploy/env/api.staging.example"),
-            parse_env(root / "deploy/release/standard-catvton-rc1.env"),
+            parse_env(root / "deploy/release/standard-fashn-v15-upper-v1.env"),
         )
         sources = report.pop("secret_sources")
         report["controls"]["secrets_are_mounted_and_git_ignored"] = False
@@ -58,7 +58,7 @@ def main() -> int:
             cwd=root, capture_output=True, text=True, check=False, timeout=30,
         )
         if result.returncode != 0:
-            report["failures"].append("Standard CatVTON release profile verification failed")
+            report["failures"].append("Standard FASHN v1.5 release profile verification failed")
         else:
             report["controls"]["standard_release_profile_is_loaded"] = profile_attached
     except Exception as error:

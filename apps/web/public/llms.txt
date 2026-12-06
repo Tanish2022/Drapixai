@@ -1,10 +1,11 @@
 # DrapixAI
 
-> DrapixAI is developing upper-body virtual try-on for fashion brands. The website is in pre-launch preparation. Live availability, commercial permissions and controlled-pilot acceptance remain subject to launch review. This optional reference file is not an indexing instruction, access control or a guarantee of AI citations.
+> DrapixAI is developing virtual try-on for fashion brands across tops, bottoms and one-piece garments. Availability varies by category. The website is in pre-launch preparation. Live availability, commercial permissions and controlled-pilot acceptance remain subject to launch review. This optional reference file is not an indexing instruction, access control or a guarantee of AI citations.
 
 ## Public documentation
 
 - Developer quickstart: /docs
+- Coding-agent installer for Next.js App Router storefronts: /docs#agent-install
 - Merchant guide and answers: /virtual-try-on
 - Help and troubleshooting: /help
 - Service status: /status
@@ -14,7 +15,7 @@
 
 ## Intended launch scope
 
-Current upper-body evaluation scope includes eligible shirts, t-shirts, polos, blouses and clean tops. Each product needs review; listing a garment category is not proof that every product or generated result is suitable for publication.
+The demo and Standard storefront workflow are configured for eligible tops, including shirts, T-shirts, polos and blouses. Selected bottoms require private beta access and individual garment approval. Dresses and other one-piece garments are in development. Each product and its preview must be reviewed before publication.
 The intended shopper pipeline uses Standard quality only. A development Shopify integration is not evidence of an App Store listing or live-store acceptance.
 
 ## Browser SDK

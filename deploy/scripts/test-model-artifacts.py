@@ -114,34 +114,23 @@ class CheckpointLayoutTests(unittest.TestCase):
         worker.write_text(fake_start)
         (worker.parent / "__init__.py").touch()
         (worker.parent.parent / "__init__.py").touch()
-        roots = [app / "models" / name for name in ["catvton", "base", "vae"]]
+        roots = [app / "models" / "fashn-vton-1.5"]
         for root in roots:
             root.mkdir(parents=True)
             (root / "model.safetensors").write_bytes(b"synthetic; never load")
         env = dict(os.environ, DRAPIXAI_APP_ROOT=str(app),
                    DRAPIXAI_AI_ENV_FILE=str(app / "absent.env"),
                    DRAPIXAI_VENV=str(app / "absent-venv"),
-                   DRAPIXAI_TRYON_ENGINE="catvton",
-                   DRAPIXAI_CATVTON_MODEL_DIR=str(roots[0]),
-                   DRAPIXAI_CATVTON_BASE_MODEL=str(roots[1]),
-                   DRAPIXAI_CATVTON_VAE_MODEL=str(roots[2]),
+                   DRAPIXAI_TRYON_ENGINE="fashn_vton",
+                   DRAPIXAI_FASHN_WEIGHTS_DIR=str(roots[0]),
                    DRAPIXAI_TRANSIENT_SPOOL_DIR=str(app / "spool"))
+        # The startup process separately pins the U2-Net weights; a tiny fixture cannot spoof them.
         runpod = Path(__file__).resolve().parents[1] / "runpod"
         for script in ["start-ai-api.sh", "start-ai-worker.sh"]:
-            valid = subprocess.run(["bash", str(runpod / script)], env=env, capture_output=True, timeout=10)
-            self.assertEqual(valid.returncode, 0, valid.stderr.decode())
-            self.assertTrue(marker.exists())
-            marker.unlink()
-            for root in roots:
-                index = root / "model.index.json"
-                index.write_text('{"weight_map":{"a":"../outside"}}')
-                try:
-                    invalid = subprocess.run(["bash", str(runpod / script)], env=env, capture_output=True, timeout=10)
-                    self.assertNotEqual(invalid.returncode, 0)
-                    self.assertIn(b"MODEL_INDEX_SHARD_ESCAPE", invalid.stdout)
-                    self.assertFalse(marker.exists(), "Application imported before validation")
-                finally:
-                    index.unlink()
+            invalid = subprocess.run(["bash", str(runpod / script)], env=env, capture_output=True, timeout=10)
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn(b"U2-Net", invalid.stderr)
+            self.assertFalse(marker.exists(), "Application imported before model checks")
 
 
 if __name__ == "__main__":

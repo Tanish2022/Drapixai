@@ -1,3 +1,4 @@
+import { stockPreparationKey } from '../lib/stock-fashn-receipt';
 import crypto from 'crypto';
 import sharp from 'sharp';
 import { Prisma, PrismaClient, ShopifyPreparationJob } from '@prisma/client';
@@ -141,9 +142,8 @@ const preprocess = async (prisma: PrismaClient, claim: NonNullable<Awaited<Retur
     if (length > MAX_IMAGE_BYTES * 3) {await reader.cancel(); throw new Error('SHOPIFY_AI_PREPROCESS_INVALID');} chunks.push(Buffer.from(value));} }
   finally {reader.releaseLock();}
   const result = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {cache_key?: string; image_base64?: string; warnings?: string[]};
-  const key = typeof result.cache_key === 'string' ? result.cache_key.split(':') : [];
   const imageHash = crypto.createHash('sha256').update(image).digest('hex');
-  if (key.length !== 5 || key[0] !== 'v3-1024x1365' || key[1] !== String(job.userId) || key[2] !== job.garmentId || !/^[A-Za-z0-9_-]{1,80}$/.test(key[3]) || key[4] !== imageHash) throw new Error('SHOPIFY_AI_PREPROCESS_INVALID');
+  if (!stockPreparationKey(result.cache_key, product.garmentType, job.userId, job.garmentId, imageHash)) throw new Error('SHOPIFY_AI_PREPROCESS_INVALID');
   // Preserve a late response's cleanup key even after its claim was invalidated.
   await prisma.shopifyPreparationJob.updateMany({where: {id: job.id, status: {in: ['processing', 'ambiguous']}}, data: {cacheKey: result.cache_key}});
   if (!result.image_base64 || !/^[A-Za-z0-9+/]*={0,2}$/.test(result.image_base64)) throw new Error('SHOPIFY_AI_PREPROCESS_INVALID');

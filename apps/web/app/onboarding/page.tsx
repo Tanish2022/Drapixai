@@ -6,7 +6,6 @@ import { useRouter } from 'next/navigation';
 import { ArrowRight, Check, RefreshCw, ShieldCheck } from 'lucide-react';
 import { signOut } from 'next-auth/react';
 import WorkspaceHeader from '@/app/components/WorkspaceHeader';
-import { SHOPIFY_APP_INSTALL_URL } from '@/app/lib/public-env';
 import { getMerchantSetup, type SetupGarment, type SetupSummary } from '@/app/lib/merchant-onboarding';
 import FeedbackMessage from '@/app/components/FeedbackMessage';
 import { requestJson, userError, WebsiteError, type FeedbackTone } from '@/app/lib/user-feedback';
@@ -73,7 +72,7 @@ export default function MerchantOnboarding() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items: [{ productId: productId.trim(), productName: productName.trim(), category, garmentType: 'upper' }] }),
       });
-      if (!catalog?.items?.some((item: Product) => item.productId === productId.trim())) throw new Error('This product could not be added. Choose a supported upper-body category.');
+      if (!catalog?.items?.some((item: Product) => item.productId === productId.trim())) throw new Error('This setup accepts shirts, T-shirts, polos, blouses and tops. Choose the matching product type.');
       const form = new FormData();
       form.append('garment_id', uploadId);
       form.append('category', category);
@@ -144,8 +143,11 @@ export default function MerchantOnboarding() {
         {setup && summary && !loadError ? <>
           {setup.stage === 0 ? <section className="border border-black/10 bg-white p-5 sm:p-8">
             <h2 className="font-serif text-3xl">Start with one shirt or top.</h2>
-            <p className="mt-3 leading-7 text-[#5d6961]">Use a clear photo of the garment alone, on a plain background. Avoid photos of a person wearing it.</p>
-            {SHOPIFY_APP_INSTALL_URL ? <details className="mt-5 border-b border-black/10 pb-5"><summary className="cursor-pointer font-semibold">Already on Shopify? Import from your store</summary><p className="mt-3 text-sm leading-6 text-[#5d6961]">Authorize the DrapixAI app to import eligible products, then return here to review them.</p><a href={SHOPIFY_APP_INSTALL_URL} className={`${secondary} mt-3`}>Connect Shopify <ArrowRight className="h-4 w-4" /></a></details> : null}
+            <div className="mt-4 border-l-2 border-[#31725b] bg-[#f4f6f2] p-4">
+              <h3 className="font-bold">Already on Shopify?</h3>
+              <p className="mt-1 text-sm leading-6 text-[#505d54]">Import eligible tops from your existing catalog and follow the setup for your store.</p>
+              <Link href="/sdk-install" className={`${secondary} mt-3`}>Open Shopify setup <ArrowRight className="h-4 w-4" /></Link>
+            </div>
             {prepared.length > 0 ? <form onSubmit={confirm} className="mt-6 space-y-4 border border-[#9bb6a8] bg-[#f4f6f2] p-5">
               <h3 className="text-lg font-bold">Confirm the right product and photo</h3>
               <label className="block text-sm font-semibold">Prepared photo<select required value={selectedGarment} onChange={(event) => setSelectedGarment(event.target.value)} className={field}><option value="">Choose a photo</option>{prepared.map((item) => <option key={item.garmentId} value={item.garmentId}>{item.productName || item.displayName || item.garmentId}</option>)}</select></label>
@@ -155,6 +157,7 @@ export default function MerchantOnboarding() {
               <button disabled={busy || !canConfirm} className={primary}>{busy ? 'Saving…' : 'Confirm product and photo'} <ArrowRight className="h-4 w-4" /></button>
             </form> : null}
             <form onSubmit={addProduct} className="mt-6 grid gap-5 sm:grid-cols-2">
+              <div className="sm:col-span-2"><h3 className="text-lg font-bold">Add a product manually</h3><p className="mt-1 text-sm leading-6 text-[#505d54]">Use a clear photo of the garment alone on a plain background.</p></div>
               <label className="block text-sm font-semibold">Product name<input required maxLength={200} value={productName} onChange={(event) => setProductName(event.target.value)} placeholder="Blue Oxford shirt" className={field} /></label>
               <label className="block text-sm font-semibold">Product ID or SKU<input required maxLength={200} value={productId} onChange={(event) => setProductId(event.target.value)} placeholder="e.g. shirt-001" className={field} /><span className="mt-2 block text-xs font-normal leading-5 text-[#5d6961]">Copy the ID used by your store so we can connect the right product later.</span></label>
               <label className="block text-sm font-semibold">Product type<select value={category} onChange={(event) => setCategory(event.target.value)} className={field}>{['Shirt', 'T-Shirt', 'Polo', 'Blouse', 'Top'].map((item) => <option key={item}>{item}</option>)}</select></label>

@@ -1,6 +1,6 @@
 # GPU private mTLS proxy
 
-This is the mandatory network boundary between the Node API and the CatVTON GPU
+This is the mandatory network boundary between the Node API and the stock FASHN v1.5 GPU
 host. It does not change the Standard model profile, model weights, queue, or
 image processing. The AI Compose file still publishes the AI API only at
 `127.0.0.1:8080`; this proxy is the sole VPN-facing listener.

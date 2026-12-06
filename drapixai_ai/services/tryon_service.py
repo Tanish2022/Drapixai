@@ -12,6 +12,7 @@ from drapixai_ai.configs.settings import settings
 from drapixai_ai.limits.usage_limiter import UsageLimiter
 from drapixai_ai.queue.redis_queue import get_queue
 from drapixai_ai.services.logger import get_logger
+from drapixai_ai.services.lower_body_artifacts import EXPECTED_MODEL_REVISIONS, stock_upper_profile_digest
 from drapixai_ai.services.transient_spool import (
     cleanup_expired_transients,
     delete_transient,
@@ -19,7 +20,9 @@ from drapixai_ai.services.transient_spool import (
     write_transient_bytes,
 )
 from drapixai_ai.worker.gpu_worker import run_tryon_job
-from drapixai_ai.services.admission_protocol import TryOnLimitExceeded, TryOnPreDispatchFailure, TryOnTerminalFailure
+from drapixai_ai.services.admission_protocol import (
+    TryOnLimitExceeded, TryOnPreDispatchFailure, TryOnSafetyRejected, TryOnSafetyUnavailable, TryOnTerminalFailure,
+)
 
 logger = get_logger(__name__)
 
@@ -63,8 +66,12 @@ class TryOnService:
             if not has_capacity:
                 raise TryOnLimitExceeded("TRY_ON_LIMIT_EXCEEDED")
 
-        steps = inference_steps
-        guidance = guidance_scale
+        lower = self._is_lower_body(garment_type)
+        if not lower and (
+            (inference_steps is not None and inference_steps != settings.fashn_num_timesteps)
+            or (guidance_scale is not None and guidance_scale != settings.fashn_guidance_scale)
+        ):
+            raise TryOnPreDispatchFailure("STOCK_UPPER_PROFILE_REQUIRED")
 
         person_ref: str | None = None
         try:
@@ -79,15 +86,17 @@ class TryOnService:
                 "person_image_ref": person_ref,
                 "cloth_image_ref": cloth_ref,
                 "quality": "standard",
-                "inference_steps": steps,
-                "guidance_scale": guidance,
+                "inference_steps": inference_steps,
+                "guidance_scale": guidance_scale,
                 "request_id": request_id,
                 "garment_type": garment_type,
                 "enqueued_at_ms": int(time.time() * 1000),
                 "count_local_quota_on_result": count_local_quota and not defer_demo_quota,
             }
 
-            queue = self.lower_queue if self._is_lower_body(garment_type) else self.upper_queue
+            if not lower:
+                payload["stock_profile_sha256"] = stock_upper_profile_digest(settings)
+            queue = self.lower_queue if lower else self.upper_queue
             return queue.enqueue(
                 run_tryon_job,
                 payload,
@@ -123,14 +132,32 @@ class TryOnService:
                 result = dict(job_result)
                 output_ref = result.pop("output_image_ref", None)
                 try:
+                    if not job_result:
+                        raise TryOnTerminalFailure("TRY_ON_OUTPUT_MISSING")
+                    if result.get("engine") != "fashn_vton_1_5":
+                        raise TryOnTerminalFailure("TRY_ON_WORKER_PROFILE_MISMATCH")
+                    safety = result.get("output_safety")
+                    if safety == "blocked":
+                        raise TryOnSafetyRejected("SAFETY_CHECK_BLOCKED")
+                    if safety != "passed":
+                        raise TryOnSafetyUnavailable("SAFETY_CHECK_UNAVAILABLE")
                     if not output_ref:
                         raise TryOnTerminalFailure("TRY_ON_OUTPUT_MISSING")
+                    payload = self._job_payload(job)
+                    metadata = result.get("metadata")
+                    lower = self._is_lower_body(payload.get("garment_type"))
+                    if (not isinstance(metadata, dict)
+                            or metadata.get("model_revision") != EXPECTED_MODEL_REVISIONS["model"][1]
+                            or metadata.get("model_category") != ("bottoms" if lower else "tops")
+                            or metadata.get("model_adapter") != "none"
+                            or (not lower and (not payload.get("stock_profile_sha256")
+                                or metadata.get("stock_profile_sha256") != payload["stock_profile_sha256"]))):
+                        raise TryOnTerminalFailure("TRY_ON_WORKER_PROFILE_MISMATCH")
                     try:
                         image_bytes = read_transient_bytes(output_ref)
                     except (OSError, ValueError) as exc:
                         raise TryOnTerminalFailure("TRY_ON_OUTPUT_MISSING") from exc
                     result["image_base64"] = base64.b64encode(image_bytes).decode("ascii")
-                    payload = self._job_payload(job)
                     # Jobs from an older worker/API release were charged at
                     # enqueue. Only the new marker opts in to result charging.
                     if payload.get("count_local_quota_on_result") is True:

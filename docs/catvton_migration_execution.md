@@ -1,5 +1,7 @@
 # CatVTON migration execution gates
 
+Archived migration notes. For the current upper-body engine and its outstanding validation, see the [stock FASHN switch plan](releases/fashn-v15-switch-plan.md).
+
 This file tracks the strict migration plan after the initial code wiring.
 
 ## Step 12: Expanded Test Matrix

@@ -1,0 +1,10 @@
+{
+  "starter": {
+    "quota": 500,
+    "monthlyAmountMinor": { "INR": 299900, "USD": 3900 }
+  },
+  "growth": {
+    "quota": 5000,
+    "monthlyAmountMinor": { "INR": 1499900, "USD": 19900 }
+  }
+}

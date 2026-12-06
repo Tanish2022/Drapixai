@@ -1,0 +1,10 @@
+# Apply after docker-compose.ai.yml and docker-compose.workstation-cache.yml.
+x-stock-upper: &stock-upper
+  image: ${DRAPIXAI_FASHN_RELEASE_IMAGE:?set the digest-pinned private FASHN image}
+  env_file: !override
+    - ../env/ai.staging.env
+    - ../release/private-stock-fashn-v15-upper-v1.env
+
+services:
+  ai-api: *stock-upper
+  ai-worker: *stock-upper

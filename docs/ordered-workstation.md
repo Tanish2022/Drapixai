@@ -1,8 +1,17 @@
 # Ordered DrapixAI workstation
 
+6 November update. The owner now expects delivery in two days, around
+8 November 2026. Use [the current arrival plan](workstation/arrival-plan-2026-11-08.md)
+to inspect the delivered OS and storage configuration and begin acceptance.
+
 Recorded 2026-10-16 from the owner's order specification. Delivery is expected at
 the end of October 2026. This records an order, not inspected hardware or a
 passing deployment certification.
+
+29 October preparation update: [Task 18 handover](workstation-handover-task18-2026-10-29.md)
+provides source preservation, separate secret/identity transfer, private access,
+deployment sequencing and GPU fixture/test planning. Hardware receipt and actual
+host/GPU acceptance remain unverified; none of the order entries is a test pass.
 
 ## Ordered configuration
 
@@ -29,10 +38,10 @@ model revisions, masks, scoring and postprocessing for certification. Neither
 the order nor successful host preflight establishes throughput, SDK/direct
 parity, three-tenant isolation or latency performance.
 
-The host NVIDIA driver, NVIDIA Container Toolkit and the image's CUDA/PyTorch/
-xFormers stack must work together. Record exact versions and run real GPU kernels
+The host NVIDIA driver, NVIDIA Container Toolkit and the image's CUDA/PyTorch and ONNX Runtime
+stack must work together. Record exact versions and run real GPU kernels
 inside the approved container. A vendor statement that CUDA is installed, or a
-successful `nvidia-smi`, is insufficient evidence of CatVTON compatibility.
+successful `nvidia-smi`, is insufficient evidence of stock FASHN v1.5 compatibility.
 
 ## Before delivery
 

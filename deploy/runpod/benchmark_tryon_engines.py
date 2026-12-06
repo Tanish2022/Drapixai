@@ -11,7 +11,7 @@ from pathlib import Path
 
 APP_ROOT = Path(os.getenv("DRAPIXAI_APP_ROOT", Path.cwd()))
 BENCH_ROOT = Path(os.getenv("DRAPIXAI_BENCHMARK_DIR", APP_ROOT / "runtime" / "benchmarks"))
-ENGINES = ["catvton"]
+ENGINES = ["fashn_vton"]
 
 
 def run_engine(engine: str, run_root: Path) -> dict[str, object]:
@@ -24,7 +24,7 @@ def run_engine(engine: str, run_root: Path) -> dict[str, object]:
     env.setdefault("TORCH_HOME", str(APP_ROOT / "runtime" / "cache" / "torch"))
     env["DRAPIXAI_TRYON_ENGINE"] = engine
     env["DRAPIXAI_TEST_MATRIX_DIR"] = str(matrix_dir)
-    env["DRAPIXAI_MODEL_DIR"] = env.get("DRAPIXAI_CATVTON_MODEL_DIR", str(APP_ROOT / "models" / "catvton"))
+    env.setdefault("DRAPIXAI_FASHN_WEIGHTS_DIR", str(APP_ROOT / "models" / "fashn-vton-1.5"))
 
     started_at = datetime.now(timezone.utc)
     completed = subprocess.run(
@@ -78,7 +78,7 @@ def main() -> int:
         "run_id": run_id,
         "run_root": str(run_root),
         "engines": results,
-        "decision": "CatVTON is the only configured engine; production rollout is gated by manual image review.",
+        "decision": "Stock FASHN v1.5 is the configured engine; production rollout is gated by manual image review.",
     }
     report_path = run_root / "benchmark_summary.json"
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")

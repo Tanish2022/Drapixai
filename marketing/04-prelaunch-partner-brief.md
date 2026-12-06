@@ -31,9 +31,9 @@ DrapixAI helps fashion ecommerce brands add AI-powered virtual try-on for upper-
 - Analytics visibility via dashboard.
 
 ## Current Commercial Snapshot
-- Trial: up to 300 try-ons over 12 days.
-- Starter: 1,000 upper-body try-ons/month.
-- Growth: 5,000 upper-body try-ons/month.
+- The 10-day trial includes up to 300 try-ons for a one-time ₹1 or US$1 fee. The selected plan renews monthly unless canceled. Live enrollment is closed.
+- Starter includes 500 successful upper-body try-ons per month for ₹2,999 or US$39.
+- Growth includes 5,000 successful upper-body try-ons per month for ₹14,999 or US$199.
 - Enterprise: custom volume and onboarding.
 
 ## What We Need From You

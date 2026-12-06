@@ -43,10 +43,16 @@ def write_transient_bytes(data: bytes) -> str:
         raise ValueError("EMPTY_TRANSIENT_PAYLOAD")
     reference = f"{_REFERENCE_PREFIX}{secrets.token_hex(24)}"
     path = _path_for(reference)
-    with path.open("xb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
+    # Only this writer may remove the file if the bounded spool fills up.
+    handle = path.open("xb")
+    try:
+        with handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
     try:
         path.chmod(0o600)
     except OSError:

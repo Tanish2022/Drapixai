@@ -20,7 +20,6 @@ from drapixai_ai.services.garment_preprocessor import (
 
 APP_ROOT = Path(os.getenv("DRAPIXAI_APP_ROOT", Path.cwd()))
 BASE = Path(os.getenv("DRAPIXAI_TEST_MATRIX_DIR", APP_ROOT / "runtime" / "test_matrix"))
-CATVTON_EXAMPLE_ROOT = APP_ROOT / "drapixai_ai" / "third_party" / "CatVTON" / "resource" / "demo" / "example"
 
 
 @dataclass(frozen=True)
@@ -94,39 +93,7 @@ REMOTE_CASES = [
 ]
 
 
-LOCAL_PEOPLE = [
-    ("cat_men_model_5", "men", "person/men/model_5.png"),
-    ("cat_men_model_7", "men", "person/men/model_7.png"),
-    ("cat_men_simon_1", "men", "person/men/Simon_1.png"),
-    ("cat_men_yifeng_0", "men", "person/men/Yifeng_0.png"),
-    ("cat_women_049713_0", "women", "person/women/049713_0.jpg"),
-    ("cat_women_model_3", "women", "person/women/1-model_3.png"),
-    ("cat_women_model_4", "women", "person/women/2-model_4.png"),
-    ("cat_women_model_8", "women", "person/women/model_8.png"),
-]
-
-LOCAL_UPPER_GARMENTS = [
-    ("plain_tshirt_light", "tshirt", "condition/upper/21514384_52353349_1000.jpg"),
-    ("printed_top_dark", "printed-top", "condition/upper/22790049_53294275_1000.jpg"),
-    ("white_blouse", "blouse", "condition/upper/23255574_53383833_1000.jpg"),
-    ("graphic_tshirt", "graphic-tshirt", "condition/upper/24083449_54173465_2048.jpg"),
-]
-
-LOCAL_CASES = [
-    Case(
-        slug=f"{person_slug}_{garment_slug}",
-        gender=gender,
-        garment_type=garment_type,
-        person_source="CatVTON bundled demo person asset",
-        garment_source="CatVTON bundled demo upper-body garment asset",
-        person_path=str(CATVTON_EXAMPLE_ROOT / person_path),
-        garment_path=str(CATVTON_EXAMPLE_ROOT / garment_path),
-    )
-    for person_slug, gender, person_path in LOCAL_PEOPLE
-    for garment_slug, garment_type, garment_path in LOCAL_UPPER_GARMENTS
-]
-
-CASES = REMOTE_CASES + LOCAL_CASES
+CASES = REMOTE_CASES
 
 
 def _download_image(url: str) -> bytes:

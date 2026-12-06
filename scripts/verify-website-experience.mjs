@@ -22,7 +22,7 @@ env.PATH=path.dirname(process.execPath)+path.delimiter+(process.env.PATH||proces
 for(const file of ['.env','.env.local','.env.production','.env.production.local']){const p=path.join(web,file);if(fs.existsSync(p))for(const [,key]of fs.readFileSync(p,'utf8').matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm))env[key]='';}
 const reserve=net.createServer();await new Promise(r=>reserve.listen(0,'127.0.0.1',r));const port=reserve.address().port;await new Promise(r=>reserve.close(r));const origin=`http://127.0.0.1:${port}`;
 const overrides=new Map();let loginStatus=200,loginError='INVALID_CREDENTIALS',termsDown=false,ready=true;
-const summary={email:'merchant@fixture.invalid',companyName:'Synthetic Merchant',planType:'trial',planName:'Trial',rendersUsed:0,quota:300,quotaRemaining:300,trialDaysLeft:12,storeConnected:false,storeVerified:false,uploadedGarmentCount:0,cacheReadyGarmentCount:0,discoveredProductCount:0,confirmedMatchCount:0,dailyUsage:[],recentRenders:[]};
+const summary={customerId:'DPX-17BEBB098A6D555F',email:'merchant@fixture.invalid',companyName:'Synthetic Merchant',planType:'trial',planName:'Trial',rendersUsed:0,quota:300,quotaRemaining:300,trialDaysLeft:12,storeConnected:false,storeVerified:false,uploadedGarmentCount:0,cacheReadyGarmentCount:0,discoveredProductCount:0,confirmedMatchCount:0,dailyUsage:[],recentRenders:[]};
 const profile={...summary,mobileNumber:null,themePreference:'light',catalogSyncSource:'manual',storeVerificationMetaTag:'synthetic-verification-tag'};
 const requests=[];
 const api=http.createServer(async(req,res)=>{
@@ -55,7 +55,7 @@ await new Promise(r=>api.listen(0,'127.0.0.1',r));const apiOrigin=`http://127.0.
 Object.assign(env,{NODE_ENV:'production',NEXT_TELEMETRY_DISABLED:'1',NEXT_DIST_DIR:`.next-review/website-${id}`,DRAPIXAI_PUBLIC_INDEXING:'0',NEXT_PUBLIC_WEB_BASE_URL:origin,NEXT_PUBLIC_API_BASE_URL:apiOrigin,DRAPIXAI_API_URL:apiOrigin,NEXTAUTH_URL:origin,NEXTAUTH_SECRET:crypto.randomBytes(48).toString('hex'),ADMIN_SESSION_SECRET:crypto.randomBytes(48).toString('hex'),DASHBOARD_SESSION_SECRET:crypto.randomBytes(48).toString('hex'),DRAPIXAI_DASHBOARD_PROXY_TOKEN:'synthetic-website-proxy',DRAPIXAI_AUTH_SYNC_TOKEN:'synthetic-website-sync',NEXT_PUBLIC_GOOGLE_AUTH_ENABLED:'0',GOOGLE_CLIENT_ID:'',GOOGLE_CLIENT_SECRET:'',NEXT_PUBLIC_DEMO_VIDEO_URL:'',NEXT_PUBLIC_SHOPIFY_APP_INSTALL_URL:''});
 let next,browser,page;let serverLog='';const pending=new Set();const pass=s=>{report.checks.push(s);console.log('PASS '+s);};
 const child=async(args,name)=>{const log=fs.openSync(path.join(out,name+'.log'),'w');const p=spawn(process.execPath,args,{cwd:web,env,windowsHide:true,stdio:['ignore',log,log]});let timer;try{const code=await Promise.race([new Promise(r=>p.on('exit',r)),new Promise((_,reject)=>{timer=setTimeout(()=>{p.kill();reject(Error('Owned build deadline exceeded'));},180000);})]);generated=new Map([...before].map(([name])=>[name,fs.readFileSync(path.join(web,name))]));assert.equal(code,0,name+' failed; inspect log');}finally{clearTimeout(timer);fs.closeSync(log);}};
-try{
+const run = async () => {
   await child(['node_modules/next/dist/bin/next','build','--webpack'],'build');generated=new Map([...before].map(([name])=>[name,fs.readFileSync(path.join(web,name))]));
   pass('Isolated private production build completed with synthetic configuration');
   next=spawn(process.execPath,['node_modules/next/dist/bin/next','start','-H','127.0.0.1','-p',String(port)],{cwd:web,env,windowsHide:true,stdio:['ignore','pipe','pipe']});next.stdout.on('data',d=>serverLog=(serverLog+d).slice(-32768));next.stderr.on('data',d=>serverLog=(serverLog+d).slice(-32768));
@@ -67,9 +67,69 @@ try{
   const go=async route=>{await page.goto(origin+route,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.documentElement.dataset.theme||document.title.startsWith('Terms version not found')||document.title.startsWith('Account access temporarily'));};
   const scan=async(label)=>{const regular=label.replace(' [dark]','');const headings={'/settings':'Keep the workspace simple and launch-ready.','/subscription':'Manage rollout capacity and commercial access.','/sdk-install':'Install DrapixAI on your store.'};if(headings[regular])await page.getByRole('heading',{name:headings[regular],exact:true}).waitFor();if(label.endsWith(' [dark]')&&regular!=='/sdk-install')await page.waitForFunction(()=>{const main=[...document.querySelectorAll('main')].find(el=>el.getClientRects().length>0);return main&&getComputedStyle(main).color==='rgb(237, 242, 237)';});await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});await page.waitForFunction(()=>document.title.trim().length>0,{},{timeout:5000});await page.evaluate(axe);const result=await page.evaluate(async()=>await window.axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}}));report.accessibility.push({route:label,violations:result.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))})),manualReview:result.incomplete.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))});};
   await go('/');await page.getByRole('button',{name:'Reject optional',exact:true}).click();
+  const submitAndCheckNavigation = async (sessionPath, destination, buttonName) => {
+    const [session, document] = await Promise.all([
+      page.waitForResponse(res => res.url() === origin + sessionPath && res.request().method() === 'POST'),
+      page.waitForResponse(res => res.url() === origin + destination && res.request().method() === 'GET'
+        && res.request().isNavigationRequest() && res.request().frame() === page.mainFrame()),
+      page.getByRole('button', {name:buttonName, exact:true}).click(),
+    ]);
+    assert.equal(session.status(), 200);
+    assert.equal(document.status(), 200);
+  };
+  const verifyMerchantSignIn = async () => {
+    await go('/dashboard');
+    const entry = new URL(page.url());
+    assert.equal(entry.pathname, '/auth/login');
+    assert.equal(entry.searchParams.get('next'), '/dashboard');
+    await page.getByLabel('Email', {exact:true}).fill(summary.email);
+    await page.getByLabel('Password', {exact:true}).fill('synthetic-fixture-password');
+    const [sessionCheck] = await Promise.all([
+      page.waitForResponse(res => res.url() === origin + '/api/dashboard/session' && res.request().method() === 'GET'),
+      submitAndCheckNavigation('/api/dashboard/session', '/dashboard', 'Sign in'),
+    ]);
+    assert.equal(sessionCheck.status(), 200);
+    await page.getByText(summary.customerId, {exact:true}).waitFor();
+    assert.equal(new URL(page.url()).pathname, '/dashboard');
+    pass('A signed-out merchant reaches the original dashboard and sees the correct customer ID immediately after signing in');
+  };
+  const verifyAdminSignIn = async () => {
+    await go('/admin');
+    const entry = new URL(page.url());
+    assert.equal(entry.pathname, '/admin-access');
+    assert.equal(entry.searchParams.get('next'), '/admin');
+    await page.getByLabel('Administrator email').fill('admin@fixture.invalid');
+    await page.getByLabel('Authenticator code').fill('123456');
+    await page.getByLabel('Password', {exact:true}).fill('synthetic-fixture-password');
+    await submitAndCheckNavigation('/api/admin/session', '/admin', 'Continue');
+    await page.getByRole('region', {name:'Customer lookup'}).getByLabel('Customer ID').waitFor();
+    assert.equal(new URL(page.url()).pathname, '/admin');
+    pass('Signing in after the protected admin redirect loads a fresh admin document and customer lookup without a manual refresh');
+  };
+  if (process.argv.includes('--account-sign-in') || process.argv.includes('--admin-sign-in')) {
+    if (process.argv.includes('--account-sign-in')) await verifyMerchantSignIn();
+    await verifyAdminSignIn();
+    assert.deepEqual(report.errors, []);
+    return;
+  }
   const publicRoutes=['/','/pricing','/demo','/virtual-try-on','/docs','/help','/contact','/privacy','/cookies','/refund-policy','/terms','/terms/2026-10-19','/terms/2026-10-21','/terms/invalid','/status','/changelog','/auth/login','/auth/register','/auth/forgot-password','/auth/terms','/admin-access','/missing-task3-page'];
   for(const route of publicRoutes){await go(route);await scan(route);}
   pass('All public pages, archived/current terms, account forms and 404 states scanned');
+  await go('/docs#agent-install');
+  const agentGuide = page.getByRole('region', {name: 'Install with your coding agent', exact: true});
+  const release = JSON.parse(fs.readFileSync(path.join(web,'app/lib/storefront-installer-release.json'),'utf8'));
+  const archive = await context.request.get(origin+release.archivePath);
+  assert.equal(archive.status(),200);
+  assert.equal(crypto.createHash('sha256').update(await archive.body()).digest('hex'),release.sha256);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.fixtureClipboard=text;}}}));
+  await agentGuide.getByRole('button',{name:'Copy install command'}).click();
+  const command = await page.evaluate(()=>window.fixtureClipboard);
+  assert.equal(command,`npx --yes --ignore-scripts "${origin}${release.archivePath}" --apply`);
+  await agentGuide.getByRole('button',{name:'Copy agent instructions'}).click();
+  const handoff = await page.evaluate(()=>window.fixtureClipboard);
+  assert.ok(handoff.includes(origin+release.archivePath) && handoff.includes('--json') && handoff.includes('server secrets'));
+  await agentGuide.screenshot({path:path.join(out,'agent-install-guide.png')});
+  pass('Public agent guide copies the versioned command and instructions and serves the matching installer bytes');
   await go('/auth/login');await page.getByLabel('Email',{exact:true}).fill('merchant@fixture.invalid');await page.getByLabel('Password',{exact:true}).fill('synthetic-fixture-password');
   loginStatus=401;await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.locator('[role="alert"]:not(#__next-route-announcer__)').filter({hasText:'email or password'}).waitFor();assert.equal(await page.getByLabel('Email',{exact:true}).getAttribute('aria-invalid'),'true');
   loginStatus=503;await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.locator('[role="alert"]:not(#__next-route-announcer__)').filter({hasText:'temporarily unavailable'}).waitFor();assert.ok(!await page.locator('[role="alert"]:not(#__next-route-announcer__)').innerText().then(s=>s.includes('INVALID_CREDENTIALS')));
@@ -87,20 +147,86 @@ try{
   await page.getByRole('button',{name:'Cookie preferences',exact:true}).focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>document.activeElement?.id==='privacy-preferences-heading');await scan('/auth/login [cookie preferences]');await page.getByRole('button',{name:'Reject optional',exact:true}).focus();await page.keyboard.press('Enter');assert.equal(await page.getByRole('button',{name:'Cookie preferences',exact:true}).evaluate(el=>el===document.activeElement),true);
   await go('/');await page.getByRole('button',{name:'Open support assistant',exact:true}).focus();await page.keyboard.press('Enter');await page.getByRole('dialog').waitFor();await scan('/auth/login [support dialog]');await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});assert.equal(await page.getByRole('button',{name:'Open support assistant',exact:true}).evaluate(el=>el===document.activeElement),true);
   pass('Keyboard operates password visibility, cookie choices and support dialog; focus returns after closing');
+  loginStatus=200;
+  await verifyMerchantSignIn();
+  assert.equal(await page.evaluate(async () => (await fetch('/api/dashboard/session', {method:'DELETE'})).status), 200);
   await go('/auth/login');await page.getByLabel('Email',{exact:true}).fill('merchant@fixture.invalid');await page.getByLabel('Password',{exact:true}).fill('synthetic-fixture-password');
   loginStatus=200;loginError='INVALID_CREDENTIALS';await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.waitForURL('**/onboarding');
   for(const route of ['/onboarding','/dashboard','/settings','/subscription','/sdk-install','/shopify/connect']){await go(route);await page.locator('h1').first().waitFor();await scan(route);assert.ok(!page.url().includes('/auth/login'),'Valid session was redirected: '+route);}
   pass('Genuine encrypted BFF session opens every merchant page; SDK install does not require exposing its key');
+  for (const route of ['/dashboard', '/settings']) {
+    await go(route);
+    await page.getByText(summary.customerId, {exact:true}).waitFor();
+    // Capture the value without changing the operator's actual clipboard.
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: {writeText: async value => { document.body.dataset.copiedCustomerId = value; }}
+    }));
+    await page.getByRole('button', {name:'Copy customer ID'}).click();
+    await page.getByRole('status').filter({hasText:'Customer ID copied.'}).waitFor();
+    assert.equal(await page.locator('body').getAttribute('data-copied-customer-id'), summary.customerId);
+  }
+  pass('Merchant can find and copy the same customer ID on the dashboard and account profile');
   overrides.set('GET /auth/terms',{body:{accepted:false,...terms}});await go('/auth/terms');await page.getByRole('checkbox').check();overrides.set('POST /auth/terms',{status:503,body:{error:'TERMS_ACCEPTANCE_UNAVAILABLE'}});await page.getByRole('button',{name:'Accept terms and continue',exact:true}).click();await page.locator('#terms-feedback[role="alert"]').filter({hasText:'could not confirm'}).waitFor();assert.ok(!await page.locator('#terms-feedback').innerText().then(s=>s.includes('not saved')));await scan('/auth/terms [acceptance unavailable]');
   overrides.delete('POST /auth/terms');await page.getByRole('button',{name:'Check again',exact:true}).click();await page.getByRole('checkbox').check();overrides.delete('GET /auth/terms');await page.getByRole('button',{name:'Accept terms and continue',exact:true}).click();await page.waitForURL('**/onboarding');
   pass('Uncertain terms acceptance requires a state recheck; confirmed acceptance resumes onboarding');
-  await go('/sdk-install');await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('fixture-denied');}}}));await page.getByRole('button',{name:'Copy instructions',exact:true}).click();await page.locator('[role="alert"]:not(#__next-route-announcer__)').filter({hasText:'copy it manually'}).waitFor();
+  await go('/onboarding');
+  await page.getByRole('link',{name:'Open Shopify setup'}).click();
+  await page.getByText('Synthetic Store is connected').waitFor();
+  assert.equal(await page.locator('pre').count(),0);
+  overrides.set('/shopify/status',{body:{installation:null}});
+  await go('/shopify/connect?connected=1');
+  await page.getByRole('link',{name:'Request Shopify setup'}).waitFor();
+  assert.equal(new URL(page.url()).pathname,'/sdk-install');
+  overrides.delete('/shopify/status');
+  overrides.set('POST /shopify/link-preview',{body:{shopDomain:'fixture.myshopify.com'}});
+  overrides.set('POST /shopify/link',{body:{ok:true,sync:{status:'pending'}}});
+  await go('/shopify/connect?installation=1&token=synthetic-fixture');
+  await page.getByRole('button',{name:'Connect this store to my workspace'}).click();
+  await page.waitForURL(origin+'/sdk-install');
+  await page.getByText('Synthetic Store is connected').waitFor();
+  await page.reload();
+  await page.getByText('Synthetic Store is connected').waitFor();
+  overrides.delete('POST /shopify/link-preview');
+  overrides.delete('POST /shopify/link');
+  await page.getByRole('button',{name:'HTML',exact:true}).click();
+  await page.getByRole('heading',{name:'HTML store setup'}).waitFor();
+  assert.equal(await page.getByRole('link',{name:'Request Shopify setup'}).count(),0);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('fixture-denied');}}}));await page.getByRole('button',{name:'Copy snippet',exact:true}).click();await page.locator('[role="alert"]:not(#__next-route-announcer__)').filter({hasText:'copy it manually'}).waitFor();
+  pass('Shopify onboarding opens a no-code setup, and a stale connection bookmark checks the actual store');
   pass('Clipboard refusal is visible and gives a manual-copy recovery path');
+  await page.getByRole('button',{name:'WooCommerce',exact:true}).click();
+  await page.getByText(/Register the shortcode below/).waitFor();
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.fixtureClipboard=text;}}}));
+  await page.getByRole('button',{name:'Copy WooCommerce setup for my agent'}).click();
+  const wooHandoff = await page.evaluate(()=>window.fixtureClipboard);
+  assert.ok(wooHandoff.includes('register_rest_route') && wooHandoff.includes('[drapixai_tryon]') && wooHandoff.includes('privately on the server'));
+  await page.getByRole('button',{name:'React',exact:true}).click();
+  await page.getByRole('heading',{name:'React store setup'}).waitFor();
+  await page.setViewportSize({width:320,height:800});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await page.setViewportSize({width:1440,height:1000});
 
   await go('/sdk-install');await page.getByRole('button',{name:'Sync now',exact:true}).click();await page.getByRole('status').filter({hasText:'sync request is pending'}).waitFor();assert.ok(!await page.locator('body').innerText().then(s=>s.includes('Sync complete: 0')));
   pass('HTTP 202 Shopify sync is shown as pending, not a fabricated completed count');
+  overrides.set('/shopify/preparation',{body:{counts:{queued:2},failures:[]}});
+  await page.getByRole('button',{name:'Refresh product status'}).click();
+  await page.getByRole('button',{name:'Prepare next batch'}).click();
+  await page.getByText('Preparation is paused. Your photos remain queued.').waitFor();
+  overrides.set('/shopify/preparation',{body:{counts:{review_required:1},failures:[]}});
+  await page.getByRole('button',{name:'Refresh product status'}).click();
+  await page.getByRole('link',{name:'View product reviews'}).waitFor();
+  overrides.set('/shopify/preparation',{body:{counts:{ready:1},failures:[]}});
+  await page.getByRole('button',{name:'Refresh product status'}).click();
+  await page.getByRole('link',{name:'Continue product setup'}).waitFor();
+  overrides.set('/analytics/summary',{body:{...summary, storeVerified:true, approvedTryOnResultCount:1, warningFreeTryOnCount:1, recentRenders:[{status:'complete',productId:'fixture-top'}]}});
+  overrides.set('/sdk/garments',{body:{items:[{garmentId:'fixture-image', confirmedProductId:'fixture-top', status:'ready', cacheKey:'fixture-cache',garmentType:'upper'}]}});
+  await page.getByRole('button',{name:'Refresh product status'}).click();
+  await page.getByRole('heading',{name:'Preview the try-on button'}).waitFor();
+  await page.getByText('Add block → Apps → DrapixAI Try-On').waitFor();
+  for(const path of ['/analytics/summary','/sdk/garments','/shopify/preparation']) overrides.delete(path);
+  pass('Shopify guides pending preparation, review, private preview, and theme placement from saved product state');
   overrides.set('/analytics/summary',{status:503,body:{error:'SYNTHETIC_PRIVATE_DATABASE_DETAILS'}});
-  for(const route of ['/dashboard','/settings','/subscription','/sdk-install']){await go(route);await page.locator('[role="alert"]:not(#__next-route-announcer__)').filter({hasText:/unavailable|could not/i}).waitFor();assert.ok(!page.url().includes('/auth/login'));await scan(route+' [outage]');}
+  for(const route of ['/dashboard','/settings','/subscription','/sdk-install']){await go(route);if(route==='/sdk-install'){await page.getByText('Synthetic Store is connected').waitFor();await page.getByRole('button',{name:'HTML',exact:true}).click();}await page.locator('[role="alert"]:not(#__next-route-announcer__)').filter({hasText:/unavailable|could not/i}).waitFor();assert.ok(!page.url().includes('/auth/login'));await scan(route+' [outage]');}
   overrides.delete('/analytics/summary');
   pass('Account data outages show recoverable errors without false logout or endless loading');
   await go('/settings');overrides.set('POST /account/profile',{status:500,body:{error:'SYNTHETIC_PRIVATE_DATABASE_DETAILS',message:'postgresql://synthetic-private-details'}});
@@ -132,7 +258,27 @@ try{
   pass('Merchant pages scanned with the supported dark theme');
     termsDown=true;const unavailable=await page.goto(origin+'/settings');assert.equal(unavailable.status(),503);await page.getByRole('heading',{name:'Account access is temporarily unavailable'}).waitFor();await scan('/settings [access check unavailable]');termsDown=false;
   pass('Protected-route access-check outage has accessible HTTP 503 recovery links, not a credentials failure');
-  await go('/admin-access');await page.getByLabel('Administrator email').fill('admin@fixture.invalid');await page.getByLabel('Authenticator code').fill('123456');await page.getByLabel('Password',{exact:true}).fill('synthetic-fixture-password');await page.getByRole('button',{name:'Continue',exact:true}).click();await page.waitForURL('**/admin');await scan('/admin');
+  await verifyAdminSignIn();
+  await scan('/admin');
+  const lookup = page.getByRole('region', { name: 'Customer lookup' });
+  const lookupPath = '/admin/customers/lookup';
+  overrides.set('POST ' + lookupPath, {body: {
+    customerId: summary.customerId, companyName: summary.companyName, email: summary.email,
+    mobileNumber: null, planName: 'Starter', active: true, subscriptionStatus: 'active', validUntil: '2027-01-10T00:00:00Z',
+  }});
+  const lookupRequest = page.waitForRequest(req => req.url() === origin + '/api/admin/proxy/customers/lookup' && req.method() === 'POST');
+  await lookup.getByLabel('Customer ID').fill(summary.customerId);
+  await lookup.getByRole('button', {name: 'Find customer'}).click();
+  assert.deepEqual((await lookupRequest).postDataJSON(), {customerId: summary.customerId});
+  await lookup.getByText(summary.companyName, {exact:true}).waitFor();
+  await lookup.getByText('Starter', {exact:true}).waitFor();
+  overrides.set('POST ' + lookupPath, {status:404, body:{error:'CUSTOMER_NOT_FOUND'}});
+  await lookup.getByLabel('Customer ID').fill('DPX-0000000000000000');
+  await lookup.getByRole('button', {name:'Find customer'}).click();
+  await lookup.getByText('No merchant has that customer ID.').waitFor();
+  assert.equal(await lookup.getByText(summary.email, {exact:true}).count(), 0);
+  overrides.delete('POST ' + lookupPath);
+  pass('Support can look up one customer by ID and a subsequent miss clears that customer’s details');
   overrides.set('/admin/overview',{status:503,body:{error:'SYNTHETIC_PRIVATE_DATABASE_DETAILS'}});await go('/admin');await page.locator('[role="alert"]:not(#__next-route-announcer__)').waitFor();assert.ok(!page.url().includes('/admin-access'));await scan('/admin [outage]');overrides.delete('/admin/overview');
   pass('Administrator data outages retain the account boundary and display a retry path');
   for(const route of [...publicRoutes,'/onboarding','/dashboard','/settings','/subscription','/sdk-install','/shopify/connect','/admin']){await page.setViewportSize({width:320,height:800});await go(route);const width=await page.evaluate(()=>({viewport:innerWidth,document:document.documentElement.scrollWidth,overflow:[...document.querySelectorAll('body *')].filter(el=>el.getBoundingClientRect().right>innerWidth+1&&!el.closest('pre,nav')).slice(0,12).map(el=>({tag:el.tagName,class:el.className,text:el.textContent?.slice(0,80),right:el.getBoundingClientRect().right}))}));report.reflow.push({route,...width});}
@@ -162,6 +308,9 @@ try{
     assert.ok(!(await context.cookies()).some(c=>c.name.endsWith(role+'_revocation')));
   }
   pass('Both session routes bound request size, retain a logout-only retry after upstream failure and confirm revocation on retry');
+};
+try {
+  await run();
   report.passed=true;
 }catch(error){report.failure=error.message;process.exitCode=1;if(page){report.pendingRequests=[...pending].map(r=>new URL(r.url()).pathname);report.lastText=await page.locator('body').innerText().catch(()=>null);await page.screenshot({path:path.join(out,'failure.png'),fullPage:true}).catch(()=>undefined);}}
 finally{

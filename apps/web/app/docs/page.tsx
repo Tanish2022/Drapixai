@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
 import { DISCOVERY_PAGES } from '@/app/lib/discovery-pages';
 import Link from 'next/link';
+import planCatalog from '../../../api/src/lib/public-plan-catalog.json';
 import { ArrowRight, Check, Code2, ExternalLink, Store, Upload } from 'lucide-react';
 import MarketingFooter from '@/app/components/MarketingFooter';
 import MarketingNav from '@/app/components/MarketingNav';
+import AgentInstallGuide from '@/app/components/AgentInstallGuide';
 import { PUBLIC_API_BASE_URL } from '@/app/lib/public-env';
 
 export const metadata: Metadata = DISCOVERY_PAGES['/docs'];
@@ -48,9 +50,8 @@ const steps = [
 ];
 
 const apiPlans = [
-  { name: 'Starter', quota: '1,000' },
-  { name: 'Growth', quota: '7,500' },
-  { name: 'Pro', quota: '25,000' },
+  { name: 'Starter', quota: planCatalog.starter.quota },
+  { name: 'Growth', quota: planCatalog.growth.quota },
 ];
 
 export default function DocsPage() {
@@ -66,21 +67,23 @@ export default function DocsPage() {
             <p className="mt-6 max-w-xl text-lg leading-8 text-[#5b665e]">
               DrapixAI prepares a garment once, connects it to the product ID, and serves that approved asset through Shopify or the REST API.
             </p>
+            <a href="#agent-install" className="mt-4 inline-flex min-h-11 items-center gap-2 font-semibold text-[#183f32] underline">Install with your coding agent <ArrowRight className="h-4 w-4" /></a>
           </div>
 
           <div className="border-l border-black/10 lg:pl-10">
-            <p className="text-sm font-semibold text-[#172019]">Expected first integration</p>
-            <p className="mt-2 text-3xl font-semibold text-[#183f32]">About one afternoon</p>
+            <p className="text-sm font-semibold text-[#172019]">First storefront test</p>
+            <p className="mt-2 text-3xl font-semibold text-[#183f32]">Preview one confirmed top</p>
             <dl className="mt-10 grid grid-cols-2 gap-x-8 gap-y-7 border-t border-black/10 pt-7 text-sm">
               <div><dt className="text-[#5d6961]">Generation mode</dt><dd className="mt-1 font-semibold">Standard</dd></div>
               <div><dt className="text-[#5d6961]">Garment source</dt><dd className="mt-1 font-semibold">Approved cache</dd></div>
-              <div><dt className="text-[#5d6961]">Storefront install</dt><dd className="mt-1 font-semibold">Theme block</dd></div>
+              <div><dt className="text-[#5d6961]">Storefront install</dt><dd className="mt-1 font-semibold">Shopify block or hosted SDK</dd></div>
               <div><dt className="text-[#5d6961]">API response</dt><dd className="mt-1 font-semibold">Image bytes</dd></div>
             </dl>
           </div>
         </div>
       </section>
 
+      <AgentInstallGuide />
       <section className="mx-auto max-w-[1440px] px-5 py-16 sm:px-8 lg:px-12">
         <div className="grid border-y border-black/10 lg:grid-cols-3 lg:divide-x lg:divide-black/10">
           {steps.map((step, index) => {
@@ -147,11 +150,11 @@ export default function DocsPage() {
                 Full billing rules <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
-            <div className="grid border-y border-black/10 sm:grid-cols-3 sm:divide-x sm:divide-black/10">
+            <div className="grid border-y border-black/10 sm:grid-cols-2 sm:divide-x sm:divide-black/10">
               {apiPlans.map((plan) => (
                 <div key={plan.name} className="border-b border-black/10 py-7 last:border-b-0 sm:border-b-0 sm:px-7">
                   <p className="text-sm font-bold text-[#31725b]">{plan.name}</p>
-                  <p className="mt-5 font-semibold">{plan.quota} successful try-ons</p>
+                  <p className="mt-5 font-semibold">{plan.quota.toLocaleString('en-US')} successful try-ons</p>
                 </div>
               ))}
             </div>

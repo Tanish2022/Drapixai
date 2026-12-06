@@ -6,49 +6,15 @@ DrapixAI's first concurrency target is three simultaneous Standard try-ons on on
 RTX PRO 6000 Blackwell Workstation Edition. Batch four is intentionally blocked
 until a separate quality, latency, stability, and memory review approves it.
 
-The existing API and SDK contract does not change. Each shopper still creates an
-ordinary RQ job and receives an independent result. The CUDA worker holds the first
-job for at most 150 milliseconds, collects up to two compatible jobs, and sends one
-true tensor batch to the single warm CatVTON model.
+The stock FASHN profile uses one candidate, disables adaptive batching and sets `DRAPIXAI_GPU_BATCH_MAX=1`. Concurrent requests enter the queue and are processed individually. Three simultaneous shoppers and a true three-image GPU batch are separate measurements. The existing worker reports per-request results.
 
-## Workstation configuration
+## Future batching experiment
 
-```dotenv
-DRAPIXAI_GPU_PRESET=rtx-pro-6000-blackwell
-DRAPIXAI_ADAPTIVE_BATCHING=1
-DRAPIXAI_GPU_BATCH_MAX=3
-DRAPIXAI_BATCH_WAIT_MS=150
-DRAPIXAI_BATCH_OOM_FALLBACK=1
-DRAPIXAI_BATCH_VRAM_HEADROOM_RATIO=0.20
-DRAPIXAI_CANDIDATE_COUNT=1
-```
-
-`DRAPIXAI_GPU_BATCH_MAX` is hard-capped at three in the current release. Changing
-the environment variable to four will not bypass that launch guard.
-
-Use a Blackwell-native Linux runtime. Do not copy the proven A100 CUDA 12.4
-environment directly to this workstation. The workstation runtime must use an
-approved CUDA 12.8-or-newer PyTorch build and must pass DrapixAI's direct, SDK,
-quality, dependency, and soak gates before it replaces any proven environment.
-
-## Isolation and fallback
-
-- The model is loaded once in one CUDA process.
-- Images remain transient-file references in Redis jobs; image bytes are not added
-  to Redis.
-- Requests with different inference steps or guidance settings are not combined.
-- Decode failures affect only the invalid request.
-- A batch CUDA out-of-memory error clears the CUDA cache and retries each request
-  through the unchanged Standard single-image path.
-- Candidate count remains one.
-- Per-result metadata records batch size, batch index, generation latency, peak
-  allocated VRAM, peak reserved VRAM, total VRAM, and remaining headroom.
-- Setting `DRAPIXAI_ADAPTIVE_BATCHING=0` immediately restores the previous
-  one-job-at-a-time worker behavior.
+Enable batching only on a separate candidate after implementing and validating tensor batching in the FASHN wrapper. The tests below describe that future candidate. The ordinary stock profile stays at one image per job.
 
 ## Three-user acceptance test
 
-Prepare three front-facing people and three approved v3 garment-cache keys in a
+Prepare three front-facing people and three approved FASHN garment-cache keys in a
 copy of:
 
 ```text

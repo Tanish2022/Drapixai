@@ -126,7 +126,7 @@ const sections = [
     title: '9. AI Stack',
     bullets: [
       'Runtime: Python FastAPI service.',
-      'Core try-on engine: CatVTON pipeline.',
+      'Core try-on engine: stock FASHN VTON v1.5.',
       'Garment pipeline: preprocessing, validation, cache storage, and retrieval.',
       'Request safety: internal service token for API-to-AI calls.',
       'Upper-body enforcement and standard-quality enforcement in the live path.',

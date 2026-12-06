@@ -18,13 +18,17 @@ const isSafePath = (segments: string[]) =>
   segments.length > 0 &&
   segments.every((segment) => segment && segment !== '.' && segment !== '..' && !segment.includes('/'));
 
-const isAllowedDashboardPath = (segments: string[]) => {
-  const [root, second] = segments;
+const isAllowedDashboardPath = (segments: string[], method: string) => {
+  const [root, second, action] = segments;
   if (root === 'analytics') return true;
   if (root === 'account') return true;
   if (root === 'sdk' && second && allowedSdkRoots.has(second)) return true;
   if (root === 'shopify' && second && allowedShopifyActions.has(second)) return true;
   if (root === 'billing' && second && allowedBillingActions.has(second) && segments.length === 2) return true;
+  if (root === 'billing' && second === 'razorpay' && segments.length === 3) {
+    return (method === 'GET' && (action === 'offers' || action === 'trial-invoice'))
+      || (method === 'POST' && (action === 'checkout' || action === 'cancel'));
+  }
   return false;
 };
 
@@ -38,7 +42,7 @@ const buildApiUrl = (request: NextRequest, segments: string[]) => {
 
 const proxyDashboardRequest = async (request: NextRequest, context: DashboardProxyContext) => {
   const { path = [] } = await context.params;
-  if (!isSafePath(path) || !isAllowedDashboardPath(path)) {
+  if (!isSafePath(path) || !isAllowedDashboardPath(path, request.method)) {
     return noStoreJson({ error: 'INVALID_DASHBOARD_PROXY_PATH' }, { status: 400 });
   }
 

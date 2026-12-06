@@ -24,16 +24,27 @@ const increment = (name: string, labels = '') => {
 
 const quoteLabel = (value: string) => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
 
-const stablePath = (requestPath: string, routeTemplate: unknown) => {
-  // Only Express's registered route template is exported, never a raw URL.
-  if (typeof routeTemplate !== 'string' || !/^\/[A-Za-z0-9_:/.\-]{0,159}$/.test(routeTemplate)) return '/:unmatched';
-  const mount = /^(\/email\/webhooks\/resend|\/auth\/terms|\/shopify\/webhooks|\/(?:auth|v1|sdk|analytics|account|billing|admin|shopify))(?=\/|$)/i.exec(requestPath)?.[1].toLowerCase() || '';
-  return (mount && routeTemplate !== mount && !routeTemplate.startsWith(`${mount}/`) ? `${mount}${routeTemplate}` : routeTemplate).replace(/\/$/, '') || '/';
+// Match nested mounts before their parents. These fixed prefixes are the only
+// part of the request URL allowed in a metric label.
+const knownRouterMount = /^(\/email\/webhooks\/resend|\/auth\/terms|\/shopify\/webhooks|\/(?:auth|v1|sdk|analytics|account|billing|admin|shopify))(?=\/|$)/i;
+const routeTemplatePattern = /^\/[A-Za-z0-9_:/.\-]{0,159}$/;
+
+const metricRoutePath = (requestPath: string, routeTemplate: unknown) => {
+  if (typeof routeTemplate !== 'string' || !routeTemplatePattern.test(routeTemplate)) {
+    return '/:unmatched';
+  }
+
+  const mount = knownRouterMount.exec(requestPath)?.[1].toLowerCase();
+  let path = routeTemplate;
+  if (mount && path !== mount && !path.startsWith(`${mount}/`)) {
+    path = mount + path;
+  }
+  return path.replace(/\/$/, '') || '/';
 };
 const methods = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'CONNECT', 'TRACE']);
 
 export const observeHttpResponse = (method: string, path: string, statusCode: number, routeTemplate?: unknown) => {
-  const route = quoteLabel(stablePath(path, routeTemplate));
+  const route = quoteLabel(metricRoutePath(path, routeTemplate));
   const safeMethod = methods.has(method.toUpperCase()) ? method.toUpperCase() : 'OTHER';
   const safeStatus = Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599 ? String(statusCode) : 'other';
   increment('drapixai_http_requests_total', `{method="${safeMethod}",path="${route}",status="${safeStatus}"}`);

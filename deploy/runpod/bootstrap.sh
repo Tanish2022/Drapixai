@@ -27,14 +27,9 @@ fi
 
 cd "$APP_ROOT"
 
-if [[ -f .gitmodules ]]; then
-  git submodule update --init --recursive
-fi
-
 python -m pip install --upgrade pip setuptools wheel
 python -m pip install -r drapixai_ai/requirements.txt
-python -m drapixai_ai.scripts.prepare_catvton
-python -m drapixai_ai.scripts.download_catvton
+bash deploy/runpod/prepare-fashn-assets.sh
 
 mkdir -p \
   "$APP_ROOT/models" \

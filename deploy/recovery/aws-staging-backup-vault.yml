@@ -1,0 +1,232 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private staging database drill vault in the company recovery account.
+
+# Review before deployment. The three dedicated roles must already exist.
+# Use the vault admin as the CloudFormation execution role. This stack does not
+# create roles, change trust policies, or issue credentials.
+Parameters:
+  BackupWriterRolePath:
+    Type: String
+    Description: Existing single-part backup writer role path/name, without a leading slash.
+    AllowedPattern: '([A-Za-z0-9_+=,.@-]+/)*[A-Za-z0-9_+=,.@-]{1,64}'
+  RecoveryReaderRolePath:
+    Type: String
+    Description: Existing independent off-site recovery role path/name, without a leading slash.
+    AllowedPattern: '([A-Za-z0-9_+=,.@-]+/)*[A-Za-z0-9_+=,.@-]{1,64}'
+  VaultAdminRolePath:
+    Type: String
+    Description: Existing vault-management and stack execution role path/name, without a leading slash.
+    AllowedPattern: '([A-Za-z0-9_+=,.@-]+/)*[A-Za-z0-9_+=,.@-]{1,64}'
+
+Rules:
+  SeparateDuties:
+    Assertions:
+      - Assert: !Not [!Contains [[!Ref BackupWriterRolePath, !Ref RecoveryReaderRolePath, !Ref VaultAdminRolePath], 'drapixai-cpu-staging-storage']]
+        AssertDescription: The existing staging application storage role cannot serve as a vault role.
+      - Assert: !Not [!Equals [!Ref BackupWriterRolePath, !Ref RecoveryReaderRolePath]]
+        AssertDescription: Writer and recovery reader must be separate roles.
+      - Assert: !Not [!Equals [!Ref BackupWriterRolePath, !Ref VaultAdminRolePath]]
+        AssertDescription: Writer and vault administrator must be separate roles.
+      - Assert: !Not [!Equals [!Ref RecoveryReaderRolePath, !Ref VaultAdminRolePath]]
+        AssertDescription: Recovery reader and vault administrator must be separate roles.
+
+Resources:
+  BackupKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Encrypts staging database recovery objects only.
+      KeySpec: SYMMETRIC_DEFAULT
+      KeyUsage: ENCRYPT_DECRYPT
+      EnableKeyRotation: true
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ManageKeyWithoutNormalDataAccess
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${VaultAdminRolePath}'
+            Action:
+              - kms:DescribeKey
+              - kms:GetKeyPolicy
+              - kms:PutKeyPolicy
+              - kms:ListKeyPolicies
+              - kms:GetKeyRotationStatus
+              - kms:EnableKeyRotation
+              - kms:ListResourceTags
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:UpdateKeyDescription
+            Resource: '*'
+          - Sid: RecoverKeyPolicyWithAccountRoot
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: [kms:DescribeKey, kms:GetKeyPolicy, kms:PutKeyPolicy]
+            Resource: '*'
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+          - Sid: EncryptSinglePartStagingUploadsThroughS3
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BackupWriterRolePath}'
+            Action: kms:GenerateDataKey
+            Resource: '*'
+            Condition:
+              StringEquals:
+                kms:ViaService: !Sub 's3.${AWS::Region}.${AWS::URLSuffix}'
+              StringLike:
+                kms:EncryptionContext:aws:s3:arn: !Sub 'arn:${AWS::Partition}:s3:::drapixai-staging-db-dr-${AWS::AccountId}-${AWS::Region}/staging/*'
+          - Sid: DecryptStagingVersionsThroughS3
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${RecoveryReaderRolePath}'
+            Action: kms:Decrypt
+            Resource: '*'
+            Condition:
+              StringEquals:
+                kms:ViaService: !Sub 's3.${AWS::Region}.${AWS::URLSuffix}'
+              StringLike:
+                kms:EncryptionContext:aws:s3:arn: !Sub 'arn:${AWS::Partition}:s3:::drapixai-staging-db-dr-${AWS::AccountId}-${AWS::Region}/staging/*'
+
+  VaultBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub 'drapixai-staging-db-dr-${AWS::AccountId}-${AWS::Region}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      ObjectLockEnabled: true
+      ObjectLockConfiguration:
+        ObjectLockEnabled: Enabled
+        Rule:
+          DefaultRetention:
+            Mode: GOVERNANCE
+            Days: 30
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled: false
+            ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt BackupKey.Arn
+
+  VaultPolicy:
+    Type: AWS::S3::BucketPolicy
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref VaultBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: RequireTLS
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt VaultBucket.Arn, !Sub '${VaultBucket.Arn}/*']
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+          - Sid: RequireTLS12OrNewer
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt VaultBucket.Arn, !Sub '${VaultBucket.Arn}/*']
+            Condition:
+              NumericLessThan:
+                s3:TlsVersion: '1.2'
+          - Sid: RestrictBucketLevelOperationsIncludingList
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: !GetAtt VaultBucket.Arn
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${VaultAdminRolePath}'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+          - Sid: ExcludeOtherPrincipalsFromObjects
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: !Sub '${VaultBucket.Arn}/*'
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BackupWriterRolePath}'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${RecoveryReaderRolePath}'
+          - Sid: DenyObjectsOutsideStaging
+            Effect: Deny
+            Principal: '*'
+            Action: [s3:PutObject, s3:GetObject, s3:GetObjectVersion, s3:GetObjectRetention]
+            NotResource: !Sub '${VaultBucket.Arn}/staging/*'
+          - Sid: DenyWriterObjectOperationsExceptUpload
+            Effect: Deny
+            Principal: '*'
+            NotAction: s3:PutObject
+            Resource: !Sub '${VaultBucket.Arn}/*'
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BackupWriterRolePath}'
+          - Sid: DenyReaderObjectOperationsExceptRead
+            Effect: Deny
+            Principal: '*'
+            NotAction: [s3:GetObjectVersion, s3:GetObjectRetention]
+            Resource: !Sub '${VaultBucket.Arn}/*'
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${RecoveryReaderRolePath}'
+          - Sid: RequireWriteOnceKey
+            Effect: Deny
+            Principal: '*'
+            Action: s3:PutObject
+            Resource: !Sub '${VaultBucket.Arn}/*'
+            Condition:
+              StringNotEquals:
+                s3:if-none-match: '*'
+          - Sid: RequireExplicitKMSEncryption
+            Effect: Deny
+            Principal: '*'
+            Action: s3:PutObject
+            Resource: !Sub '${VaultBucket.Arn}/*'
+            Condition:
+              StringNotEquals:
+                s3:x-amz-server-side-encryption: 'aws:kms'
+          - Sid: RequireExactVaultKey
+            Effect: Deny
+            Principal: '*'
+            Action: s3:PutObject
+            Resource: !Sub '${VaultBucket.Arn}/*'
+            Condition:
+              StringNotEquals:
+                s3:x-amz-server-side-encryption-aws-kms-key-id: !GetAtt BackupKey.Arn
+          - Sid: UploadStagingBackup
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BackupWriterRolePath}'
+            Action: s3:PutObject
+            Resource: !Sub '${VaultBucket.Arn}/staging/*'
+          - Sid: ReadStagingBackup
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${RecoveryReaderRolePath}'
+            Action: [s3:GetObjectVersion, s3:GetObjectRetention]
+            Resource: !Sub '${VaultBucket.Arn}/staging/*'
+
+Outputs:
+  VaultName:
+    Value: !Ref VaultBucket
+  VaultKeyArn:
+    Value: !GetAtt BackupKey.Arn

@@ -57,7 +57,7 @@ supported by dated evidence.
 - Local evidence is stored under `runtime/security/` and is intentionally not
   committed.
 - All 35 repository launch gates pass, including billing security contracts and
-  the immutable Standard CatVTON release profile.
+  the immutable Standard FASHN release profile.
 - A fresh PostgreSQL 16 disposable database applied all eight migrations;
   exact-period billing rollover, duplicate provider-event rejection, unique
   customer mapping, and immutable audit UPDATE/DELETE rejection passed.

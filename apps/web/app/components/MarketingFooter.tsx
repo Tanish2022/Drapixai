@@ -8,10 +8,8 @@ export default function MarketingFooter() {
       <div className="mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
         <div className="flex flex-col justify-between gap-8 border-b border-white/15 pb-10 md:flex-row md:items-end">
           <div>
-            <div className="inline-flex bg-white px-2 py-1">
-              <BrandLogo className="h-10 w-auto" />
-            </div>
-            <p className="mt-4 max-w-md text-sm leading-6 text-[#9fac9f]">Standard upper-body AI try-on infrastructure for fashion commerce.</p>
+            <BrandLogo onDark className="h-10 w-auto" />
+            <p className="mt-4 max-w-md text-sm leading-6 text-[#9fac9f]">Virtual try-on for fashion storefronts.</p>
             <address className="mt-4 max-w-md space-y-1 text-sm not-italic leading-6 text-[#bdc7bf]">
               <p className="font-semibold">{BUSINESS_DETAILS.legalName}</p>
               <p>{BUSINESS_DETAILS.address}</p>

@@ -23,8 +23,8 @@ export const ensureAdminUser = async (prisma: PrismaClient = runtimePrisma) => {
     const admin = existing ?? await db.user.create({
       data: {
         email, passwordHash: await hashPassword(password), role: 'system_admin',
-        companyName: 'DrapixAI Admin', planType: 'pro', selectedPlan: 'pro',
-        subscriptionPlan: 'pro', subscriptionStatus: 'active', subscriptionProvider: 'internal',
+        companyName: 'DrapixAI Admin', planType: 'growth', selectedPlan: 'growth',
+        subscriptionPlan: 'growth', subscriptionStatus: 'active', subscriptionProvider: 'internal',
       },
       select: { id: true },
     });

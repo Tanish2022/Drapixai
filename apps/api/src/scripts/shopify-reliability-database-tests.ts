@@ -1,3 +1,4 @@
+import { STOCK_UPPER_CACHE } from '../lib/stock-fashn-receipt';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import sharp from 'sharp';
@@ -42,7 +43,7 @@ export const verifyShopifyReliability = async (
       assert.equal(url.origin, 'http://localhost:8080'); aiRequests++;
       const payload = JSON.parse(String(options.body)); assert.equal(payload.admin_bypass, false); assert.equal(payload.garment_type, 'upper');
       const bytes = Buffer.from(payload.cloth_image_base64, 'base64');
-      const key = `v3-1024x1365:${payload.brand_id}:${payload.garment_id}:shirt:${crypto.createHash('sha256').update(bytes).digest('hex')}`;
+      const key = `${STOCK_UPPER_CACHE}:${payload.brand_id}:${payload.garment_id}:shirt:${crypto.createHash('sha256').update(bytes).digest('hex')}`;
       caches.add(key);
       if (aiHook) {const hook = aiHook; aiHook = undefined; await hook();}
       return new Response(JSON.stringify({cache_key:key,image_base64:image.toString('base64'),warnings:[]}));

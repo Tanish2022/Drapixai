@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-requirements="drapixai_ai/requirements.rtx-pro-6000.security-candidate.txt"
+requirements="drapixai_ai/requirements.txt"
 
 for command in docker git python3; do
   command -v "$command" >/dev/null 2>&1 || {
@@ -38,13 +38,11 @@ case "$output_dir/" in
 esac
 
 python3 "$repo_root/deploy/security/render_ai_candidate.py" --output-dir "$output_dir"
-dockerfile="$output_dir/Dockerfile"
-wheel_context="$(python3 "$repo_root/deploy/security/prepare_rtx_wheels.py" --output-dir "$output_dir/$commit")"
+dockerfile="$repo_root/drapixai_ai/docker/Dockerfile.fashn-stock"
 
 docker build \
-  --build-context "reviewed-wheels=$wheel_context" \
+  --platform linux/amd64 \
   --file "$dockerfile" \
-  --build-arg "DRAPIXAI_AI_REQUIREMENTS_FILE=$requirements" \
   --label "org.opencontainers.image.revision=$commit" \
   --label "ai.drapix.runtime-channel=rtx-security-candidate" \
   --tag "$tag" \

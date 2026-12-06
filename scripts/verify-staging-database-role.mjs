@@ -68,7 +68,14 @@ try {
   const provision = () => docker(["exec", name, "bash", "/opt/drapixai/provision-database-role.sh"]);
   assert.throws(provision, /Apply all release migrations/);
   checks.push("provisioning refuses an unmigrated database");
-  for (const input of inputs.slice(2)) sql(fs.readFileSync(path.join(root, input), "utf8"));
+  const legacyEmails = ["legacy-one@customer-id.invalid", "legacy-two@customer-id.invalid"];
+  for (const input of inputs.slice(2)) {
+    if (input.endsWith("/20261124100000_merchant_customer_id/migration.sql")) {
+      sql(`INSERT INTO "User" (email, "passwordHash") VALUES
+        ('${legacyEmails[0]}', 'fixture'), ('${legacyEmails[1]}', 'fixture');`);
+    }
+    sql(fs.readFileSync(path.join(root, input), "utf8"));
+  }
   sql('CREATE TABLE public._prisma_migrations (id text PRIMARY KEY);');
   provision();
   provision();
@@ -81,6 +88,30 @@ try {
   const login = docker(loginArgs, { env: { ...process.env, PGPASSWORD: password } });
   assert.equal(login, "drapixai_staging_api");
   checks.push("separate runtime login authenticates and rejects the bootstrap password");
+  const asApi = (statement) => sql(`SET ROLE drapixai_staging_api; ${statement}`);
+  const idFor = (email) => {
+    const result = asApi(`SELECT "customerId" FROM "User" WHERE email = '${email}';`);
+    const match = result.match(/\bDPX-[A-F0-9]{16}\b/g);
+    assert.equal(match?.length, 1, "Expected exactly one well-formed customer ID");
+    return match[0];
+  };
+  const newEmail = "new@customer-id.invalid";
+  asApi(`INSERT INTO "User" (email, "passwordHash") VALUES ('${newEmail}', 'fixture');`);
+  const ids = [...legacyEmails, newEmail].map(idFor);
+  assert.equal(new Set(ids).size, 3);
+  asApi(`UPDATE "User" SET "planType" = 'growth', "companyName" = 'Renamed fixture'
+    WHERE "customerId" = '${ids[0]}';`);
+  assert.equal(idFor(legacyEmails[0]), ids[0]);
+  assert.match(asApi(`SELECT "companyName", "planType" FROM "User" WHERE "customerId" = '${ids[0]}';`),
+    /Renamed fixture\s*\| growth/);
+  assert.throws(() => asApi(`UPDATE "User" SET "customerId" = '${ids[1]}' WHERE "customerId" = '${ids[0]}';`),
+    /customer ID cannot be changed/);
+  const insertId = (customerId) => asApi(`INSERT INTO "User" (email, "passwordHash", "customerId")
+    VALUES ('invalid@customer-id.invalid', 'fixture', '${customerId}');`);
+  assert.throws(() => insertId(ids[0]), /User_customerId_key/);
+  assert.throws(() => insertId("invalid-id"), /User_customerId_format/);
+  asApi(`DELETE FROM "User" WHERE "customerId" IN ('${ids.join("','")}');`);
+  checks.push("existing and new accounts receive unique immutable customer IDs; runtime lookup survives a plan and business name change");
   const verified = docker([
     "exec", name, "psql", "-X", "-U", "drapixai_staging", "-d", "drapixai_staging",
     "-f", "/opt/drapixai/verify-database-role.sql",

@@ -22,6 +22,14 @@ const identity = (req: EmbeddedRequest, res: Response, next: NextFunction) => {
 };
 const perShop = createRateLimitMiddleware(10, 60000, req => `shopify-embedded:${(req as EmbeddedRequest).shopifyIdentity!.shop}`);
 
+function workspaceOrigin() {
+  const web = new URL(process.env.DRAPIXAI_WEB_BASE_URL || '');
+  if (web.protocol !== 'https:' || web.username || web.password || web.search || web.hash || web.pathname !== '/') {
+    throw new Error('SHOPIFY_CONFIGURATION_INCOMPLETE');
+  }
+  return web;
+}
+
 router.get('/app', createRateLimitMiddleware(60, 60000), (req, res) => {
   // The document exposes no merchant data. Authenticate shop context before
   // granting iframe ancestry; all data/actions independently require an ID token.
@@ -42,13 +50,19 @@ router.get('/app', createRateLimitMiddleware(60, 60000), (req, res) => {
 });
 router.get('/embedded/status', createRateLimitMiddleware(60, 60000), identity, async (req: EmbeddedRequest, res) => {
   const installation = await prisma.shopifyInstallation.findUnique({where:{shopDomain:req.shopifyIdentity!.shop},select:{status:true,userId:true}});
-  return res.json({connected:installation?.status === 'active' && Boolean(installation.userId)});
+  if (installation?.status !== 'active' || !installation.userId) return res.json({connected:false});
+  try {
+    // The dashboard authenticates the visitor and selects their workspace.
+    // Returning to setup does not issue a link token or modify the installation.
+    return res.json({connected:true, workspaceUrl:new URL('/sdk-install', workspaceOrigin()).href});
+  } catch {
+    return res.status(503).json({error:'SHOPIFY_CONNECTION_UNAVAILABLE'});
+  }
 });
 router.post('/embedded/connect', createRateLimitMiddleware(20, 60000), identity, perShop, async (req: EmbeddedRequest, res) => {
   const {shop, subject, token} = req.shopifyIdentity!;
   try {
-    const web = new URL(process.env.DRAPIXAI_WEB_BASE_URL || '');
-    if (web.protocol !== 'https:' || web.username || web.password || web.search || web.hash || !['','/'].includes(web.pathname)) throw new Error('SHOPIFY_CONFIGURATION_INCOMPLETE');
+    const web = workspaceOrigin();
     const result = await withShopifyTokenLease(prisma, shop, async lease => {
       await requireShopifyAccountOwner(shop, token, subject);
       // The provider may have spent time verifying ownership. Never exchange a

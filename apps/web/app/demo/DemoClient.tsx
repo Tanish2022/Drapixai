@@ -165,7 +165,7 @@ export default function DemoClient() {
             <p className="text-xs font-bold uppercase text-[#31725b]">Public evaluation</p>
             <h1 className="mt-5 font-serif text-5xl leading-[1.02] text-[#101712] sm:text-6xl">Judge the garment, not the claim.</h1>
             <p className="mt-6 max-w-2xl text-lg leading-8 text-[#5b665e]">
-              Evaluate supported upper-body garments when the demo service is available. Results are illustrations for review, not guarantees of appearance, garment sizing or physical fit. Direct and storefront quality parity still requires release verification.
+              This demo previews tops. When the service is available, upload a clear photo of the person and a separate image of a shirt or blouse. The result illustrates appearance. Consult the product size chart for fit. Direct and storefront quality parity still requires release verification.
             </p>
             <a href="#live-demo-form" className="mt-8 inline-flex h-12 items-center gap-2 bg-[#183f32] px-5 text-sm font-bold text-white hover:bg-[#245a48]">
               Run a test <ArrowRight className="h-4 w-4" />

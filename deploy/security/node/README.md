@@ -204,4 +204,4 @@ embedded-library question. Real TLS/proxy/secret rotation, independent deployed
 penetration testing and operational drills remain required. AI remediation,
 delivered hardware, GPU quality/parity/four-request isolation/speed/soak, model
 rights, legal approval and controlled pilot/founder approval remain open. This
-candidate neither changes Standard CatVTON nor closes any original P0 gate.
+candidate was evaluated independently of the GPU engine and its release gates.

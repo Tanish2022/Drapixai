@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 APP_ROOT="${DRAPIXAI_APP_ROOT:-/workspace/drapixai}"
 REPO_URL="${DRAPIXAI_REPO_URL:-https://github.com/Tanish2022/Drapixai.git}"
-REPO_BRANCH="${DRAPIXAI_REPO_BRANCH:-codex/catvton-runpod-clean}"
+REPO_BRANCH="${DRAPIXAI_REPO_BRANCH:-}"
 ENV_FILE="${DRAPIXAI_AI_ENV_FILE:-$APP_ROOT/deploy/env/ai.runpod.env}"
 PORT="${PORT:-8080}"
 RUN_START="${DRAPIXAI_SETUP_START_SERVICES:-1}"
@@ -90,8 +90,8 @@ install_system_packages() {
     libxext6 \
     libxrender1 \
     redis-server
-  if command -v python3.11 >/dev/null 2>&1; then
-    "${APT_PREFIX[@]}" apt-get install -y --no-install-recommends python3.11-venv || true
+  if command -v python3.12 >/dev/null 2>&1; then
+    "${APT_PREFIX[@]}" apt-get install -y --no-install-recommends python3.12-venv || true
   fi
 }
 
@@ -121,21 +121,22 @@ sync_repo() {
       log "Existing non-git path found. Moving it to $backup_path"
       mv "$APP_ROOT" "$backup_path"
     fi
-    REPO_BRANCH="${REPO_BRANCH:-codex/catvton-runpod-clean}"
-    git clone --branch "$REPO_BRANCH" "$REPO_URL" "$APP_ROOT"
+    local branch_args=()
+    if [[ -n "$REPO_BRANCH" ]]; then branch_args=(--branch "$REPO_BRANCH"); fi
+    git clone "${branch_args[@]}" "$REPO_URL" "$APP_ROOT"
     cd "$APP_ROOT"
   fi
 }
 
 ensure_python_venv() {
-  log "Preparing Python 3.11 virtual environment"
+  log "Preparing Python 3.12 virtual environment"
   cd "$APP_ROOT"
-  if ! command -v python3.11 >/dev/null 2>&1; then
-    echo "python3.11 is required for the DrapixAI CatVTON stack." >&2
+  if ! command -v python3.12 >/dev/null 2>&1; then
+    echo "python3.12 is required for stock FASHN v1.5." >&2
     exit 1
   fi
   if [[ ! -x "$VENV_DIR/bin/python" ]]; then
-    python3.11 -m venv "$VENV_DIR"
+    python3.12 -m venv --system-site-packages "$VENV_DIR"
   fi
   # shellcheck disable=SC1091
   source "$VENV_DIR/bin/activate"
@@ -210,62 +211,21 @@ ensure_env_file() {
   upsert_env "DRAPIXAI_TRANSIENT_SPOOL_DIR" "/dev/shm/drapixai-tryon-spool"
   upsert_env "DRAPIXAI_TRANSIENT_SPOOL_TTL" "900"
   upsert_env "DRAPIXAI_ENV" "staging"
-  upsert_env "DRAPIXAI_TRYON_ENGINE" "catvton"
-  upsert_env "DRAPIXAI_CATVTON_SKIP_SAFETY_CHECK" "0"
-  upsert_env "DRAPIXAI_MODEL_DIR" "$APP_ROOT/models/catvton"
-  upsert_env "DRAPIXAI_CATVTON_MODEL_DIR" "$APP_ROOT/models/catvton"
-  upsert_env "DRAPIXAI_CATVTON_REPO_ID" "zhengchong/CatVTON"
-  upsert_env "DRAPIXAI_CATVTON_GIT_BRANCH" "edited"
-  upsert_env "DRAPIXAI_CATVTON_GIT_COMMIT" "7818397f25613beedb3d861a34769f607cfcf3b1"
-  upsert_env "DRAPIXAI_CATVTON_MODEL_REVISION" "2969fcf85fe62f2036605716f0b56f0b81d01d79"
-  upsert_env "DRAPIXAI_CATVTON_BASE_REPO_ID" "runwayml/stable-diffusion-inpainting"
-  upsert_env "DRAPIXAI_CATVTON_BASE_MODEL" "$APP_ROOT/models/stable-diffusion-inpainting"
-  upsert_env "DRAPIXAI_CATVTON_BASE_REVISION" "8a4288a76071f7280aedbdb3253bdb9e9d5d84bb"
-  upsert_env "DRAPIXAI_CATVTON_VAE_REPO_ID" "stabilityai/sd-vae-ft-mse"
-  upsert_env "DRAPIXAI_CATVTON_VAE_MODEL" "$APP_ROOT/models/sd-vae-ft-mse"
-  upsert_env "DRAPIXAI_CATVTON_VAE_REVISION" "31f26fdeee1355a5c34592e401dd41e45d25a493"
-  upsert_env "DRAPIXAI_GARMENT_CACHE_DIR" "$APP_ROOT/runtime/garments"
-  upsert_env "DRAPIXAI_GARMENT_CACHE_VERSION" "v3-1024x1365"
-  upsert_env "DRAPIXAI_GARMENT_TARGET_WIDTH" "1024"
-  upsert_env "DRAPIXAI_GARMENT_TARGET_HEIGHT" "1365"
-  upsert_env "DRAPIXAI_GARMENT_CONDITION_MAX_EDGE" "1536"
-  upsert_env "DRAPIXAI_RUNTIME_CACHE_ROOT" "$APP_ROOT/runtime/cache"
-  upsert_env "DRAPIXAI_INPUT_MAX_SIDE" "640"
-  upsert_env "DRAPIXAI_UPPER_BODY_REJECT_EDGE_RATIO" "0"
-  upsert_env "DRAPIXAI_INFERENCE_STEPS" "22"
-  upsert_env "DRAPIXAI_GUIDANCE_SCALE" "2.5"
-  upsert_env "DRAPIXAI_TARGET_TRYON_MS" "12000"
-  upsert_env "DRAPIXAI_ENABLE_GARMENT_COLOR_FIX" "1"
-  upsert_env "DRAPIXAI_GARMENT_COLOR_FIX_STRENGTH" "0.94"
-  upsert_env "DRAPIXAI_GARMENT_COLOR_FIX_EDGE_GUARD" "1"
-  upsert_env "DRAPIXAI_BACKGROUND_COLOR_CAST_THRESHOLD" "0.055"
-  upsert_env "DRAPIXAI_ENABLE_NATURAL_LIGHTING_FIX" "1"
-  upsert_env "DRAPIXAI_NATURAL_LIGHTING_STRENGTH" "0.55"
-  upsert_env "DRAPIXAI_ENABLE_FASHION_POLISH" "1"
-  upsert_env "DRAPIXAI_FASHION_POLISH_STRENGTH" "0.45"
-  upsert_env "DRAPIXAI_ENABLE_PERSON_CONTEXT_RESTORE" "0"
-  upsert_env "DRAPIXAI_PERSON_CONTEXT_RESTORE_STRENGTH" "0.92"
-  upsert_env "DRAPIXAI_GARMENT_FAST_PLAIN_BACKGROUND_MATTE" "0"
-  upsert_env "DRAPIXAI_CANDIDATE_COUNT" "1"
-  upsert_env "DRAPIXAI_MIN_QUALITY_SCORE" "0.95"
-  upsert_env "DRAPIXAI_ENABLE_LOWER_BODY" "0"
-  upsert_env "DRAPIXAI_ENABLE_REFINEMENT" "0"
-  upsert_env "DRAPIXAI_ENABLE_UPSCALE" "0"
-  upsert_env "DRAPIXAI_PRELOAD_MODEL" "1"
-  upsert_env "DRAPIXAI_ENABLE_XFORMERS" "1"
-  upsert_env "DRAPIXAI_ENABLE_TF32" "1"
-  upsert_env "DRAPIXAI_ENABLE_VAE_TILING" "1"
-  upsert_env "DRAPIXAI_ENABLE_CPU_OFFLOAD" "0"
-  upsert_env "DRAPIXAI_OPENPOSE_DEVICE" "cuda"
-  upsert_env "DRAPIXAI_LOW_VRAM" "0"
-  upsert_env "DRAPIXAI_OUTPUT_FORMAT" "png"
-  upsert_env "DRAPIXAI_ENABLE_FINAL_OUTPUT_UPSCALE" "1"
-  upsert_env "DRAPIXAI_OUTPUT_WIDTH" "1024"
-  upsert_env "DRAPIXAI_OUTPUT_HEIGHT" "1365"
+  # Apply the same stock generation settings used by the serving image.
+  while IFS='=' read -r key value; do
+    [[ -n "$key" && "$key" != "#"* ]] || continue
+    upsert_env "$key" "$value"
+  done < "$APP_ROOT/deploy/release/standard-fashn-v15-upper-v1.env"
+  upsert_env DRAPIXAI_FASHN_WEIGHTS_DIR "$APP_ROOT/models/fashn-vton-1.5"
+  upsert_env U2NET_HOME "$APP_ROOT/models/fashn-vton-1.5/garment-preprocessing"
+  upsert_env DRAPIXAI_GARMENT_CACHE_DIR "$APP_ROOT/runtime/garments"
+  upsert_env DRAPIXAI_RUNTIME_CACHE_ROOT "$APP_ROOT/runtime/cache"
+  upsert_env DRAPIXAI_GARMENT_CONDITION_MAX_EDGE 1536
+  upsert_env DRAPIXAI_ENABLE_XFORMERS 0
 
   local current_token
   current_token="$(grep '^DRAPIXAI_ADMIN_TOKEN=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- || true)"
-  if [[ -z "$current_token" || "$current_token" == "replace-with-a-long-random-secret" ]]; then
+  if [[ -z "$current_token" || "$current_token" == replace-* ]]; then
     upsert_env "DRAPIXAI_ADMIN_TOKEN" "$(generate_secret)"
   fi
 
@@ -312,7 +272,6 @@ create_runtime_dirs() {
     "$APP_ROOT/runtime/cache/torch" \
     "$APP_ROOT/runtime/cache/u2net" \
     "$APP_ROOT/runtime/test_assets" \
-    "$APP_ROOT/runtime/catvton_smoke" \
     "$APP_ROOT/runtime/test_matrix"
 }
 
@@ -322,16 +281,9 @@ install_python_stack() {
   python - <<'PY'
 import sys
 
-if sys.version_info[:2] != (3, 11):
-    raise SystemExit(
-        f"Python {sys.version_info.major}.{sys.version_info.minor} detected. "
-        "Use RunPod image runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04 "
-        "for the DrapixAI production CatVTON stack."
-    )
+if sys.version_info[:2] != (3, 12):
+    raise SystemExit("Use the approved PyTorch 2.11 CUDA 12.8 runtime with Python 3.12.")
 PY
-  if [[ -f .gitmodules ]]; then
-    git submodule update --init --recursive
-  fi
   python -m pip install --upgrade pip setuptools wheel
   python -m pip install -r drapixai_ai/requirements.txt
 }
@@ -341,10 +293,9 @@ download_models_if_needed() {
     log "Skipping model download because DRAPIXAI_SETUP_SKIP_MODEL_DOWNLOAD=1"
     return
   fi
-  log "Preparing CatVTON model assets"
+  log "Preparing pinned stock FASHN and output safety artifacts"
   cd "$APP_ROOT"
-  python -m drapixai_ai.scripts.download_catvton
-  python -m drapixai_ai.scripts.prepare_catvton
+  bash deploy/runpod/prepare-fashn-assets.sh
 }
 
 run_preflight() {

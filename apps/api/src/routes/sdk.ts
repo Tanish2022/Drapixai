@@ -10,6 +10,7 @@ import { acquireTryOnSlot } from '../lib/tryon-concurrency';
 import { dispatchTryOnWithUsage } from '../lib/tryon-dispatch';
 import { aiRequestSignal } from '../lib/ai-request-signal';
 import { requireTryOnIntake } from '../lib/tryon-intake';
+import { getExpectedCacheVersion, stockFashnReceipt, stockPreparationKey, stockSkuApproved } from '../lib/stock-fashn-receipt';
 import { PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import multer from 'multer';
 import fs from 'fs';
@@ -169,16 +170,9 @@ const rejectInvalidMultipartFields = (req: any, res: any) => {
 };
 const AI_URL = process.env.DRAPIXAI_AI_URL || 'http://localhost:8080';
 const ADMIN_TOKEN = process.env.DRAPIXAI_ADMIN_TOKEN || '';
-const REQUIRE_GARMENT_CACHE = (process.env.DRAPIXAI_REQUIRE_GARMENT_CACHE || '1') === '1';
-const GARMENT_APPROVAL_REQUIRED = (process.env.DRAPIXAI_GARMENT_APPROVAL_REQUIRED || '0') === '1';
 const TRYON_LATENCY_TARGET_MS = Number(process.env.DRAPIXAI_TARGET_TRYON_MS || 12000);
 const AUTO_REJECT_BAD_RESULTS = (process.env.DRAPIXAI_AUTO_REJECT_BAD_RESULTS || '1') === '1';
-const SDK_PREFER_ORIGINAL_GARMENT_FOR_TRYON = (process.env.DRAPIXAI_SDK_PREFER_ORIGINAL_GARMENT_FOR_TRYON || '0') === '1';
-const SDK_GENERATION_SOURCE = (process.env.DRAPIXAI_SDK_GENERATION_SOURCE || 'original_verified').toLowerCase();
-const EXPECTED_GARMENT_CACHE_VERSION = process.env.DRAPIXAI_GARMENT_CACHE_VERSION || 'v3-1024x1365';
 const ENABLE_LOWER_BODY = (process.env.DRAPIXAI_ENABLE_LOWER_BODY || '0') === '1';
-const LOWER_BODY_ADMIN_REVIEW_REQUIRED = (process.env.DRAPIXAI_LOWER_BODY_ADMIN_REVIEW_REQUIRED || '1') === '1';
-const EXPECTED_LOWER_BODY_CACHE_VERSION = process.env.DRAPIXAI_LOWER_BODY_CACHE_VERSION || 'lower-v1-1024x1365';
 const LOWER_BODY_ALLOWED_CATEGORIES = new Set(
   (process.env.DRAPIXAI_LOWER_BODY_ALLOWED_CATEGORIES || 'jeans,pants,trousers,shorts,skirt,leggings,joggers')
     .split(',')
@@ -211,9 +205,6 @@ const normalizeGarmentType = (value: unknown) => {
   if (normalized === 'lower' || normalized === 'lower_body') return 'lower';
   return '';
 };
-
-const getExpectedCacheVersion = (garmentType: string) =>
-  garmentType === 'lower' ? EXPECTED_LOWER_BODY_CACHE_VERSION : EXPECTED_GARMENT_CACHE_VERSION;
 
 const isLowerCategoryAllowed = (category: string | undefined | null, profile?: string | undefined | null) => {
   const haystack = `${category || ''} ${profile || ''}`.toLowerCase();
@@ -258,7 +249,8 @@ const getCacheImageInfo = async (cacheKey: string, garmentType = 'upper') => {
     height,
     version,
     matchesExpectedSize: width === EXPECTED_GARMENT_CACHE_WIDTH && height === EXPECTED_GARMENT_CACHE_HEIGHT,
-    matchesExpectedVersion: version === getExpectedCacheVersion(garmentType) || isExpectedCacheKey(cacheKey, garmentType),
+    matchesExpectedVersion: isExpectedCacheKey(cacheKey, garmentType)
+      && version === getExpectedCacheVersion(garmentType),
   };
 };
 
@@ -266,40 +258,6 @@ const getAiHeaders = (headers: Record<string, string> = {}) => ({
   ...headers,
   ...(AI_SERVICE_TOKEN ? { 'x-drapixai-service-token': AI_SERVICE_TOKEN } : {}),
 });
-
-const getImageExtension = (contentType: string) => {
-  if (contentType.includes('jpeg') || contentType.includes('jpg')) return '.jpg';
-  if (contentType.includes('webp')) return '.webp';
-  return '.png';
-};
-
-const uploadReviewImage = async (
-  userId: number,
-  requestId: string,
-  kind: 'person' | 'garment' | 'result',
-  imageBytes: Buffer,
-  contentType: string
-): Promise<string> => {
-  const extension = getImageExtension(contentType);
-  const key = `tryon-review/${userId}/${requestId}/${kind}${extension}`;
-  try {
-    await s3.send(new PutObjectCommand({
-      Bucket: BUCKET,
-      Key: key,
-      Body: imageBytes,
-      ContentType: contentType,
-      ...getStorageEncryptionParams(),
-    }));
-    return `s3://${BUCKET}/${key}`;
-  } catch (error) {
-    if (!STORAGE_LOCAL_FALLBACK_ALLOWED) throw error;
-    const localDir = buildUploadPath('tryon-review', userId, requestId);
-    fs.mkdirSync(localDir, { recursive: true });
-    const localPath = path.join(localDir, `${kind}${extension}`);
-    fs.writeFileSync(localPath, imageBytes);
-    return `local:${localPath}`;
-  }
-};
 
 const getUserPlanContext = (user: {
   planType?: string | null;
@@ -342,26 +300,6 @@ const uploadOriginalGarment = async (
     fs.writeFileSync(localPath, fileContent);
     return `local:${localPath}`;
   }
-};
-
-const fetchOriginalGarment = async (originalUrl: string): Promise<Buffer | null> => {
-  if (originalUrl.startsWith('local:')) {
-    return readLocalUploadFile(originalUrl);
-  }
-  if (originalUrl.startsWith('s3://')) {
-    const rest = originalUrl.replace('s3://', '');
-    const [bucket, ...keyParts] = rest.split('/');
-    const key = keyParts.join('/');
-    try {
-      const resp: any = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
-      const chunks: Buffer[] = [];
-      for await (const chunk of resp.Body) chunks.push(chunk);
-      return Buffer.concat(chunks);
-    } catch {
-      return null;
-    }
-  }
-  return null;
 };
 
 const uploadThumbnail = async (
@@ -419,7 +357,7 @@ const listGarmentsWithMatchState = async (userId: number) => {
       garmentId: garment.garmentId,
       displayName: garment.displayName,
       cacheKey: garment.cacheKey,
-      status: garment.status,
+      status: garment.status === 'ready' && !stockSkuApproved(garment) ? 'missing' : garment.status,
       productName: garment.productName,
       category: garment.category,
       garmentType: garment.garmentType,
@@ -755,7 +693,6 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
     const explicitGarmentId = req.body.garment_id as string | undefined;
     const requestedProductId = req.body.productId as string | undefined;
     const garmentId = explicitGarmentId || requestedProductId;
-    const clothCacheKey = req.body.cloth_cache_key as string | undefined;
     if (!enforceStorefrontProductScope(req, res, requestedProductId)) {
       cleanupTryOnUploadFiles();
       return;
@@ -790,20 +727,9 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
       });
     }
 
-    if (REQUIRE_GARMENT_CACHE && !garmentId && !clothCacheKey) {
+    if (!garmentId) {
       cleanupTryOnUploadFiles();
-      return res.status(400).json({
-        error: 'GARMENT_CACHE_REQUIRED',
-        message: 'Provide garment_id or cloth_cache_key'
-      });
-    }
-
-    if (!clothFile && !garmentId && !clothCacheKey) {
-      cleanupTryOnUploadFiles();
-      return res.status(400).json({
-        error: 'Cloth image required',
-        message: 'Provide cloth_image or garment_id or cloth_cache_key'
-      });
+      return res.status(409).json({ error: 'APPROVED_STOCK_GARMENT_REQUIRED' });
     }
 
     const now = new Date();
@@ -856,168 +782,45 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
 
     try {
       const personBytes = fs.readFileSync(personFile.path);
-      let clothBase64 = '';
-      let cacheKey = clothCacheKey;
-      let garmentRecord: any = null;
-      let garmentReviewUrl: string | undefined;
-      let originalGarmentBytes: Buffer | null = null;
-      const resolvedGarmentId = garmentId ?? '';
-      let actualGarmentId = resolvedGarmentId;
-      if (garmentId) {
-        const garment = explicitGarmentId
-          ? await prisma.garment.findUnique({
-              where: { userId_garmentId: { userId: user.id, garmentId: resolvedGarmentId } }
-            })
-          : await resolveConfirmedGarmentForProduct(prisma, user.id, resolvedGarmentId);
-        if (!garment) {
-          return res.status(409).json({
-            error: 'GARMENT_MAPPING_NOT_CONFIRMED',
-            message: 'This product does not have a confirmed garment mapping yet. Confirm the product pairing in the dashboard first.'
-          });
-        }
-        garmentRecord = garment;
-        actualGarmentId = garment.garmentId;
-        const storedGarmentType = normalizeGarmentType(garment.garmentType || 'upper');
-        if (storedGarmentType !== garmentType) {
-          return res.status(409).json({
-            error: 'GARMENT_TYPE_MISMATCH',
-            message: `This garment is stored as ${storedGarmentType || 'unknown'}, but the request asked for ${garmentType}.`
-          });
-        }
-        garmentReviewUrl = garment.thumbnailUrl || garment.originalUrl || undefined;
-        if (!garment.cacheKey) {
-          return res.status(409).json({ error: 'GARMENT_NOT_READY' });
-        }
-        const approvalRequiredForType = GARMENT_APPROVAL_REQUIRED || (garmentType === 'lower' && LOWER_BODY_ADMIN_REVIEW_REQUIRED);
-        if (approvalRequiredForType && garment.status === 'pending') {
-          return res.status(403).json({ error: 'GARMENT_PENDING_APPROVAL' });
-        }
-        if (garment.status === 'rejected') {
-          return res.status(403).json({ error: 'GARMENT_REJECTED', reason: garment.rejectedReason || '' });
-        }
-        cacheKey = garment.cacheKey;
-        if (SDK_PREFER_ORIGINAL_GARMENT_FOR_TRYON && garment.originalUrl) {
-          originalGarmentBytes = await fetchOriginalGarment(garment.originalUrl);
-          if (originalGarmentBytes && originalGarmentBytes.length <= MAX_UPLOAD_BYTES) {
-            clothBase64 = originalGarmentBytes.toString('base64');
-            cacheKey = undefined;
-          }
-        }
+      const garment = requestedProductId
+        ? await resolveConfirmedGarmentForProduct(prisma, user.id, requestedProductId)
+        : await prisma.garment.findUnique({ where: { userId_garmentId: { userId: user.id, garmentId } } });
+      if (!garment || (explicitGarmentId && garment.garmentId !== explicitGarmentId)) {
+        return res.status(409).json({ error: 'GARMENT_MAPPING_NOT_CONFIRMED',
+          message: 'Confirm this product’s garment pairing in the dashboard before storefront try-on.' });
       }
-      if (!cacheKey && !clothBase64) {
-        if (!clothFile) {
-          return res.status(400).json({ error: 'CLOTH_IMAGE_REQUIRED' });
-        }
-        const clothBytes = fs.readFileSync(clothFile.path);
-        clothBase64 = clothBytes.toString('base64');
-        garmentReviewUrl = await uploadReviewImage(
-          user.id,
-          requestId,
-          'garment',
-          clothBytes,
-          clothFile.mimetype || 'image/png'
-        );
+      if (normalizeGarmentType(garment.garmentType) !== garmentType) {
+        return res.status(409).json({ error: 'GARMENT_TYPE_MISMATCH' });
+      }
+      if (!garment.cacheKey) return res.status(409).json({ error: 'GARMENT_NOT_READY' });
+      if (garment.status === 'pending') return res.status(403).json({ error: 'GARMENT_PENDING_APPROVAL' });
+      if (garment.status === 'rejected') return res.status(403).json({ error: 'GARMENT_REJECTED', reason: garment.rejectedReason || '' });
+      if (!stockSkuApproved(garment)) {
+        return res.status(409).json({ error: 'GARMENT_CACHE_STALE',
+          message: 'Prepare this SKU with the current stock model and approve it before storefront try-on.' });
+      }
+      const cacheInfo = await getCacheImageInfo(garment.cacheKey, garmentType);
+      if (!cacheInfo.ok) return res.status(409).json({ error: 'GARMENT_CACHE_MISS' });
+      if (!cacheInfo.matchesExpectedSize || !cacheInfo.matchesExpectedVersion) {
+        return res.status(409).json({ error: 'GARMENT_CACHE_QUALITY_MISMATCH',
+          message: 'Rebuild and review this garment cache before storefront try-on.' });
       }
       const selectedQuality = normalizeSdkQuality(req.body.quality || plan.quality);
       if (!selectedQuality) {
-        return res.status(400).json({
-          error: 'INVALID_QUALITY',
-          message: 'DrapixAI storefront SDK supports Standard quality for production try-on.'
-        });
+        return res.status(400).json({ error: 'INVALID_QUALITY',
+          message: 'DrapixAI storefront SDK supports Standard quality for production try-on.' });
       }
-
-      let finalCacheKey = cacheKey || undefined;
-      let garmentCacheStatus = finalCacheKey ? 'verified' : 'direct_upload';
-      const sdkOperationalWarnings: string[] = [];
-      let generationGarmentSource = finalCacheKey ? 'cache' : 'direct_upload';
-
-      const regenerateCacheFromOriginal = async (reason: string) => {
-        if (!garmentRecord?.originalUrl || !actualGarmentId) return false;
-        const originalBytes = await fetchOriginalGarment(garmentRecord.originalUrl);
-        if (!originalBytes) return false;
-        const regenPayload = {
-          cloth_image_base64: originalBytes.toString('base64'),
-          brand_id: String(user.id),
-          garment_id: actualGarmentId,
-          category: garmentRecord.category || undefined,
-          product_name: garmentRecord.productName || garmentRecord.displayName || undefined,
-          garment_type: garmentType,
-          admin_bypass: false
-        };
-        const regenRes = await aiFetch(`${AI_URL}/ai/garment/preprocess/base64`, {
-          method: 'POST',
-          headers: getAiHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(regenPayload)
-        });
-        if (!regenRes.ok) return false;
-        const regen = await regenRes.json() as GarmentPreprocessResponse;
-        if (!regen.cache_key || !isExpectedCacheKey(regen.cache_key, garmentType)) return false;
-        finalCacheKey = regen.cache_key as string;
-        garmentCacheStatus = reason;
-        sdkOperationalWarnings.push(reason.toUpperCase());
-        await prisma.garment.update({
-          where: { userId_garmentId: { userId: user.id, garmentId: actualGarmentId } },
-          data: { cacheKey: finalCacheKey, status: garmentType === 'lower' ? garmentRecord.status : 'ready' }
-        });
-        return true;
-      };
-
-      if (finalCacheKey) {
-        if (!isExpectedCacheKey(finalCacheKey, garmentType)) {
-          const regenerated = await regenerateCacheFromOriginal('garment_cache_regenerated_stale_version');
-          if (!regenerated) {
-            return res.status(409).json({
-              error: 'GARMENT_CACHE_STALE',
-              message: `Regenerate this garment cache with ${getExpectedCacheVersion(garmentType)} before storefront try-on.`
-            });
-          }
-        }
-
-        const cacheInfo = await getCacheImageInfo(finalCacheKey, garmentType);
-        if (!cacheInfo.ok) {
-          const regenerated = await regenerateCacheFromOriginal('garment_cache_regenerated_miss');
-          if (!regenerated) {
-            return res.status(409).json({
-              error: 'GARMENT_CACHE_MISS',
-              message: 'The cached garment asset is missing. Regenerate this product cache before storefront try-on.'
-            });
-          }
-        } else if (!cacheInfo.matchesExpectedSize || !cacheInfo.matchesExpectedVersion) {
-          const regenerated = await regenerateCacheFromOriginal('garment_cache_regenerated_quality_mismatch');
-          if (!regenerated) {
-            return res.status(409).json({
-              error: 'GARMENT_CACHE_QUALITY_MISMATCH',
-              message: `Regenerate this garment cache at ${EXPECTED_GARMENT_CACHE_WIDTH}x${EXPECTED_GARMENT_CACHE_HEIGHT} before storefront try-on.`
-            });
-          }
-        }
-      }
-
-      if (
-        finalCacheKey
-        && SDK_GENERATION_SOURCE === 'original_verified'
-        && garmentRecord?.originalUrl
-      ) {
-        const originalBytes = originalGarmentBytes || await fetchOriginalGarment(garmentRecord.originalUrl);
-        if (originalBytes && originalBytes.length <= MAX_UPLOAD_BYTES) {
-          clothBase64 = originalBytes.toString('base64');
-          generationGarmentSource = 'original_verified_cache_gate';
-        } else {
-          generationGarmentSource = 'cache';
-          sdkOperationalWarnings.push('ORIGINAL_GENERATION_SOURCE_UNAVAILABLE');
-        }
-      }
-
+      const garmentReviewUrl = garment.thumbnailUrl || garment.originalUrl || undefined;
       const payload = {
         user_id: String(user.id),
         person_image_base64: personBytes.toString('base64'),
-        cloth_image_base64: clothBase64,
+        cloth_image_base64: '',
         quality: selectedQuality,
         garment_type: garmentType,
         garment_category: garmentType === 'lower'
-          ? resolveLowerCategory(garmentRecord?.category || req.body.garment_category, garmentRecord?.productName || garmentRecord?.displayName)
+          ? resolveLowerCategory(garment.category || req.body.garment_category, garment.productName || garment.displayName)
           : undefined,
-        cloth_cache_key: generationGarmentSource === 'cache' ? finalCacheKey : undefined
+        cloth_cache_key: garment.cacheKey,
       };
 
       const admission = await reserveTryOnUsage(prisma, user.id, apiKey.id, requestId, 'tryon');
@@ -1064,7 +867,8 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
 
       const buffer = Buffer.from(await aiResponse.arrayBuffer());
       const contentType = detectImageMimeType(buffer);
-      if (!contentType) {
+      const modelReceipt = stockFashnReceipt(aiResponse.headers, garmentType);
+      if (!contentType || !modelReceipt) {
         try {
           if (!await releaseProvenNoResultUsage(prisma, usageTicket, 'ai_terminal_failure')) {
             throw new Error('QUOTA_RESERVATION_ALREADY_SETTLED');
@@ -1074,8 +878,8 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
         }
         res.locals.publicTryOnOutcomePending = false;
         return res.status(502).json({
-          error: 'TRY_ON_OUTPUT_MISSING',
-          message: 'The try-on did not produce an image. This request did not use your quota.',
+          error: modelReceipt ? 'TRY_ON_OUTPUT_MISSING' : 'TRYON_MODEL_IDENTITY_MISMATCH',
+          message: 'DrapixAI could not verify a deliverable preview. This request did not use your quota.',
         });
       }
       const engine = aiResponse.headers.get('x-drapixai-engine') || '';
@@ -1087,7 +891,6 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
       const qualityJson = aiResponse.headers.get('x-drapixai-quality-json') || '';
       const qualityMode = aiResponse.headers.get('x-drapixai-quality-mode') || selectedQuality;
       const qualityProfile = aiResponse.headers.get('x-drapixai-quality-profile') || '';
-      const garmentSource = generationGarmentSource || aiResponse.headers.get('x-drapixai-garment-source') || (finalCacheKey ? 'cache' : 'direct_upload');
       const parsedTimingJson = parseJsonSafe<Record<string, unknown>>(timingJson);
       const parsedQualityJson = parseJsonSafe<Record<string, unknown>>(qualityJson);
       const storedTimingJson = {
@@ -1099,7 +902,6 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
       const latencyWarnings = latencyMs > TRYON_LATENCY_TARGET_MS
         ? [...combinedWarnings, `LATENCY_OVER_${TRYON_LATENCY_TARGET_MS}MS`]
         : combinedWarnings;
-      const storedWarnings = [...latencyWarnings, ...sdkOperationalWarnings];
       const parsedQualityScore = parseNumberHeader(qualityScore);
       const confidenceBadge = getTryOnConfidenceBadge({
         qualityScore: parsedQualityScore,
@@ -1126,7 +928,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
           userId: user.id,
           apiKeyId: apiKey.id,
           requestId,
-          garmentId: actualGarmentId || undefined,
+          garmentId: garment.garmentId,
           productId: requestedProductId || undefined,
           personImageUrl: null,
           garmentImageUrl: garmentReviewUrl,
@@ -1137,7 +939,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
           timingJson: Object.keys(storedTimingJson).length > 0 ? storedTimingJson as Prisma.InputJsonValue : undefined,
           processingMs: parseNumberHeader(processingMs),
           latencyMs,
-          warnings: storedWarnings,
+          warnings: latencyWarnings,
           status: resultStatus,
           rejectedAt: resultStatus === 'rejected' ? new Date() : undefined,
       }, async (transaction, result) => {
@@ -1173,6 +975,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
       }
 
       res.setHeader('Content-Type', contentType);
+      res.set(modelReceipt);
       res.setHeader('x-drapixai-tryon-result-id', String(tryOnResult.id));
       if (engine) res.setHeader('x-drapixai-engine', engine);
       if (qualityScore) res.setHeader('x-drapixai-quality-score', qualityScore);
@@ -1187,8 +990,8 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
       res.setHeader('x-drapixai-product-accuracy-json', JSON.stringify(productAccuracyReport));
       res.setHeader('x-drapixai-quality-mode', qualityMode);
       if (qualityProfile) res.setHeader('x-drapixai-quality-profile', qualityProfile);
-      res.setHeader('x-drapixai-garment-source', garmentSource);
-      res.setHeader('x-drapixai-garment-cache-status', garmentCacheStatus);
+      res.setHeader('x-drapixai-garment-source', 'cache');
+      res.setHeader('x-drapixai-garment-cache-status', 'verified');
       res.setHeader('x-drapixai-garment-cache-version', getExpectedCacheVersion(garmentType));
       res.send(buffer);
     } finally {
@@ -1324,12 +1127,15 @@ router.post('/garments', authMiddleware, requireDashboardProxy, requireTryOnInta
     }
 
     const result = await aiResponse.json() as GarmentPreprocessResponse;
-    const cacheKey = result.cache_key as string;
+    const cacheKey = result.cache_key;
+    if (!stockPreparationKey(cacheKey, requestedGarmentType, user.id, garmentId, originalHash)) {
+      return res.status(502).json({ error: 'GARMENT_CACHE_MISMATCH' });
+    }
     const normalizedCategory = requestedCategory || result.profile_label || (requestedGarmentType === 'lower' ? 'Lower-Body Garment' : 'Upper-Body Garment');
     const normalizedProductName = requestedProductName || displayName;
 
     const thumbnailUrl = await uploadThumbnail(user.id, garmentId, Buffer.from(result.image_base64, 'base64'));
-    const status = GARMENT_APPROVAL_REQUIRED || (requestedGarmentType === 'lower' && LOWER_BODY_ADMIN_REVIEW_REQUIRED) ? 'pending' : 'ready';
+    const status = 'pending';
     await prisma.garment.upsert({
       where: { userId_garmentId: { userId: user.id, garmentId } },
       update: {
@@ -1439,10 +1245,14 @@ router.post('/garments/bulk', authMiddleware, requireDashboardProxy, requireTryO
         continue;
       }
       const result = await aiResponse.json() as GarmentPreprocessResponse;
-      const cacheKey = result.cache_key as string;
+      const cacheKey = result.cache_key;
+      if (!stockPreparationKey(cacheKey, requestedGarmentType, user.id, garmentId, originalHash)) {
+        results.push({ garmentId, error: 'GARMENT_CACHE_MISMATCH', message: 'Garment preparation returned an unexpected cache identity.' });
+        continue;
+      }
       const normalizedCategory = result.profile_label || (requestedGarmentType === 'lower' ? 'Lower-Body Garment' : 'Upper-Body Garment');
       const thumbnailUrl = await uploadThumbnail(user.id, garmentId, Buffer.from(result.image_base64, 'base64'));
-      const status = GARMENT_APPROVAL_REQUIRED || (requestedGarmentType === 'lower' && LOWER_BODY_ADMIN_REVIEW_REQUIRED) ? 'pending' : 'ready';
+      const status = 'pending';
       await prisma.garment.upsert({
         where: { userId_garmentId: { userId: user.id, garmentId } },
         update: {
@@ -1522,7 +1332,7 @@ router.get('/garments/:garmentId', authMiddleware, requireDashboardProxy, async 
       garmentId: garment.garmentId,
       displayName: garment.displayName,
       cacheKey: garment.cacheKey,
-      status: garment.status,
+      status: garment.status === 'ready' && !stockSkuApproved(garment) ? 'missing' : garment.status,
       productName: garment.productName,
       category: garment.category,
       garmentType: garment.garmentType,

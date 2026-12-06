@@ -54,12 +54,6 @@ const BLOCKING_WARNINGS = new Set([
     .map((category) => `${category}_HEM_ALIGNMENT_RISK`),
 ]);
 
-const REVIEW_WARNINGS = new Set([
-  'GARMENT_HEM_BLEND_RISK',
-  'GARMENT_SLEEVE_LENGTH_DRIFT',
-  'GARMENT_BACKGROUND_DOMINANT',
-]);
-
 export const normalizeWarnings = (warnings: unknown): string[] => {
   if (Array.isArray(warnings)) {
     return warnings.map((warning) => String(warning).trim()).filter(Boolean);
@@ -91,9 +85,10 @@ const warningBadge = (warnings: string[], blocking: string[], review: string[] =
   return 'Excellent';
 };
 
-export const buildProductAccuracyReport = (input: TryOnQualityInput): ProductAccuracyReport => {
-  const warnings = normalizeWarnings(input.warnings);
-  const timingJson = input.timingJson || null;
+const assessGarmentDetails = (
+  warnings: string[],
+  timingJson: TryOnQualityInput['timingJson'],
+): ProductAccuracyReport => {
   return {
     colorMatch: warningBadge(warnings, ['GARMENT_COLOR_DRIFT']),
     printLogoPreservation: warningBadge(warnings, ['GARMENT_SHAPE_DRIFT', 'GARMENT_COVERAGE_INCOMPLETE']),
@@ -104,44 +99,40 @@ export const buildProductAccuracyReport = (input: TryOnQualityInput): ProductAcc
   };
 };
 
-const hasBlockingVisualFailure = (input: TryOnQualityInput) => {
+export const buildProductAccuracyReport = (input: TryOnQualityInput): ProductAccuracyReport =>
+  assessGarmentDetails(normalizeWarnings(input.warnings), input.timingJson);
+
+const visualConfidence = (input: TryOnQualityInput): ConfidenceBadge => {
   const warnings = normalizeWarnings(input.warnings);
   const score = typeof input.qualityScore === 'number' ? input.qualityScore : 0;
-  const accuracyValues = Object.values(buildProductAccuracyReport(input));
-  return !Number.isFinite(score)
+  const detailBadges = Object.values(assessGarmentDetails(warnings, input.timingJson));
+  if (!Number.isFinite(score)
     || score > 1
     || !Number.isFinite(MIN_PUBLISHABLE_SCORE)
     || score < MIN_PUBLISHABLE_SCORE
     || warnings.some((warning) => BLOCKING_WARNINGS.has(warning))
-    || accuracyValues.includes('Not publishable');
-};
-
-export const getTryOnConfidenceBadge = (input: TryOnQualityInput): ConfidenceBadge => {
-  const warnings = normalizeWarnings(input.warnings);
-  const score = typeof input.qualityScore === 'number' ? input.qualityScore : 0;
-  const latencyMs = typeof input.latencyMs === 'number' ? input.latencyMs : Number.POSITIVE_INFINITY;
-  const accuracy = buildProductAccuracyReport(input);
-  const accuracyValues = Object.values(accuracy);
-
-  if (hasBlockingVisualFailure(input)) {
+    || detailBadges.includes('Not publishable')) {
     return 'Not publishable';
   }
 
-  if (latencyMs > MAX_PUBLISHABLE_LATENCY_MS) return 'Review';
-
-  if (
-    score >= EXCELLENT_SCORE
-    && latencyMs <= EXCELLENT_LATENCY_MS
+  if (score >= EXCELLENT_SCORE
     && warnings.length === 0
-    && accuracyValues.every((item) => item === 'Excellent')
-  ) {
+    && detailBadges.every((badge) => badge === 'Excellent')) {
     return 'Excellent';
   }
 
-  if (warnings.some((warning) => REVIEW_WARNINGS.has(warning))) return 'Review';
   return 'Review';
 };
 
-export const shouldAutoRejectTryOn = (input: TryOnQualityInput) => {
-  return hasBlockingVisualFailure(input);
+export const getTryOnConfidenceBadge = (input: TryOnQualityInput): ConfidenceBadge => {
+  const visualBadge = visualConfidence(input);
+  if (visualBadge !== 'Excellent') return visualBadge;
+
+  // A slow render can require review even when the garment matches.
+  const latencyMs = typeof input.latencyMs === 'number' ? input.latencyMs : Number.POSITIVE_INFINITY;
+  if (latencyMs > MAX_PUBLISHABLE_LATENCY_MS) return 'Review';
+  return latencyMs <= EXCELLENT_LATENCY_MS ? 'Excellent' : 'Review';
 };
+
+export const shouldAutoRejectTryOn = (input: TryOnQualityInput) =>
+  visualConfidence(input) === 'Not publishable';

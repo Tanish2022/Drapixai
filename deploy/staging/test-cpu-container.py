@@ -34,13 +34,15 @@ class CpuContainerTests(unittest.TestCase):
         env = ["DRAPIXAI_REQUIRE_NEON_STAGING=1", "DRAPIXAI_API_ENVIRONMENT=sandbox",
                "DRAPIXAI_TRYON_INTAKE_ENABLED=0", "DRAPIXAI_DISABLE_STAGING_MAIL=1", "SMTP_HOST=",
                "DRAPIXAI_STRIPE_BILLING_ENABLED=0", "DRAPIXAI_STRIPE_LIVE_MODE=0",
+               "DRAPIXAI_RAZORPAY_BILLING_ENABLED=0",
                "DRAPIXAI_EMAIL_EVENTS_ENABLED=0", "DRAPIXAI_SHOPIFY_ENABLED=0",
                "DRAPIXAI_AWS_USE_WORKLOAD_IDENTITY=1", "AWS_REGION=ap-south-1", "S3_BUCKET=fixture-bucket",
                "DRAPIXAI_ALLOW_LOCAL_STORAGE_FALLBACK=0", "DRAPIXAI_STAGING_S3_SESSION_FILE=/run/drapixai-aws/session.json"]
         data = fixture(env, {"8000/tcp": [{"HostIp": "127.0.0.1"}]})
         data["Mounts"] = [{"Type": "bind", "Source": "/run/drapixai/staging-s3", "Destination": "/run/drapixai-aws", "RW": False}]
         verify("api", data, "fixture-bucket")
-        for setting in ("DRAPIXAI_STRIPE_BILLING_ENABLED=1", "SMTP_HOST=fixture", "AWS_ACCESS_KEY_ID=fixture"):
+        for setting in ("DRAPIXAI_STRIPE_BILLING_ENABLED=1", "DRAPIXAI_RAZORPAY_BILLING_ENABLED=1",
+                        "SMTP_HOST=fixture", "AWS_ACCESS_KEY_ID=fixture"):
             with self.subTest(setting=setting), self.assertRaises(ValueError):
                 data["Config"]["Env"] = env + [setting]
                 verify("api", data, "fixture-bucket")

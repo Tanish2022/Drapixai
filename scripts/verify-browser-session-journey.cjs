@@ -18,7 +18,7 @@ const envFile = path.join(root, 'apps/web/next-env.d.ts'), configFile = path.joi
 const beforeEnv = fs.readFileSync(envFile), beforeConfig = fs.readFileSync(configFile);
 const report = { scope: 'local production web build and real browser; synthetic API/SSO identity; not live staging, Google, MFA-provider, merchant or GPU certification', generatedAt: new Date().toISOString(), checks: [], pageErrors: [], browser: '', passed: false };
 const sourceFiles = [
-  'scripts/verify-browser-session-journey.cjs', 'apps/web/app/lib/session-cookie.ts',
+  'scripts/verify-browser-session-journey.cjs', 'apps/web/app/lib/session-cookie.ts', 'apps/web/app/lib/session-auth.ts',
   'apps/web/app/lib/admin-fetch.ts', 'apps/web/app/lib/admin-session.ts', 'apps/web/app/lib/dashboard-session.ts',
   'apps/web/app/admin/page.tsx', 'apps/web/app/admin-access/page.tsx',
   'apps/web/app/api/admin/session/route.ts', 'apps/web/app/api/dashboard/session/route.ts',

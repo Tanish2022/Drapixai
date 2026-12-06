@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { ArrowRight, Check, Lock, Mail } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { signIn } from 'next-auth/react';
-import { useRouter } from 'next/navigation';
 import { GOOGLE_AUTH_ENABLED } from '@/app/lib/public-env';
 import { trackEvent } from '@/app/lib/analytics';
 import BrandLogo from '@/app/components/BrandLogo';
@@ -14,7 +13,10 @@ import { requestJson, userError, errorField } from '@/app/lib/user-feedback';
 function getSafeNextPath() {
   if (typeof window === 'undefined') return '/onboarding';
   const requested = new URLSearchParams(window.location.search).get('next');
-  return requested?.startsWith('/') && !requested.startsWith('//') && !requested.includes('\\') ? requested : '/onboarding';
+  if (requested?.startsWith('/') && !requested.startsWith('//') && !/[\\\u0000-\u001f\u007f]/.test(requested)) {
+    return requested;
+  }
+  return '/onboarding';
 }
 
 export default function LoginPage() {
@@ -25,7 +27,6 @@ export default function LoginPage() {
   const [invalid, setInvalid] = useState<string>();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [nextPath, setNextPath] = useState('/onboarding');
-  const router = useRouter();
 
   useEffect(() => setNextPath(getSafeNextPath()), []);
 
@@ -43,8 +44,10 @@ export default function LoginPage() {
       }, { context: 'login', fallback: 'Check your email and password, then try signing in again.' });
       if (data.ok !== true) throw new Error('INVALID_SESSION_RESPONSE');
 
-      router.push(data?.termsRequired ? `/auth/terms?next=${encodeURIComponent(nextPath)}` : nextPath);
       trackEvent('user_login', { metadata: { source: 'password' } });
+      // Start the authenticated page with its own response headers and fresh session cookie.
+      const destination = data.termsRequired ? `/auth/terms?next=${encodeURIComponent(nextPath)}` : nextPath;
+      window.location.replace(window.location.origin + destination);
     } catch (error) {
       setInvalid(errorField(error));
       setStatus(userError(error, 'Sign-in did not finish. Please try again or contact support.'));

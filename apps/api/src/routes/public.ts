@@ -18,6 +18,7 @@ import { validateMultipartFields } from '../lib/input-validation';
 import { acquireTryOnSlot, dispatchTryOnSlot, observeTryOnTerminalResponse, releaseTryOnSlot } from '../lib/tryon-concurrency';
 import { aiRequestSignal } from '../lib/ai-request-signal';
 import { requireTryOnIntake } from '../lib/tryon-intake';
+import { STOCK_UPPER_CACHE, stockFashnReceipt } from '../lib/stock-fashn-receipt';
 import { parseWebsiteAnalytics } from '../lib/website-analytics';
 
 const router = Router();
@@ -209,6 +210,7 @@ router.post(
       const personBytes = fs.readFileSync(personFile.path);
       const clothBytes = fs.readFileSync(clothFile.path);
 
+      const demoGarmentId = `demo-${crypto.randomUUID()}`;
       const preprocessResponse = await aiFetch(`${AI_URL}/ai/garment/preprocess/base64`, {
         method: 'POST',
         signal: AbortSignal.any([slot.lease.signal, aiRequestSignal(req, res)]),
@@ -216,7 +218,7 @@ router.post(
         body: JSON.stringify({
           cloth_image_base64: clothBytes.toString('base64'),
           brand_id: 'public-demo',
-          garment_id: `demo-${Date.now()}`,
+          garment_id: demoGarmentId,
           admin_bypass: false,
         }),
       });
@@ -231,10 +233,17 @@ router.post(
       }
 
       const preprocessResult = await preprocessResponse.json() as { cache_key?: string };
-      if (!preprocessResult.cache_key) {
-        return res.status(502).json({ error: 'GARMENT_CACHE_KEY_MISSING' });
+      const key = preprocessResult.cache_key;
+      const parts = typeof key === 'string' ? key.split(':') : [];
+      const clothHash = crypto.createHash('sha256').update(clothBytes).digest('hex');
+      // An old worker can prepare a disposable garment. Only delete keys bound to this request.
+      if (typeof key === 'string' && parts.length === 5 && /^[A-Za-z0-9_-]{1,100}$/.test(parts[0]) && parts[1] === 'public-demo'
+        && parts[2] === demoGarmentId && /^[A-Za-z0-9_-]{1,80}$/.test(parts[3]) && parts[4] === clothHash) {
+        transientCacheKey = key;
       }
-      transientCacheKey = preprocessResult.cache_key;
+      if (!transientCacheKey || parts[0] !== STOCK_UPPER_CACHE) {
+        return res.status(502).json({ error: 'GARMENT_CACHE_MISMATCH' });
+      }
 
       try { await dispatchTryOnSlot(slot.lease); }
       catch (error) { slot.lease.phase = 'terminal'; throw error; }
@@ -246,7 +255,7 @@ router.post(
           user_id: 'public-demo',
           person_image_base64: personBytes.toString('base64'),
           cloth_image_base64: '',
-          cloth_cache_key: preprocessResult.cache_key,
+          cloth_cache_key: transientCacheKey,
           quality: 'standard',
           garment_type: 'upper',
         }),
@@ -262,6 +271,8 @@ router.post(
         });
       }
 
+      const modelReceipt = stockFashnReceipt(tryOnResponse.headers);
+      if (!modelReceipt) return res.status(502).json({ error: 'TRYON_MODEL_IDENTITY_MISMATCH' });
       const engine = tryOnResponse.headers.get('x-drapixai-engine') || '';
       const qualityScore = tryOnResponse.headers.get('x-drapixai-quality-score') || '';
       const candidateCount = tryOnResponse.headers.get('x-drapixai-candidate-count') || '';
@@ -309,6 +320,7 @@ router.post(
         processingMs,
       }).catch(error => console.error('Demo success tracking failed:', formatLogError(error)));
       res.setHeader('Content-Type', result.mime);
+      res.set(modelReceipt);
       res.setHeader('Cache-Control', 'no-store, private');
       if (engine) res.setHeader('x-drapixai-engine', engine);
       if (qualityScore) res.setHeader('x-drapixai-quality-score', qualityScore);

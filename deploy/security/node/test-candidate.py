@@ -98,7 +98,12 @@ class CandidateInputs(unittest.TestCase):
             commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=candidate.ROOT, text=True).strip()
             output = Path(temporary)/'candidate'
             record = candidate.materialize(commit, output)
-            for filename in ['apps/api/Dockerfile', 'apps/web/Dockerfile', 'deploy/release/standard-catvton-rc1.env']:
+            profiles = subprocess.check_output(
+                ['git', 'ls-tree', '-r', '--name-only', commit, 'deploy/release'],
+                cwd=candidate.ROOT, text=True,
+            ).splitlines()
+            self.assertTrue(profiles)
+            for filename in ['apps/api/Dockerfile', 'apps/web/Dockerfile', *profiles]:
                 original = subprocess.check_output(['git', 'show', f'{commit}:{filename}'], cwd=candidate.ROOT)
                 self.assertEqual((output/'context'/filename).read_bytes(), original)
             checks = Path(record['applicationChecksDockerfile']['path']).read_text()

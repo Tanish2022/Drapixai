@@ -1,6 +1,6 @@
 # P0 execution plan: non-GPU first
 
-Updated: 2026-10-16. Public scope: Standard upper-body CatVTON only.
+Updated 4 December 2026. The first release targets Standard upper-body try-on with stock FASHN v1.5. GPU and storefront qualification are pending.
 
 This plan separates executable work from release approval. Local tests, source
 checks and simulated failures do not certify a live deployment. The authoritative
@@ -43,6 +43,19 @@ below. Keep GPU-dependent, live-environment and external-review portions open
 until their required evidence exists.
 
 ## Baseline
+
+On 19 October, local account-terms enforcement was implemented and verified:
+password signup records assent with account creation; existing/Google accounts
+use a restricted acceptance step; direct and signed service credentials check
+current assent. A real production-browser/BFF/Express/PostgreSQL/Redis drill
+verified keyboard acceptance, failed-save retry and tenant account access. See
+[the scoped evidence and remaining rollout](account-terms-ledger-2026-10-19.md).
+Actual Google/operator staging journeys, qualified wording/retention review,
+the follow-up CI and exact deployed-release evidence remain open. The preceding
+candidate's hosted application/image/security checks and the remaining AI audit
+failure are recorded in [the release evidence note](account-terms-release-evidence-2026-10-19.md).
+This does not close
+legal, authentication-lifecycle, privacy or any other original P0 gate.
 
 Current execution note (2026-10-16): the owner confirmed staging has not been
 provisioned and the ordered GPU workstation has not arrived. The owner has

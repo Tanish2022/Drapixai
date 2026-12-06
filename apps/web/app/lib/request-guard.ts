@@ -46,24 +46,32 @@ export const noStoreJson = (body: unknown, init: ResponseInit = {}) => {
 };
 
 const DEFAULT_PROXY_BODY_LIMIT_BYTES = 12 * 1024 * 1024;
+const SESSION_BODY_LIMIT_BYTES = 8192;
+const PROXY_RESPONSE_LIMIT_BYTES = 64 * 1024 * 1024;
+const PROXY_TIMEOUT_MS = 120_000;
 
 const getProxyBodyLimitBytes = () => {
   const configured = Number(process.env.DRAPIXAI_WEB_PROXY_MAX_BODY_BYTES || DEFAULT_PROXY_BODY_LIMIT_BYTES);
   return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_PROXY_BODY_LIMIT_BYTES;
 };
 
-export const readLimitedProxyBody = async (request: Request, explicitMaxBytes?: number) => {
+type ProxyBodyResult =
+  | { body: ArrayBuffer | undefined; rejection: null }
+  | { body: undefined; rejection: NextResponse };
+
+export const readLimitedProxyBody = async (request: Request, explicitMaxBytes?: number): Promise<ProxyBodyResult> => {
   if (['GET', 'HEAD'].includes(request.method.toUpperCase())) {
-    return { body: undefined as ArrayBuffer | undefined, rejection: null as NextResponse | null };
+    return { body: undefined, rejection: null };
   }
 
   const maxBytes = explicitMaxBytes ?? getProxyBodyLimitBytes();
   try {
     return { body: await readBoundedBody(request, maxBytes), rejection: null };
   } catch (error) {
-    return { body: undefined, rejection: error instanceof RangeError
+    const rejection = error instanceof RangeError
       ? noStoreJson({ error: 'PROXY_REQUEST_TOO_LARGE' }, { status: 413 })
-      : noStoreJson({ error: 'INCOMPLETE_REQUEST_BODY' }, { status: 400 }) };
+      : noStoreJson({ error: 'INCOMPLETE_REQUEST_BODY' }, { status: 400 });
+    return { body: undefined, rejection };
   }
 };
 
@@ -78,13 +86,13 @@ const readBoundedBody = async (message: Response | Request, maxBytes: number) =>
   if (!message.body) return undefined;
   const reader = message.body.getReader();
   const chunks: Uint8Array[] = [];
-  let total = 0;
+  let bytesRead = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
+      bytesRead += value.byteLength;
+      if (bytesRead > maxBytes) {
         await reader.cancel().catch(() => undefined);
         throw new RangeError('BODY_LIMIT');
       }
@@ -93,14 +101,17 @@ const readBoundedBody = async (message: Response | Request, maxBytes: number) =>
   } finally {
     reader.releaseLock();
   }
-  const body = new Uint8Array(total);
+  const body = new Uint8Array(bytesRead);
   let offset = 0;
-  for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength; }
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
   return body.buffer;
 };
 
 export const readSessionBody = async (request: Request) => {
-  const limited = await readLimitedProxyBody(request, 8192);
+  const limited = await readLimitedProxyBody(request, SESSION_BODY_LIMIT_BYTES);
   if (limited.rejection) return { body: null, rejection: limited.rejection };
   try {
     const body: unknown = JSON.parse(new TextDecoder().decode(limited.body));
@@ -114,12 +125,14 @@ export const readSessionBody = async (request: Request) => {
 };
 
 export async function fetchProxyResponse(url: URL, init: RequestInit, request: Request) {
-  const timeout = AbortSignal.timeout(120000);
+  const timeout = AbortSignal.timeout(PROXY_TIMEOUT_MS);
   try {
     const upstream = await fetch(url, {
-      ...init, redirect: 'error', signal: AbortSignal.any([request.signal, timeout]),
+      ...init,
+      redirect: 'error',
+      signal: AbortSignal.any([request.signal, timeout]),
     });
-    const body = await readBoundedBody(upstream, 64 * 1024 * 1024);
+    const body = await readBoundedBody(upstream, PROXY_RESPONSE_LIMIT_BYTES);
     const headers = new Headers({ 'Cache-Control': 'no-store, private', Pragma: 'no-cache' });
     const type = upstream.headers.get('Content-Type');
     if (type) headers.set('Content-Type', type);

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import json
 from pathlib import Path
 
@@ -22,9 +23,9 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Download pinned FASHN VTON lower-worker weights.")
-    parser.add_argument("--weights-dir", type=Path, required=True)
+def main(*, include_safety: bool = False) -> None:
+    parser = argparse.ArgumentParser(description="Download pinned stock FASHN v1.5 worker weights.")
+    parser.add_argument("--weights-dir", type=Path, default=Path(os.getenv("DRAPIXAI_FASHN_WEIGHTS_DIR", "models/fashn-vton-1.5")))
     parser.add_argument("--model-revision", default=MODEL_REVISION)
     parser.add_argument("--dwpose-revision", default=DWPOSE_REVISION)
     parser.add_argument("--human-parser-revision", default=HUMAN_PARSER_REVISION)
@@ -82,6 +83,10 @@ def main() -> None:
     for path in required:
         print(f"{path} {path.stat().st_size} {_sha256(path)}")
     print(manifest_path)
+    if include_safety:
+        from drapixai_ai.scripts.prepare_output_safety import prepare_safety
+
+        prepare_safety(args.weights_dir)
 
 
 if __name__ == "__main__":

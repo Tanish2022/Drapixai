@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import BrandLogo from '@/app/components/BrandLogo';
+import CustomerLookup from './CustomerLookup';
 import { createAdminFetch } from '@/app/lib/admin-fetch';
 import FeedbackMessage, { LoadFailure, useFeedback } from '@/app/components/FeedbackMessage';
 import { getApiErrorMessage, userError, WebsiteError } from '@/app/lib/user-feedback';
@@ -300,6 +301,8 @@ export default function AdminDashboard() {
       <main className="mx-auto max-w-[1440px] px-5 py-10 sm:px-8 lg:px-12">
         <FeedbackMessage feedback={feedback} onDismiss={dismiss} />
         <div className="mb-10 border-b border-black/10 pb-8"><p className="text-xs font-bold uppercase text-[#31725b]">Internal operations</p><h1 className="mt-4 font-serif text-4xl leading-tight">Quality and launch control.</h1><p className="mt-3 max-w-3xl text-sm leading-6 text-[#68736b]">Review platform health, generated results, garment certification, latency, warnings, and customer-facing approval decisions.</p></div>
+
+        <CustomerLookup adminFetch={adminFetch} />
 
         <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">
           <div className="border border-black/10 bg-white p-5">

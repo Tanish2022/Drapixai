@@ -1,4 +1,5 @@
 import { isTryOnIntakeEnabled } from './lib/tryon-intake';
+import { stockFashnHeaders, stockWorkerReady, STOCK_UPPER_CACHE, STOCK_UPPER_PROFILE } from './lib/stock-fashn-receipt';
 import 'dotenv/config';
 import crypto from 'crypto';
 import express, { NextFunction, Request, Response } from 'express';
@@ -19,6 +20,8 @@ import shopifyStorefrontRoutes from './routes/shopify-storefront';
 import shopifyWebhookRoutes from './routes/shopify-webhooks';
 import v1Routes from './routes/v1';
 import billingRoutes, { stripeWebhookRouter } from './routes/billing';
+import { razorpayWebhookRouter } from './routes/razorpay';
+import { assertRazorpayEnvironment } from './lib/razorpay';
 import cron from 'node-cron';
 import { startTrialNotifications } from './services/trial_notifier';
 import { getStorageSummary } from './lib/storage';
@@ -196,7 +199,12 @@ const requireProductionConfig = () => {
   requireExact('DRAPIXAI_REQUIRE_GARMENT_CACHE', '1');
   requireExact('DRAPIXAI_GARMENT_APPROVAL_REQUIRED', '1');
   requireExact('DRAPIXAI_SDK_PREFER_ORIGINAL_GARMENT_FOR_TRYON', '0');
-  requireExact('DRAPIXAI_SDK_GENERATION_SOURCE', 'original_verified');
+  requireExact('DRAPIXAI_SDK_GENERATION_SOURCE', 'cache');
+  requireExact('DRAPIXAI_GARMENT_CACHE_VERSION', STOCK_UPPER_CACHE);
+  if (process.env.DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256 !== undefined
+    && process.env.DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256 !== STOCK_UPPER_PROFILE) {
+    weak.push('DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256 differs from the stock upper-body release');
+  }
   requireExact('DRAPIXAI_ENABLE_LEGACY_ASYNC_RENDER', '0');
   requireExact('DRAPIXAI_ALLOW_LOCAL_STORAGE_FALLBACK', '0');
   requireExact('DRAPIXAI_AUTO_REJECT_BAD_RESULTS', '1');
@@ -244,6 +252,7 @@ if (process.env.NODE_ENV === 'production' && !stagingMailDisabled()) assertSmtpC
 assertAiMtlsConfiguration();
 if (process.env.NODE_ENV === 'production' && process.env.DRAPIXAI_TRYON_INTAKE_ENABLED !== '0') admissionEpoch();
 assertStripeEnvironment();
+assertRazorpayEnvironment();
 
 const localDevOrigins = [
   'http://localhost:3000',
@@ -287,6 +296,7 @@ async function readGpuQueueDepth(): Promise<number> {
 const sdkExposedHeaders = [
   'x-drapixai-tryon-result-id',
   'x-drapixai-engine',
+  ...stockFashnHeaders,
   'x-drapixai-quality-score',
   'x-drapixai-candidate-count',
   'x-drapixai-warnings',
@@ -321,6 +331,7 @@ if (emailDeliveryEnabled) {
   cron.schedule('*/15 * * * *', withMaintenanceLease('email-event-retention', () => purgeExpiredEmailEvents(prisma)));
 }
 app.use('/billing/webhooks/stripe', express.raw({ type: 'application/json', limit: '1mb' }), stripeWebhookRouter);
+app.use('/billing/webhooks/razorpay', express.raw({ type: 'application/json', limit: '128kb', inflate: false }), razorpayWebhookRouter);
 if (shopifyEnabled) {
   // Cleanup/recovery must continue with intake paused or auto-preparation off.
   cron.schedule('* * * * *', async () => {
@@ -385,7 +396,7 @@ app.get('/ready', async (req, res) => {
       try {
         await withOperationTimeout(
           Promise.all([
-            prisma.$queryRaw`SELECT 1`,
+            prisma.$queryRaw`SELECT "customerId" FROM "User" LIMIT 0`,
             prisma.apiKey.findFirst({ select: { kind: true } }),
             prisma.verificationCode.findFirst({ select: { attemptCount: true } }),
             ...(emailDeliveryEnabled ? [
@@ -417,7 +428,8 @@ app.get('/ready', async (req, res) => {
           signal: AbortSignal.timeout(3000),
         });
         aiStatus = await response.json() as ({ status?: string } & Record<string, unknown>);
-        aiReady = response.ok && aiStatus?.status === 'ready';
+        aiReady = response.ok && stockWorkerReady(aiStatus);
+        if (!aiReady && aiStatus?.status === 'ready') aiStatus = { status: 'engine_mismatch' };
       } catch (error: any) {
         aiReady = false;
         aiStatus = {
@@ -563,4 +575,9 @@ ensureAdminUser().catch((error) => {
 });
 
 const PORT = process.env.PORT || 8000;
-app.listen(PORT, () => console.log(`API running on ${PORT}`));
+const bindHost = process.env.DRAPIXAI_API_BIND_HOST?.trim();
+if (bindHost) {
+  app.listen(Number(PORT), bindHost, () => console.log(`API listening on ${bindHost}:${PORT}`));
+} else {
+  app.listen(PORT, () => console.log(`API running on ${PORT}`));
+}

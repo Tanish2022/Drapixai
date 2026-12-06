@@ -25,8 +25,8 @@ Preferred GPU:
 Minimum software baseline:
 
 - Python environment with DrapixAI AI dependencies installed
-- CatVTON checkout available at `drapixai_ai/third_party/CatVTON`
-- CatVTON weights available under `models/catvton`
+- Pinned stock FASHN service dependencies and verified weights under `models/fashn-vton-1.5`
+- Locally provisioned, verified output safety checker
 - Redis/worker stack only if testing queue flow; direct matrix runner does not require the Node API
 
 ## Required Environment
