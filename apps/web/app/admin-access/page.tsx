@@ -1,7 +1,6 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowRight, LockKeyhole, Mail, ShieldCheck } from 'lucide-react';
 import BrandLogo from '@/app/components/BrandLogo';
@@ -14,7 +13,6 @@ export default function AdminAccess() {
   const [mfaCode, setMfaCode] = useState('');
   const [status, setStatus] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const router = useRouter();
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -26,7 +24,8 @@ export default function AdminAccess() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password, mfaCode }),
       }, { context: 'admin', fallback: 'Check your credentials and authenticator code, then try again.' });
-      router.push('/admin');
+      // The protected page must read the cookie just set by the login response.
+      window.location.replace('/admin');
     } catch (error) {
       setStatus(userError(error, 'Administrator access is temporarily unavailable. Please try again later.'));
     } finally {

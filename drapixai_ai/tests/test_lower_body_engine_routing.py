@@ -15,17 +15,8 @@ from drapixai_ai.worker.gpu_worker import AdaptiveBatchWorker
 from drapixai_ai.services.lower_body_validator import LowerBodyValidation
 
 
-class _Engine:
-    def __init__(self, name: str) -> None:
-        self.name = name
-        self.load_calls = 0
-
-    def load(self) -> None:
-        self.load_calls += 1
-
-
 class LowerBodyEngineRoutingTests(unittest.TestCase):
-    def test_fashn_adapter_is_lower_body_only_and_lazy(self) -> None:
+    def test_stock_fashn_routes_supported_garment_families_and_loads_once(self) -> None:
         calls: list[dict[str, object]] = []
 
         class FakePipeline:
@@ -44,18 +35,32 @@ class LowerBodyEngineRoutingTests(unittest.TestCase):
         with (
             patch.dict(sys.modules, {"fashn_vton": fake_module}),
             patch("drapixai_ai.engines.fashn_vton.verify_lower_body_artifacts", return_value={"identity_sha256": "unit-test"}),
+            patch("drapixai_ai.engines.fashn_vton.OutputSafetyChecker") as checker,
         ):
-            with self.assertRaisesRegex(ValueError, "LOWER_BODY_ONLY"):
-                engine.generate(image, image, garment_type="upper")
+            checker.return_value.blocked.return_value = False
+            for unsupported in ("dress", "upper:dress", "lower:unknown", "one-pieces", ""):
+                with self.subTest(unsupported=unsupported), self.assertRaisesRegex(ValueError, "UNSUPPORTED_GARMENT_TYPE"):
+                    engine.generate(image, image, garment_type=unsupported)
             self.assertFalse(engine.loaded)
+            engine.generate(image, image, garment_type="upper")
             output = engine.generate(image, image, garment_type="lower:jeans")
 
         self.assertTrue(engine.loaded)
         self.assertEqual(output.size, image.size)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[1]["run"]["category"], "bottoms")  # type: ignore[index]
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[1]["run"]["category"], "tops")  # type: ignore[index]
+        self.assertEqual(calls[2]["run"]["category"], "bottoms")  # type: ignore[index]
         self.assertEqual(calls[1]["run"]["num_timesteps"], 50)  # type: ignore[index]
         self.assertEqual(calls[1]["run"]["guidance_scale"], 1.5)  # type: ignore[index]
+        upper_identity = engine.render_identity("upper")
+        self.assertEqual(upper_identity["model_adapter"], "none")
+        self.assertEqual(upper_identity["model_category"], "tops")
+        self.assertEqual(upper_identity["model_identity_sha256"], "unit-test")
+        self.assertRegex(upper_identity["stock_profile_sha256"], r"^[0-9a-f]{64}$")
+        self.assertNotEqual(
+            engine.render_identity("upper", inference_steps=1)["stock_profile_sha256"],
+            upper_identity["stock_profile_sha256"],
+        )
 
     def test_fashn_parser_uses_verified_local_model_directory(self) -> None:
         class FakePipeline:
@@ -70,6 +75,7 @@ class LowerBodyEngineRoutingTests(unittest.TestCase):
         engine = FashnVTONEngine(weights_dir="runtime/unit-test-only-weights", device="cpu")
         with (
             patch.dict(sys.modules, {"fashn_vton": fake_module, "fashn_human_parser": parser_module}),
+            patch("drapixai_ai.engines.fashn_vton.OutputSafetyChecker"),
             patch("drapixai_ai.engines.fashn_vton.verify_lower_body_artifacts", return_value={"identity_sha256": "unit-test"}) as verify,
         ):
             engine.load()
@@ -80,37 +86,24 @@ class LowerBodyEngineRoutingTests(unittest.TestCase):
             model_id=str(Path("runtime/unit-test-only-weights").resolve() / "human_parser"), device="cpu",
         )
 
-    def test_fashn_postprocessing_is_an_explicit_ab_switch(self) -> None:
-        engine = _Engine("fashn_vton_1_5")
-        fake_settings = SimpleNamespace(fashn_enable_postprocess=False)
-        with patch("drapixai_ai.pipeline.tryon_pipeline.settings", fake_settings):
-            self.assertFalse(
-                DrapixAITryOnPipeline._should_postprocess(engine, "lower:jeans")
-            )
-            self.assertTrue(
-                DrapixAITryOnPipeline._should_postprocess(engine, "upper")
-            )
+    def test_both_roles_share_stock_weights_and_reject_other_engines(self) -> None:
+        from dataclasses import replace
+        from drapixai_ai.configs.settings import settings
 
-    def test_pipeline_keeps_upper_engine_and_lazily_builds_lower_engine(self) -> None:
-        pipeline = DrapixAITryOnPipeline.__new__(DrapixAITryOnPipeline)
-        pipeline.engine = _Engine("catvton")  # type: ignore[assignment]
-        pipeline.lower_engine = None
-        lower = _Engine("fashn_vton_1_5")
-        fake_settings = SimpleNamespace(
-            enable_lower_body=True,
-            lower_body_engine="fashn_vton",
-            tryon_engine="catvton",
-        )
-
-        with (
-            patch("drapixai_ai.pipeline.tryon_pipeline.settings", fake_settings),
-            patch.object(pipeline, "_build_engine", return_value=lower) as build,
-        ):
-            self.assertIs(pipeline._engine_for("upper"), pipeline.engine)
-            self.assertIs(pipeline._engine_for("lower:shorts"), lower)
-            self.assertIs(pipeline._engine_for("lower:skirt"), lower)
-
-        build.assert_called_once_with("fashn_vton")
+        with patch("drapixai_ai.pipeline.tryon_pipeline.settings",
+                   replace(settings, tryon_engine="fashn_vton", enable_lower_body=True, lower_body_engine="fashn")):
+            pipeline = DrapixAITryOnPipeline()
+            self.assertIsInstance(pipeline._engine_for("upper"), FashnVTONEngine)
+            self.assertIs(pipeline._engine_for("lower:shorts"), pipeline.engine)
+            with patch.object(pipeline.engine, "load") as load:
+                pipeline.preload("both")
+                load.assert_called_once_with()
+            with self.assertRaisesRegex(ValueError, "Unsupported try-on engine"):
+                pipeline._build_engine("unrecognized-engine")
+        with patch("drapixai_ai.pipeline.tryon_pipeline.settings",
+                   replace(settings, enable_lower_body=True, lower_body_engine="unrecognized-engine")):
+            with self.assertRaisesRegex(ValueError, "Unsupported lower-body engine"):
+                pipeline._engine_for("lower:shorts")
 
     def test_tryon_service_routes_lower_categories_to_dedicated_queue(self) -> None:
         self.assertFalse(TryOnService._is_lower_body("upper"))

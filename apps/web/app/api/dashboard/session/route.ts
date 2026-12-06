@@ -9,6 +9,7 @@ import {
   readDashboardSessionToken,
 } from '@/app/lib/dashboard-session';
 import { SERVER_API_BASE_URL } from '@/app/lib/server-env';
+import { postCredentials, signInUnavailableResponse } from '@/app/lib/session-auth';
 import { noStoreJson, readSessionBody, rejectCrossOriginRequest } from '@/app/lib/request-guard';
 import { sessionCookie, retireLegacySessionCookie, clearSessionCookies } from '@/app/lib/session-cookie';
 
@@ -27,9 +28,13 @@ const persistDashboardCookie = async (apiKey: string) => {
   retireLegacySessionCookie(cookieStore, LEGACY_DASHBOARD_SESSION_COOKIE);
 };
 
-const validateApiKey = async (apiKey: string) => {
+async function validateApiKeyAndStartSession(apiKey: string) {
+  const unavailable = () => noStoreJson(
+    { error: 'SESSION_VALIDATION_UNAVAILABLE' },
+    { status: 503, headers: { 'Retry-After': '1' } },
+  );
   if (!dashboardProxyToken && process.env.NODE_ENV === 'production') {
-    return 503;
+    return unavailable();
   }
 
   const response = await fetch(`${SERVER_API_BASE_URL}/analytics/summary`, {
@@ -38,9 +43,14 @@ const validateApiKey = async (apiKey: string) => {
     cache: 'no-store',
   }).catch(() => null);
 
-  if (response?.ok) return 200;
-  return response?.status === 401 || response?.status === 403 ? 401 : 503;
-};
+  if (response?.status === 401 || response?.status === 403) {
+    return noStoreJson({ error: 'INVALID_API_KEY' }, { status: 401 });
+  }
+  if (!response?.ok) return unavailable();
+
+  await persistDashboardCookie(apiKey);
+  return noStoreJson({ ok: true });
+}
 
 export async function GET(request: Request) {
   const csrfRejection = rejectCrossOriginRequest(request);
@@ -68,55 +78,26 @@ export async function POST(request: Request) {
     return noStoreJson({ error: 'INVALID_API_KEY_FORMAT' }, { status: 400 });
   }
   const directApiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+  if (directApiKey) return validateApiKeyAndStartSession(directApiKey);
 
-  if (directApiKey) {
-    const status = await validateApiKey(directApiKey);
-    if (status === 503) return noStoreJson({ error: 'SESSION_VALIDATION_UNAVAILABLE' }, { status, headers: { 'Retry-After': '1' } });
-    if (status === 401) {
-      return noStoreJson({ error: 'INVALID_API_KEY' }, { status: 401 });
-    }
-    await persistDashboardCookie(directApiKey);
-    return noStoreJson({ ok: true });
-  }
-
-  if (typeof body.mode !== 'string' || !['login', 'register'].includes(body.mode)) {
+  if (body.mode !== 'login' && body.mode !== 'register') {
     return noStoreJson({ error: 'INVALID_MODE' }, { status: 400 });
   }
+  return startPasswordSession(body, body.mode);
+}
 
-  const endpoint = body.mode === 'register' ? '/auth/register' : '/auth/login';
-  const payload =
-    body.mode === 'register'
-      ? {
-          email: body.email,
-          password: body.password,
-          companyName: body.companyName,
-          selectedPlan: body.selectedPlan,
-          mobileNumber: body.mobileNumber,
-          otp: body.otp,
-          termsAcceptance: body.termsAcceptance,
-        }
-      : {
-          email: body.email,
-          password: body.password,
-          issueNewKey: true,
-        };
-
-  const authResponse = await fetch(`${SERVER_API_BASE_URL}${endpoint}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    cache: 'no-store',
-    signal: AbortSignal.timeout(10000),
-  }).catch(() => null);
-  if (!authResponse) return noStoreJson({ error: 'Sign-in is temporarily unavailable. Please try again shortly.' }, {
-    status: 503, headers: { 'Retry-After': '1' },
-  });
+async function startPasswordSession(body: Record<string, unknown>, mode: 'login' | 'register') {
+  const { email, password, companyName, selectedPlan, mobileNumber, otp, termsAcceptance } = body;
+  const authResponse = mode === 'register'
+    ? await postCredentials('/auth/register', {
+        email, password, companyName, selectedPlan, mobileNumber, otp, termsAcceptance,
+      })
+    : await postCredentials('/auth/login', { email, password, issueNewKey: true });
+  if (!authResponse) return signInUnavailableResponse();
 
   const authPayload = (await authResponse.json().catch(() => null)) as { apiKey?: string; error?: string; termsRequired?: boolean } | null;
   if (!authResponse.ok) {
-    if (authResponse.status === 503) return noStoreJson({ error: 'Sign-in is temporarily unavailable. Please try again shortly.' }, {
-      status: 503, headers: { 'Retry-After': '1' },
-    });
+    if (authResponse.status === 503) return signInUnavailableResponse();
     return noStoreJson({ error: authPayload?.error || 'AUTH_FAILED' }, { status: authResponse.status });
   }
 

@@ -1,5 +1,7 @@
 # DrapixAI CatVTON Production Stack
 
+Archived architecture. The current upper-body service uses stock FASHN v1.5. See the [release switch plan](releases/fashn-v15-switch-plan.md).
+
 DrapixAI quality comes from the full try-on system, not from CatVTON alone.
 
 ## Application Stack

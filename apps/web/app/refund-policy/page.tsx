@@ -9,7 +9,7 @@ export default function RefundPolicyPage() {
     <LegalPage
       eyebrow="Refund and Cancellation"
       title="Refund and Cancellation Policy"
-      updatedLabel="Notice revision: October 22, 2026"
+      updatedLabel="Notice revision: November 24, 2026"
       summary="This policy explains cancellation and refund requests for DrapixAI software subscriptions. It does not govern garment purchases from a merchant. Mandatory legal rights take priority; a signed agreement applies only where lawful."
       sections={[
         {
@@ -30,8 +30,7 @@ export default function RefundPolicyPage() {
         {
           heading: 'Trial and Promotional Offers',
           body: [
-            'Free trials, coupons, credits, and launch promotions may be limited by time, account, usage, geography, or eligibility. Abuse of promotions may lead to suspension or cancellation.',
-            'Creating a no-card trial does not by itself authorize a paid subscription. Review the price, billing frequency, renewal and cancellation details before accepting a paid checkout or order form.',
+            'The 10-day trial has a separate one-time fee of ₹1 or US$1 in the offered billing currency. Review the monthly plan price and authorize the recurring payment mandate at checkout. Cancel before the first renewal to avoid that monthly charge.',
           ],
         },
         {

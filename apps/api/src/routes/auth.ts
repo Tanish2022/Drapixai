@@ -11,7 +11,7 @@ import { hashPassword, hashPasswordAfterAuthorization, verifyPassword, isPasswor
 import { isConfiguredSystemAdmin } from '../lib/authorization';
 import { normalizeSelectedPlan } from '../lib/plans';
 import { issueVerificationCode, consumeVerificationCode, normalizeEmail } from '../lib/verification';
-import { sendOtpEmail, sendWelcomeEmail } from '../services/emailer';
+import { assertSmtpConfiguration, sendOtpEmail, sendWelcomeEmail } from '../services/emailer';
 import { appendSecurityAudit } from '../lib/audit-log';
 import { hasCurrentAccountTerms, recordAccountTermsAcceptance, validateTermsAcceptance, TERMS_PENDING_SCOPE, TERMS_PENDING_MAX_AGE_MS } from '../lib/account-terms';
 
@@ -96,6 +96,18 @@ router.post('/password-reset/request-otp', authIdentityRateLimit, async (req, re
       return res.json({ ok: true });
     }
 
+    const operator = requiresAdminMfa(user.email, user.role)
+      || user.id === Number(process.env.DRAPIXAI_ADMIN_USER_ID || 0);
+    if (operator) {
+      // Keep an outstanding operator code usable when this API cannot mail a replacement.
+      if (process.env.DRAPIXAI_DISABLE_STAGING_MAIL === '1') return res.json({ ok: true });
+      try {
+        assertSmtpConfiguration();
+      } catch {
+        return res.json({ ok: true });
+      }
+    }
+
     const { code } = await issueVerificationCode(prisma, {
       email: normalizedEmail,
       purpose: 'password_reset',
@@ -107,7 +119,7 @@ router.post('/password-reset/request-otp', authIdentityRateLimit, async (req, re
     await sendOtpEmail(normalizedEmail, code, 'password_reset', user.id);
     return res.json({
       ok: true,
-      debugOtp: !process.env.SMTP_HOST && process.env.NODE_ENV !== 'production' ? code : undefined,
+      debugOtp: !operator && !process.env.SMTP_HOST && !isProduction() ? code : undefined,
     });
   } catch (err: unknown) {
     return writeAuthFailure(res, err, 'PASSWORD_RESET_OTP_REQUEST_FAILED');

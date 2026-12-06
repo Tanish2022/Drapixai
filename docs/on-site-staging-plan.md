@@ -38,7 +38,7 @@ Do not change Standard parameters, models or scoring to accommodate this GPU.
 
 1. Perform the ordered-workstation acceptance checks before deployment, including
    real container GPU execution, memory/storage/thermal checks, UPS shutdown and
-   encrypted storage. Preserve the Standard CatVTON release profile.
+   encrypted storage. Pin the Standard stock FASHN v1.5 release profile.
 2. Establish the live deployment's domain/DNS routing, authenticated HTTPS edge,
    VPN administration, operator identities and restricted firewall/listeners.
    Verify the site's internet availability and recovery behavior; ownership of

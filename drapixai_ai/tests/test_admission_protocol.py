@@ -20,6 +20,12 @@ protocol = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(protocol)
 
 
+def stock_receipt(**fields):
+    return {"engine": "fashn_vton_1_5", "output_safety": "passed",
+            "metadata": {"model_revision": "test-revision", "model_category": "tops",
+                         "model_adapter": "none", "stock_profile_sha256": "test-profile"}, **fields}
+
+
 class HttpError(Exception):
     def __init__(self, status_code, detail):
         self.status_code, self.detail = status_code, detail
@@ -54,8 +60,8 @@ async def noop(*args):
 
 def actual_routes(mode, service_token="", received=None):
     source = ast.parse((ROOT / "drapixai_ai/api/ai_server.py").read_text(encoding="utf-8"))
-    functions = [copy.deepcopy(node) for node in source.body if isinstance(node, ast.AsyncFunctionDef)
-                 and node.name in {"request_logger", "tryon", "tryon_base64"}]
+    functions = [copy.deepcopy(node) for node in source.body if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef))
+                 and node.name in {"request_logger", "tryon", "tryon_base64", "_stock_result_headers"}]
     for node in functions:
         node.decorator_list = []
     def enqueue(**kwargs):
@@ -67,6 +73,8 @@ def actual_routes(mode, service_token="", received=None):
         return object()
     def wait(job):
         if mode == "timeout": raise TimeoutError()
+        if mode == "safety-blocked": raise protocol.TryOnSafetyRejected("SAFETY_CHECK_BLOCKED")
+        if mode == "safety-unavailable": raise protocol.TryOnSafetyUnavailable("SAFETY_CHECK_UNAVAILABLE")
         if mode == "failed": raise protocol.TryOnTerminalFailure("TRY_ON_FAILED")
         if mode == "quota-at-result": raise protocol.TryOnLimitExceeded("TRY_ON_LIMIT_EXCEEDED")
         if mode == "unknown": raise RuntimeError("synthetic unknown")
@@ -75,6 +83,7 @@ def actual_routes(mode, service_token="", received=None):
                      hmac=hmac, time=time, uuid=uuid, JSONResponse=JsonResponse, TRYON_PATHS=protocol.TRYON_PATHS,
                      _request_id=lambda value: value or "synthetic-request", _UPLOAD_READ_CHUNK_BYTES=1024,
                      TryOnLimitExceeded=protocol.TryOnLimitExceeded, TryOnTerminalFailure=protocol.TryOnTerminalFailure,
+                     TryOnSafetyRejected=protocol.TryOnSafetyRejected, TryOnSafetyUnavailable=protocol.TryOnSafetyUnavailable,
                      TryOnPreDispatchFailure=protocol.TryOnPreDispatchFailure,
                      Form=lambda *a, **k: None, File=lambda *a, **k: None,
                      settings=SimpleNamespace(request_max_bytes=1024, ai_service_token=service_token),
@@ -107,6 +116,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_actual_route_lifecycle_for_both_payload_formats(self):
         expected = {"success": (200, "terminal"), "quota": (429, "not-dispatched"),
+                    "safety-blocked": (422, "terminal"), "safety-unavailable": (503, "terminal"),
                     "timeout": (504, "uncertain"), "failed": (500, "terminal"),
                     "spool-failed": (503, "not-dispatched"), "quota-at-result": (429, "terminal"),
                     "unknown": (500, "uncertain"), "lost-enqueue": (500, "uncertain")}
@@ -217,6 +227,9 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
 
         deleted_inputs = []
         namespace = dict(base64=base64, time=time, TryOnLimitExceeded=protocol.TryOnLimitExceeded,
+                         stock_upper_profile_digest=lambda settings: "test-profile",
+                         EXPECTED_MODEL_REVISIONS={"model": ("fashn", "test-revision")},
+                         TryOnSafetyRejected=protocol.TryOnSafetyRejected, TryOnSafetyUnavailable=protocol.TryOnSafetyUnavailable,
                          TryOnTerminalFailure=protocol.TryOnTerminalFailure, settings=SimpleNamespace(max_wait_seconds=0),
                          TryOnPreDispatchFailure=protocol.TryOnPreDispatchFailure,
                          RedisConnectionError=ConnectionError, RedisTimeoutError=RedisTimeout, RedisError=RedisTimeout,
@@ -264,7 +277,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(charges, [])
 
         namespace["settings"].max_wait_seconds = 1
-        payload = {"user_id": "synthetic", "count_local_quota_on_result": True}
+        payload = {"user_id": "synthetic", "stock_profile_sha256": "test-profile", "count_local_quota_on_result": True}
         job = SimpleNamespace(refresh=lambda: None, get_status=lambda **kwargs: "finished",
                               result=None, args=(payload,), delete=lambda: None)
         with self.assertRaisesRegex(protocol.TryOnTerminalFailure, "TRY_ON_OUTPUT_MISSING"):
@@ -272,7 +285,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         job.result = {}
         with self.assertRaisesRegex(protocol.TryOnTerminalFailure, "TRY_ON_OUTPUT_MISSING"):
             service.wait_for_result(job)
-        job.result = {"output_image_ref": "output-ref"}
+        job.result = stock_receipt(output_image_ref="output-ref")
 
         def missing_output(reference):
             raise FileNotFoundError(reference)
@@ -308,18 +321,15 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                     if now >= 1:
                         job.status = final_status
                         if score is not None:
-                            job.result = {"output_image_ref": "output-ref", "quality_score": score}
+                            job.result = stock_receipt(output_image_ref="output-ref", quality_score=score)
 
                 namespace["time"] = SimpleNamespace(monotonic=lambda: now, sleep=sleep)
                 job = SimpleNamespace(
-                    status="queued", result=None, args=(), refresh=refresh,
+                    status="queued", result=None, args=({"stock_profile_sha256": "test-profile"},), refresh=refresh,
                     get_status=lambda **kwargs: job.status, delete=lambda: deleted_jobs.append(True),
                 )
                 if score is not None:
-                    self.assertEqual(service.wait_for_result(job), {
-                        "image_base64": "c3ludGhldGljLWltYWdl",
-                        "quality_score": score,
-                    })
+                    self.assertEqual(service.wait_for_result(job), stock_receipt(image_base64="c3ludGhldGljLWltYWdl", quality_score=score))
                     self.assertEqual(deleted_files, ["output-ref"])
                     self.assertEqual(deleted_jobs, [True])
                 else:
@@ -341,7 +351,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         for score in (0.5, 0.95):
             payload = service.enqueue_tryon("public-demo", b"p", b"g", defer_demo_quota=True)
             self.assertFalse(payload["count_local_quota_on_result"])
-            job = SimpleNamespace(args=(payload,), result={"output_image_ref": "output", "quality_score": score},
+            job = SimpleNamespace(args=(payload,), result=stock_receipt(output_image_ref="output", quality_score=score),
                                   refresh=lambda: None, get_status=lambda **kw: "finished", delete=lambda: None)
             self.assertEqual(service.wait_for_result(job)["quality_score"], score)
         self.assertEqual(checked, ["public-demo", "public-demo"])

@@ -34,7 +34,10 @@ def main() -> int:
         if not path.is_file():
             missing.append(str(path))
             continue
-        summaries.append(json.loads(path.read_text(encoding="utf-8")))
+        summary = json.loads(path.read_text(encoding="utf-8"))
+        if summary.get("engine") not in {"fashn_vton", "fashn_vton_1_5"}:
+            raise ValueError(f"Benchmark summary does not identify stock FASHN: {path}")
+        summaries.append(summary)
 
     category_failures: dict[str, Counter[str]] = defaultdict(Counter)
     category_run_passes: Counter[str] = Counter()
@@ -64,29 +67,24 @@ def main() -> int:
 
     if missing or not enough_runs or not categories:
         decision = "insufficient_real_data"
-        action = "Complete the commercially cleared benchmark and run CatVTON at least twice."
+        action = "Complete the commercially cleared benchmark and run stock FASHN v1.5 at least twice."
     elif all_categories_pass:
-        decision = "retain_catvton"
-        action = "Keep CatVTON as the lower-body engine and continue internal admin review."
+        decision = "retain_fashn"
+        action = "Keep stock FASHN v1.5 as the lower-body engine and continue internal admin review."
     elif shape_failures > 0:
         decision = "add_stronger_lower_body_baseline"
-        action = (
-            "Keep CatVTON as the measured baseline and benchmark a stronger bottoms-capable engine. "
-            "FASHN VTON v1.5 is the first integration candidate; fine-tune only after the same cases "
-            "show whether model replacement resolves silhouette failures."
-        )
+        action = "Review stock FASHN silhouette failures against the requested bottoms on the same cases."
     elif texture_failures > 0:
         decision = "fine_tune_or_add_texture_adapter"
-        action = "Retain CatVTON architecture and evaluate lower-body fine-tuning or a texture-preservation adapter."
+        action = "Retain stock FASHN v1.5 architecture and evaluate lower-body fine-tuning or a texture-preservation adapter."
     else:
         decision = "retain_internal_baseline_only"
-        action = "Keep CatVTON internal while resolving non-shape quality gates and rerun the benchmark."
+        action = "Keep stock FASHN v1.5 internal while resolving non-shape quality gates and rerun the benchmark."
 
     report = {
         "decision": decision,
         "action": action,
-        "engine_under_test": "catvton",
-        "stronger_candidate": "fashn-vton-1.5",
+        "engine_under_test": "fashn_vton_1_5",
         "required_consecutive_runs": REQUIRED_RUNS,
         "summaries_loaded": len(summaries),
         "missing_summaries": missing,
@@ -102,7 +100,7 @@ def main() -> int:
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(REPORT_PATH)
-    return 0 if decision == "retain_catvton" else 2
+    return 0 if decision == "retain_fashn" else 2
 
 
 if __name__ == "__main__":

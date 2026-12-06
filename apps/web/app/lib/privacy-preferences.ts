@@ -36,6 +36,16 @@ export const clearAnalyticsIdentifier = () => {
 
 export const hasAnalyticsConsent = () => readPrivacyPreferences()?.analytics === true;
 
+export function subscribeToPrivacyChanges(onChange: () => void) {
+  // The custom event covers this tab. Browsers send storage events to other tabs.
+  window.addEventListener(PRIVACY_CHANGE_EVENT, onChange);
+  window.addEventListener('storage', onChange);
+  return () => {
+    window.removeEventListener(PRIVACY_CHANGE_EVENT, onChange);
+    window.removeEventListener('storage', onChange);
+  };
+}
+
 export const savePrivacyPreferences = (analytics: boolean): boolean => {
   if (typeof window === 'undefined') return false;
   const updatedAt = Date.now();

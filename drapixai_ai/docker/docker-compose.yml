@@ -1,52 +1,51 @@
-version: "3.8"
-
 services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
 
   drapixai_ai_api:
+    gpus: all
     build:
       context: ../..
-      dockerfile: drapixai_ai/docker/Dockerfile
+      dockerfile: drapixai_ai/docker/Dockerfile.fashn-stock
+    env_file:
+      - ../../deploy/release/standard-fashn-v15-upper-v1.env
     environment:
       - DRAPIXAI_REDIS_URL=redis://redis:6379/0
-      - DRAPIXAI_TRYON_ENGINE=catvton
-      - DRAPIXAI_MODEL_DIR=/app/models/catvton
-      - DRAPIXAI_CATVTON_MODEL_DIR=/app/models/catvton
-      - DRAPIXAI_DEVICE=cuda
+      - DRAPIXAI_TRANSIENT_SPOOL_DIR=/dev/shm/drapixai-tryon-spool
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     depends_on:
       - redis
     volumes:
-      - ../../models:/app/models
+      - ../../models/fashn-vton-1.5:/workspace/drapixai/models/fashn-vton-1.5:ro
+      - ai_runtime:/workspace/drapixai/runtime
+      - ai_transient_spool:/dev/shm/drapixai-tryon-spool
 
   gpu_worker:
     build:
       context: ../..
-      dockerfile: drapixai_ai/docker/Dockerfile
-    command: ["python3.10", "-m", "drapixai_ai.worker.gpu_worker"]
+      dockerfile: drapixai_ai/docker/Dockerfile.fashn-stock
+    command: ["bash", "deploy/runpod/start-ai-worker.sh"]
+    env_file:
+      - ../../deploy/release/standard-fashn-v15-upper-v1.env
     environment:
       - DRAPIXAI_REDIS_URL=redis://redis:6379/0
-      - DRAPIXAI_TRYON_ENGINE=catvton
-      - DRAPIXAI_MODEL_DIR=/app/models/catvton
-      - DRAPIXAI_CATVTON_MODEL_DIR=/app/models/catvton
-      - DRAPIXAI_DEVICE=cuda
+      - DRAPIXAI_TRANSIENT_SPOOL_DIR=/dev/shm/drapixai-tryon-spool
     depends_on:
       - redis
     volumes:
-      - ../../models:/app/models
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
-    runtime: nvidia
-    device_requests:
-      - driver: nvidia
-        count: all
-        capabilities: [gpu]
+      - ../../models/fashn-vton-1.5:/workspace/drapixai/models/fashn-vton-1.5:ro
+      - ai_runtime:/workspace/drapixai/runtime
+      - ai_transient_spool:/dev/shm/drapixai-tryon-spool
+    gpus: all
+
+volumes:
+  ai_runtime:
+  ai_transient_spool:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=256m,uid=10001,gid=10001,mode=0700,nosuid,nodev,noexec

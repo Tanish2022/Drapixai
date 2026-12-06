@@ -32,6 +32,17 @@
     if (submit && typeof submit.click === 'function') submit.click();
   }
 
+  // The Shopify app proxy issues a short-lived token scoped to the requested product.
+  async function fetchProductConfig(productId, fallbackError) {
+    var response = await fetch('/apps/drapixai?product_id=' + encodeURIComponent(productId), {
+      credentials: 'same-origin',
+      cache: 'no-store'
+    });
+    var config = await response.json();
+    if (!response.ok || !config.token) throw new Error(config.error || fallbackError);
+    return config;
+  }
+
   async function mount(root) {
     if (root.dataset.drapixaiMounted === '1') return;
     root.dataset.drapixaiMounted = '1';
@@ -44,24 +55,14 @@
 
     try {
       var productId = String(root.dataset.productId || '');
-      var storefrontConfigUrl = '/apps/drapixai?product_id=' + encodeURIComponent(productId);
-      var response = await fetch(storefrontConfigUrl, {
-        credentials: 'same-origin',
-        cache: 'no-store'
-      });
-      var config = await response.json();
-      if (!response.ok || !config.token || !config.sdkUrl) throw new Error(config.error || 'CONFIG_UNAVAILABLE');
+      var config = await fetchProductConfig(productId, 'CONFIG_UNAVAILABLE');
+      if (!config.sdkUrl) throw new Error(config.error || 'CONFIG_UNAVAILABLE');
       await loadScript(config.sdkUrl);
       await window.DrapixAI.init({
         storefrontToken: config.token,
         tokenProvider: async function (requestedProductId) {
-          var tokenResponse = await fetch('/apps/drapixai?product_id=' + encodeURIComponent(requestedProductId), {
-            credentials: 'same-origin',
-            cache: 'no-store'
-          });
-          var tokenConfig = await tokenResponse.json();
-          if (!tokenResponse.ok || !tokenConfig.token) throw new Error(tokenConfig.error || 'TOKEN_UNAVAILABLE');
-          return tokenConfig.token;
+          var refreshedConfig = await fetchProductConfig(requestedProductId, 'TOKEN_UNAVAILABLE');
+          return refreshedConfig.token;
         },
         productId: productId,
         containerId: root.dataset.containerId,

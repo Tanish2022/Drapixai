@@ -10,7 +10,7 @@ export default function PrivacyPage() {
       eyebrow="Privacy Policy"
       title="Privacy Policy"
       updatedLabel="Privacy notice version: 2026-10-18 · Business details updated October 19, 2026"
-      summary="This policy explains what information DrapixAI collects, how it is used, and the steps taken to protect customer and end-user data across the current upper-body virtual try-on launch scope."
+      summary="This policy explains what information DrapixAI collects when merchants and shoppers use virtual try-on, how we use it, and how we protect it."
       sections={[
         {
           heading: 'Who Operates DrapixAI',

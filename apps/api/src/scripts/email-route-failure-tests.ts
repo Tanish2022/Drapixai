@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { getSmtpTransportOptions } from '../services/emailer';
 
 // Execute the actual route handlers with synthetic dependency adapters. This
 // covers response behavior, not Express middleware, PostgreSQL or SMTP delivery.
@@ -10,6 +11,7 @@ export const verifyEmailFailureRoutes = async () => {
   const user = {id:42,email:'current@example.invalid',role:'brand_admin'};
   const routes = new Map<string, (...args: any[]) => Promise<unknown>>();
   let existing = false;
+  let issued = 0;
   let deliveries: Array<{sent:boolean;skipped:boolean;error?:string;logError?:string}> = [];
   const env: NodeJS.ProcessEnv = {NODE_ENV:'production',SMTP_HOST:'smtp.example.invalid'};
   const router = {
@@ -20,13 +22,20 @@ export const verifyEmailFailureRoutes = async () => {
   const loadRoute = (name: string) => {
     const source = fs.readFileSync(path.resolve(__dirname, `../routes/${name}.ts`), 'utf8');
     const module = {exports:{}};
-    const verification = {normalizeEmail:(value:string)=>value.trim().toLowerCase(),issueVerificationCode:async()=>({code:'synthetic-code'})};
+    const verification = {
+      normalizeEmail:(value:string)=>value.trim().toLowerCase(),
+      issueVerificationCode:async()=>{issued++; return {code:'synthetic-code'};},
+    };
     const adapters: Record<string, unknown> = {
       express:{Router:()=>router}, crypto:{},
       '../lib/prisma':{prisma:{user:{findUnique:async ({where}:any)=>where.id || existing ? user : null}}},
       '../lib/rate-limit':{createRateLimitMiddleware:()=>()=>{}},
       '../lib/verification':verification,
-      '../services/emailer':{sendOtpEmail:async()=>{const result=deliveries.shift();assert.ok(result,'Missing synthetic send result');return result;}},
+      '../services/emailer':{
+        assertSmtpConfiguration:()=>getSmtpTransportOptions(env),
+        sendOtpEmail:async()=>{const result=deliveries.shift();assert.ok(result,'Missing synthetic send result');return result;},
+      },
+      '../lib/admin-mfa':{requiresAdminMfa:(email:string,role:string)=>role==='system_admin'||email===env.DRAPIXAI_ADMIN_EMAIL},
       '../lib/api-key-auth':{resolveActiveApiKey:async()=>({userId:user.id})},
       '../lib/authorization':{hasPermission:()=>true},
       '../lib/password-hash':{isPasswordHashBusy:()=>false},
@@ -66,5 +75,34 @@ export const verifyEmailFailureRoutes = async () => {
   deliveries=[{sent:false,skipped:true}];
   const local=await call('/register/request-otp',{email:'new@example.invalid'});
   assert.equal(local.status,200);assert.equal(local.body.debugOtp,'synthetic-code');
+  const reset = () => call('/password-reset/request-otp', {email:user.email});
+  const generic = {status:200,body:{ok:true}};
+  existing = true;
+  deliveries = [{sent:false,skipped:true}];
+  assert.equal((await reset()).body.debugOtp, 'synthetic-code', 'Keep local merchant fixture behavior');
+  const issuedBeforeOperatorRequests = issued;
+  user.role = 'system_admin';
+  assert.deepEqual(await reset(), generic);
+  user.role = 'brand_admin';
+  env.DRAPIXAI_ADMIN_EMAIL = user.email;
+  assert.deepEqual(await reset(), generic);
+  delete env.DRAPIXAI_ADMIN_EMAIL;
+  env.DRAPIXAI_ADMIN_USER_ID = String(user.id);
+  env.SMTP_HOST = 'smtp.example.invalid';
+  assert.deepEqual(await reset(), generic, 'Incomplete SMTP configuration cannot replace a pending operator code');
+  env.SMTP_USER = 'test';
+  env.SMTP_PASS = 'fixture-only';
+  env.DRAPIXAI_DISABLE_STAGING_MAIL = '1';
+  assert.deepEqual(await reset(), generic, 'Disabled mail cannot replace a pending operator code');
+  assert.equal(issued, issuedBeforeOperatorRequests);
+  delete env.DRAPIXAI_DISABLE_STAGING_MAIL;
+  for (const mode of ['development','production']) {
+    env.NODE_ENV = mode;
+    deliveries = [{sent:true,skipped:false}];
+    assert.deepEqual(await reset(), generic, 'Configured operator recovery sends the code only by mail');
+    assert.equal(deliveries.length, 0);
+  }
+  assert.equal(issued, issuedBeforeOperatorRequests + 2);
+  console.log('PASS operator password recovery requires configured mail and never returns an OTP to the caller');
   console.log('PASS actual signup and email-change handlers expose send failures, log-only failure preserves success, recovery remains generic, and local debug behavior is preserved');
 };

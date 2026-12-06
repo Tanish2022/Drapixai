@@ -20,8 +20,10 @@ const docker = (args, options) => run('docker', args, options);
 const must = r => { assert.equal(r.status, 0, redact(r.error?.message || r.stderr || r.stdout)); return r.stdout.trim(); };
 const sql = (text, role = 'neondb_owner', database = 'drapixai_staging') => must(docker(['exec', '-i', name, 'psql', '-h', '127.0.0.1', '-X', '-q', '-t', '-A', '-U', role, '-d', database, '-v', 'ON_ERROR_STOP=1'], { input: text }));
 const policy = (file, role = 'neondb_owner') => sql(fs.readFileSync(path.join(root, file), 'utf8'), role);
-const local = readMigrationFiles(); assert.equal(local.length, 16); // Intentional release boundary, including billing payload binding and period starts.
-const report = { passed: false, scope: 'Owned disposable PostgreSQL only; actual Prisma 12-to-16 migration, seeded data, backup/restore and both runtime policies; no live credentials/providers/GPU', checks: [], sourceSha256: {} };
+const local = readMigrationFiles();
+assert.equal(local.length, 18);
+assert.equal(local.at(-1).name, '20261124100000_merchant_customer_id'); // Intentional release boundary.
+const report = { passed: false, scope: 'Owned disposable PostgreSQL only; actual Prisma 12-to-18 migration, seeded data, backup/restore and both runtime policies; no live credentials/providers/GPU', checks: [], sourceSha256: {} };
 const pass = text => report.checks.push(text);
 let prisma;
 try {
@@ -42,7 +44,7 @@ try {
   for (const row of local.slice(0,12)) { const dest=path.join(path.dirname(firstSchema),'migrations',row.name); fs.mkdirSync(dest,{recursive:true}); fs.copyFileSync(path.join(root,'apps/api/prisma/migrations',row.name,'migration.sql'),path.join(dest,'migration.sql')); }
   const initial = run(process.execPath, [cli,'migrate','deploy','--schema',firstSchema], { env:cliEnv, timeout:120_000 }); must(initial); fs.writeFileSync(path.join(out,'initial-deploy.log'),redact(initial.stdout));
   const require=createRequire(path.join(root,'apps/api/package.json')); const {PrismaClient}=require('@prisma/client'); prisma=new PrismaClient({datasources:{db:{url}},log:[]});
-  const pending=await inspectMigrationHistory(prisma); assert.equal(pending.appliedCount,12); assert.equal(pending.pendingCount,4); pass('Canonical read-only history accepts the matched 12-migration prefix and lists exactly four pending migrations');
+  const pending=await inspectMigrationHistory(prisma); assert.equal(pending.appliedCount,12); assert.equal(pending.pendingCount,6); pass('Canonical read-only history accepts the matched 12-migration prefix and lists exactly six pending migrations');
   sql(`INSERT INTO "User" (email,"passwordHash","companyName") VALUES ('fixture@invalid.test','not-a-login','Synthetic'); INSERT INTO "ShopifyInstallation" ("shopDomain","encryptedAccessToken",scopes,status,"updatedAt") VALUES ('active.myshopify.com','synthetic-token','read_products,write_app_proxy','active',CURRENT_TIMESTAMP),('gone.myshopify.com','synthetic-token','read_products,write_app_proxy','uninstalled',CURRENT_TIMESTAMP); INSERT INTO "CatalogProduct" ("userId","productId",source,"preparationStatus","updatedAt") SELECT id,'legacy-shopify','shopify:active.myshopify.com','processing',CURRENT_TIMESTAMP FROM "User"; INSERT INTO "CatalogProduct" ("userId","productId",source,"preparationStatus","updatedAt") SELECT id,'other-source','manual','processing',CURRENT_TIMESTAMP FROM "User";`);
   const seed=sql(`SELECT json_agg(t ORDER BY id) FROM "User" t; SELECT string_agg("productId"||':'||"preparationStatus",',' ORDER BY "productId") FROM "CatalogProduct";`);
   sql(`INSERT INTO "BillingWebhookEvent" (id,type,livemode,status,"updatedAt") VALUES ('evt_disposable_legacy','invoice.paid',false,'processed',CURRENT_TIMESTAMP);`);
@@ -60,8 +62,9 @@ try {
   assert.equal(sql(`SELECT ("subscriptionCurrentPeriodStartsAt" IS NULL)::text FROM "User" WHERE email='fixture@invalid.test';`),'true');
   assert.throws(() => sql(`UPDATE "User" SET "subscriptionCurrentPeriodStartsAt"=CURRENT_TIMESTAMP WHERE email='fixture@invalid.test';`));
   pass('Billing migration preserves historical receipts and periods, and rejects invalid digests or inconsistent period boundaries');
-  pass('Actual Prisma 12-to-16 deploy preserves users, requires fresh legacy Shopify authorization, schedules active sync and fences only legacy Shopify in-flight preparation');
-  must(run(process.execPath,[cli,'migrate','diff','--from-schema-datasource','apps/api/prisma/schema.prisma','--to-schema-datamodel','apps/api/prisma/schema.prisma','--exit-code'],{env:cliEnv,timeout:120_000})); pass('Actual native Prisma schema diff reports no datamodel drift after all sixteen migrations');
+  assert.match(sql(`SELECT "customerId" FROM "User" WHERE email='fixture@invalid.test';`), /^DPX-[A-F0-9]{16}$/);
+  pass('Prisma deploy preserves the legacy merchant with a new customer ID, requires fresh legacy Shopify authorization, schedules active sync and fences only legacy Shopify in-flight preparation');
+  must(run(process.execPath,[cli,'migrate','diff','--from-schema-datasource','apps/api/prisma/schema.prisma','--to-schema-datamodel','apps/api/prisma/schema.prisma','--exit-code'],{env:cliEnv,timeout:120_000})); pass('Actual native Prisma schema diff reports no datamodel drift after all eighteen migrations');
   must(docker(['exec','-i',name,'sh','-c','mkdir -p /run/secrets && cat > /run/secrets/api_database_password'],{input:runtimePassword}));
   const shellPolicy=(file)=>must(docker(['exec','-i','-e','POSTGRES_USER=drapixai_staging','-e','POSTGRES_DB=drapixai_staging',name,'bash'],{input:fs.readFileSync(path.join(root,file),'utf8')}));
   // Deliberately reproduce the exact pre-fix grant primitives with synthetic

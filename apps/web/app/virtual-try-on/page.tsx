@@ -6,7 +6,7 @@ import discoveryPolicy from '../lib/discovery-policy.cjs';
 
 const questions = [
   { id: 'what-is-virtual-try-on', question: 'What is virtual try-on?', answer: 'Virtual try-on generates an image preview of a garment on a person. It helps a shopper explore appearance. It does not measure the body, predict an exact size or guarantee physical fit.' },
-  { id: 'supported-garments', question: 'Which garments should a brand evaluate first?', answer: 'Start with eligible upper-body shirts, T-shirts, polos, blouses and clean tops. Each product needs review. A listed category does not mean every fabric, pattern, logo or garment is supported. Lower-body try-on is outside the current Standard launch scope.' },
+  { id: 'supported-garments', question: 'Which garments can my store evaluate?', answer: 'Start with a shirt, T-shirt, polo or blouse for a Standard preview. If your private test environment has the bottoms beta enabled, you can also evaluate eligible items such as jeans, skirts and shorts. Dresses and other one-piece garments are in development. Review each product against its original catalog photo before publishing.' },
   { id: 'shopify', question: 'How will a Shopify store connect?', answer: 'The planned Shopify flow connects an authorized store, reads its product catalog and lets the merchant review garment-to-product mappings. The development integration is being verified; a public Shopify App Store listing and a completed live installation are not yet available.' },
   { id: 'custom-store', question: 'Can a custom website integrate DrapixAI?', answer: 'The browser SDK and REST API are designed for custom storefronts. A backend issues short-lived, product-scoped tokens for the browser. Keep permanent API keys on your server. A merchant must prepare garments, confirm product mappings and verify the storefront domain before enabling a product.' },
   { id: 'garment-images', question: 'How should a brand prepare its garment images?', answer: 'Use clear, isolated garment images with permission to use them. Keep the entire garment visible and review the source image, product identity and generated preview together. Ask support to review difficult patterns, transparent fabrics, layering or model-worn source photos before assuming compatibility.' },
@@ -24,7 +24,7 @@ export default function MerchantGuide() {
         <StructuredData data={{ '@context': 'https://schema.org', '@graph': [
           { '@type': 'WebPage', '@id': `${origin}/virtual-try-on#page`, url: `${origin}/virtual-try-on`,
             name: 'Virtual Try-On: Merchant Guide', inLanguage: 'en',
-            description: 'A guide to upper-body garment evaluation, storefront integration and pilot preparation.',
+            description: 'A guide to garment categories, product evaluation, storefront integration and pilot preparation.',
             isPartOf: { '@id': `${origin}/#website` } },
           { '@type': 'BreadcrumbList', itemListElement: [
             { '@type': 'ListItem', position: 1, name: 'DrapixAI', item: origin },
@@ -37,8 +37,8 @@ export default function MerchantGuide() {
         </nav>
         <p className="mt-8 text-sm font-semibold text-[#31725b]">For Shopify and custom fashion stores</p>
         <h1 className="mt-4 font-serif text-4xl leading-tight sm:text-6xl">Virtual try-on: a merchant guide</h1>
-        <p className="mt-6 max-w-3xl text-lg leading-8 text-[#48594e]">DrapixAI is developing upper-body virtual try-on for fashion brands. This guide explains the intended workflow, its limits and the questions to resolve before a controlled rollout.</p>
-        <p className="mt-4 text-sm text-[#48594e]">Prepared by DrapixAI · Updated <time dateTime="2026-10-29">29 October 2026</time></p>
+        <p className="mt-6 max-w-3xl text-lg leading-8 text-[#48594e]">Use this guide to choose a garment for your first preview, connect your storefront and decide when a product is ready for shoppers.</p>
+        <p className="mt-4 text-sm text-[#48594e]">Prepared by DrapixAI · Updated <time dateTime="2026-11-24">24 November 2026</time></p>
         <nav aria-label="Guide questions" className="my-10 border-y border-black/15 py-6">
           <ul className="grid gap-1 sm:grid-cols-2">
             {questions.map(({ id, question }) => <li key={id}><a href={`#${id}`} className="inline-flex min-h-11 items-center py-2 text-sm font-semibold text-[#245b45] underline underline-offset-4">{question}</a></li>)}

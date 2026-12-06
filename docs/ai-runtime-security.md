@@ -1,8 +1,44 @@
 # DrapixAI AI Runtime Security Gate
 
-## Current production rule
+## Selected stock FASHN runtime
 
-DrapixAI must load CatVTON, Stable Diffusion inpainting, and the VAE from local directories prepared from immutable Hugging Face revisions. Public requests may provide only person and garment images; they must never provide model IDs, checkpoint paths, custom pipelines, or serialized model files.
+The Standard service loads the pinned weights for FASHN VTON v1.5, DWPose, the human parser and the output safety checker from a read-only mount. Shopper requests supply images and a product identifier. Only the deployment controls model files, revisions and the safety policy. Inspect the [artifact manifest](../drapixai_ai/services/lower_body_artifacts.py), [safety checker](../drapixai_ai/services/output_safety.py) and [Standard profile](../deploy/release/standard-fashn-v15-upper-v1.env) for the exact selection.
+
+Require a fresh dependency and image scan for the FASHN build. Existing incident records and security exceptions below describe the earlier runtime. Their results do not qualify the new image.
+
+## Historical security reviews
+
+### 3 November 2026 isolated remediation follow-up
+
+The [remediation record](ai-security-remediation-2026-11-03.md) supersedes the
+candidate versions and clearance claims in the historical sections below.
+Both isolated candidates now pin Pillow 13; RTX additionally pins urllib3 2.8
+and MessagePack 1.2.3. The reference-only candidate moves to Torch 2.13,
+TorchVision 0.28 and setuptools 84.1. A narrow, hash-pinned rembg SAM validation
+backport joins the existing Accelerate review candidate. CPU comparisons and
+regressions pass. Hosted audits reduce 42 records to three, then to two; the
+reference Torch/setuptools upgrade also removes two obsolete exceptions. The
+contract-corrected commit passes five of six CI jobs, including the full
+application suite; only the mandatory AI dependency audit fails on those two
+findings. No new exception was added.
+Serving requirements, model/quality code and production Dockerfile remain
+unchanged. Both backports, actual Blackwell integration/image scans, independent
+review and Standard GPU certification remain blocking; nothing here approves
+public launch or claims the upstream findings are closed.
+
+## 2 November 2026 dependency refresh
+
+The [Task 8 assessment](release-dependency-task8-2026-11-02.md) records fresh
+direct-pin advisory matches, including urllib3 2.7.0, MessagePack 1.2.1 and Pillow
+12.3.0. The versions described below are historical remediation choices, not
+current clearance. Serving/candidate requirements and existing exceptions remain
+unchanged. Resolve applicability and fixes in an isolated candidate, then obtain
+resolved dependency/image audits and Standard GPU quality/parity evidence before
+promotion. Do not treat the API/web Node update as AI runtime approval.
+
+## Historical model-loading rule
+
+The earlier runtime loaded CatVTON, Stable Diffusion inpainting, and the VAE from local directories prepared from immutable Hugging Face revisions. Public requests may provide only person and garment images; they must never provide model IDs, checkpoint paths, custom pipelines, or serialized model files.
 
 Pinned model revisions:
 
@@ -85,7 +121,7 @@ three roots. A passing run must be recorded before treating this as verified.
 GPU parity and an independent remediation review are still required; this check
 does not authorize an audit exception or close the image/pentest gates.
 
-The currently proven CatVTON runtime uses Torch 2.4, TorchVision 0.19, xFormers 0.0.27, Transformers 4.46, and Diffusers 0.31. Several later advisories concern loading attacker-controlled checkpoints, custom model repositories, conversion utilities, or training paths that DrapixAI does not expose. Immutable local model loading reduces that exposure, but it does not make the old runtime a permanent security baseline.
+The retired CatVTON runtime used Torch 2.4, TorchVision 0.19, xFormers 0.0.27, Transformers 4.46, and Diffusers 0.31. Several later advisories concern loading attacker-controlled checkpoints, custom model repositories, conversion utilities, or training paths that DrapixAI does not expose. Immutable local model loading reduces that exposure, but it does not make the old runtime a permanent security baseline.
 
 `drapixai_ai/requirements.security-candidate.txt` defines the isolated upgrade candidate. Its Linux/Python 3.11 dependency set uses PyTorch 2.12.1's official CUDA 12.6 build, FastAPI 0.139, Uvicorn 0.40, and a resolved Starlette 1.3.1 runtime. Its complete resolved dependency graph has no known reachable advisories as of July 22, 2026, subject to the four documented exceptions above. It must not replace the proven runtime until an A100 validation run proves all of these:
 
@@ -118,7 +154,7 @@ and strict 50-case GPU gates before it can replace the proven runtime.
 7. The strict 50-case matrix passes before the candidate becomes the production image.
 
 Until this gate passes, public launch remains blocked rather than silently trading realism for a dependency upgrade.
-## RTX PRO 6000 Blackwell container gate
+## Earlier RTX PRO 6000 Blackwell container gate
 
 Production uses a multi-stage pair: dependencies compile in digest-pinned `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-devel@sha256:53ab3de62f6101d1e42f9be28623ab7a468a24c070d632f211ed576e30b6abd3`, while shoppers are served only from digest-pinned `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime@sha256:eee11b3b3872a8c838e35ef48f08b2d5def2080902c7f666831310ca1a0ef2be`. The final stage applies Ubuntu security updates and excludes compilers, Nsight profilers, uv build helpers, and the CUDA Java visual profiler. The Dockerfile asserts its Python 3.12, Torch 2.11, TorchVision 0.26, and CUDA 12.8 contract during build; `deploy/workstation/preflight.sh` also rejects an RTX host with an NVIDIA driver older than 570.
 

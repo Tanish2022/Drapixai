@@ -1,3 +1,4 @@
+import { stockSkuApproved } from './stock-fashn-receipt';
 import { Prisma, PrismaClient } from '@prisma/client';
 import crypto from 'crypto';
 import { CatalogSyncInputItem, detectCatalogCategory, isSupportedUpperBodyItem, normalizeCatalogItem } from './catalog-feed';
@@ -262,7 +263,7 @@ export const confirmGarmentMatch = async (
   if ((garment.garmentType || 'upper') !== (product.garmentType || 'upper')) {
     throw new Error('GARMENT_PRODUCT_TYPE_MISMATCH');
   }
-  if (garment.status !== 'ready' || !garment.cacheKey) {
+  if (!stockSkuApproved(garment)) {
     throw new Error('GARMENT_NOT_APPROVED');
   }
 
@@ -342,5 +343,5 @@ export const resolveConfirmedGarmentForProduct = async (
   const garment = await prisma.garment.findUnique({
     where: { userId_garmentId: { userId, garmentId: match.garmentId } },
   });
-  return garment?.status === 'ready' && garment.cacheKey ? garment : null;
+  return garment && stockSkuApproved(garment) ? garment : null;
 };

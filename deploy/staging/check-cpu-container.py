@@ -10,6 +10,7 @@ def verify(service, container, bucket):
         "api": {"DRAPIXAI_REQUIRE_NEON_STAGING": "1", "DRAPIXAI_API_ENVIRONMENT": "sandbox",
                 "DRAPIXAI_TRYON_INTAKE_ENABLED": "0", "DRAPIXAI_DISABLE_STAGING_MAIL": "1",
                 "SMTP_HOST": "", "DRAPIXAI_STRIPE_BILLING_ENABLED": "0", "DRAPIXAI_STRIPE_LIVE_MODE": "0",
+                "DRAPIXAI_RAZORPAY_BILLING_ENABLED": "0",
                 "DRAPIXAI_EMAIL_EVENTS_ENABLED": "0", "DRAPIXAI_SHOPIFY_ENABLED": "0",
                 "DRAPIXAI_AWS_USE_WORKLOAD_IDENTITY": "1", "DRAPIXAI_STAGING_S3_SESSION_FILE": "/run/drapixai-aws/session.json", "S3_BUCKET": bucket, "AWS_REGION": "ap-south-1",
                 "DRAPIXAI_ALLOW_LOCAL_STORAGE_FALLBACK": "0"},

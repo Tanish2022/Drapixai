@@ -53,12 +53,8 @@ python --version
 python - <<'PY'
 import sys
 
-if sys.version_info[:2] != (3, 11):
-    raise SystemExit(
-        f"Python {sys.version_info.major}.{sys.version_info.minor} detected; "
-        "DrapixAI RunPod production requires Python 3.11 on "
-        "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04."
-    )
+if sys.version_info[:2] != (3, 12):
+    raise SystemExit("Stock FASHN v1.5 requires the approved Python 3.12 runtime.")
 PY
 
 echo
@@ -68,75 +64,25 @@ df -h "$DRAPIXAI_APP_ROOT" || true
 echo
 echo "== Key Paths =="
 echo "APP_ROOT=$DRAPIXAI_APP_ROOT"
-echo "MODEL_DIR=$DRAPIXAI_MODEL_DIR"
+echo "FASHN_WEIGHTS_DIR=$DRAPIXAI_FASHN_WEIGHTS_DIR"
 echo "GARMENT_CACHE_DIR=$DRAPIXAI_GARMENT_CACHE_DIR"
 echo "HF_HOME=$HF_HOME"
 echo "TORCH_HOME=$TORCH_HOME"
 echo "U2NET_HOME=$U2NET_HOME"
 
-[[ -d "$DRAPIXAI_MODEL_DIR" ]] || { echo "Missing model directory: $DRAPIXAI_MODEL_DIR" >&2; exit 1; }
-[[ -f "$DRAPIXAI_MODEL_DIR/mix-48k-1024/attention/model.safetensors" ]] || {
-  echo "Missing CatVTON mix attention weights under $DRAPIXAI_MODEL_DIR" >&2
-  exit 1
-}
-[[ -f "$DRAPIXAI_MODEL_DIR/DensePose/model_final_162be9.pkl" ]] || {
-  echo "Missing CatVTON DensePose checkpoint under $DRAPIXAI_MODEL_DIR" >&2
-  exit 1
-}
-[[ -f "$DRAPIXAI_MODEL_DIR/SCHP/exp-schp-201908261155-lip.pth" ]] || {
-  echo "Missing CatVTON SCHP checkpoint under $DRAPIXAI_MODEL_DIR" >&2
-  exit 1
-}
-[[ -d "$DRAPIXAI_CATVTON_BASE_MODEL" ]] || {
-  echo "Missing pinned Stable Diffusion base model: $DRAPIXAI_CATVTON_BASE_MODEL" >&2
-  exit 1
-}
-if [[ "${DRAPIXAI_CATVTON_SKIP_SAFETY_CHECK:-0}" == "0" ]]; then
-  [[ -d "$DRAPIXAI_CATVTON_BASE_MODEL/safety_checker" ]] || {
-    echo "Missing Stable Diffusion safety checker under $DRAPIXAI_CATVTON_BASE_MODEL" >&2
-    exit 1
-  }
-  [[ -d "$DRAPIXAI_CATVTON_BASE_MODEL/feature_extractor" ]] || {
-    echo "Missing Stable Diffusion safety feature extractor under $DRAPIXAI_CATVTON_BASE_MODEL" >&2
-    exit 1
-  }
-  [[ -f "$DRAPIXAI_APP_ROOT/drapixai_ai/third_party/CatVTON/resource/img/NSFW.jpg" ]] || {
-    echo "Missing CatVTON safety replacement image" >&2
-    exit 1
-  }
-fi
-[[ -d "$DRAPIXAI_CATVTON_VAE_MODEL" ]] || {
-  echo "Missing pinned VAE model: $DRAPIXAI_CATVTON_VAE_MODEL" >&2
-  exit 1
-}
-
-MODEL_LOCK="$(dirname "$DRAPIXAI_MODEL_DIR")/model-lock.json"
-[[ -f "$MODEL_LOCK" ]] || {
-  echo "Missing immutable model lock: $MODEL_LOCK" >&2
-  exit 1
-}
-python - "$MODEL_LOCK" <<'PY'
-import json
-import os
+python "$DRAPIXAI_APP_ROOT/deploy/scripts/verify-model-artifacts.py" "$DRAPIXAI_FASHN_WEIGHTS_DIR"
+python - "$DRAPIXAI_FASHN_WEIGHTS_DIR" <<'PY'
 import sys
+from pathlib import Path
+from drapixai_ai.services.lower_body_artifacts import verify_lower_body_artifacts
+from drapixai_ai.services.output_safety import verify_output_safety
 
-lock = json.load(open(sys.argv[1], encoding="utf-8"))
-actual = {
-    item.get("repo_id"): item.get("revision")
-    for item in lock.get("models", [])
-    if isinstance(item, dict)
-}
-expected = {
-    os.environ["DRAPIXAI_CATVTON_REPO_ID"]: os.environ["DRAPIXAI_CATVTON_MODEL_REVISION"],
-    os.environ["DRAPIXAI_CATVTON_BASE_REPO_ID"]: os.environ["DRAPIXAI_CATVTON_BASE_REVISION"],
-    os.environ["DRAPIXAI_CATVTON_VAE_REPO_ID"]: os.environ["DRAPIXAI_CATVTON_VAE_REVISION"],
-}
-if actual != expected:
-    raise SystemExit(f"Model lock mismatch: expected {expected}, found {actual}")
-print("Immutable model revisions verified.")
+root = Path(sys.argv[1])
+verify_lower_body_artifacts(root)
+verify_output_safety(root)
+print("Stock model, parser, pose and output safety hashes verified.")
 PY
 
-echo
 echo "== Torch / CUDA =="
 python - <<'PY'
 import torch
@@ -153,91 +99,14 @@ python - <<'PY'
 from importlib import metadata
 
 
-def version_tuple(value):
-    parts = []
-    for raw in value.replace("-", ".").split("."):
-        digits = "".join(ch for ch in raw if ch.isdigit())
-        if digits == "":
-            break
-        parts.append(int(digits))
-    return tuple(parts)
-
-expected = {
-    "torch": "2.4.0",
-    "torchvision": "0.19.0",
-    "xformers": "0.0.27.post2",
-    "fastapi": "0.115.0",
-    "uvicorn": "0.30.6",
-    "redis": "5.0.8",
-    "rq": "1.16.2",
-    "python-multipart": "0.0.32",
-    "requests": "2.34.2",
-    "boto3": "1.34.131",
-    "accelerate": None,
-    "transformers": "4.46.3",
-    "diffusers": "0.31.0",
-    "safetensors": None,
-    "einops": "0.7.0",
-    "pillow": "12.3.0",
-    "numpy": "1.26.4",
-    "opencv-python-headless": "4.10.0.84",
-    "scipy": "1.13.1",
-    "scikit-image": "0.24.0",
-    "matplotlib": "3.9.4",
-    "PyYAML": "6.0.1",
-    "tqdm": "4.66.4",
-    "rembg": "2.0.69",
-    "onnxruntime": "1.23.2",
-    "fvcore": "0.1.5.post20221221",
-    "cloudpickle": "3.0.0",
-    "omegaconf": "2.3.0",
-    "pycocotools": "2.0.8",
-    "av": "12.3.0",
-}
-
-errors = []
-for package, wanted in expected.items():
-    try:
-        found = metadata.version(package)
-    except metadata.PackageNotFoundError:
-        errors.append(f"{package}: missing, expected {wanted}")
-        continue
-    print(f"{package}={found}")
-    if wanted is not None and found != wanted:
-        errors.append(f"{package}: found {found}, expected {wanted}")
-
-try:
-    hub_version = metadata.version("huggingface_hub")
-    print(f"huggingface_hub={hub_version}")
-    if not ((0, 34, 0) <= version_tuple(hub_version) < (2, 0)):
-        errors.append(f"huggingface_hub: found {hub_version}, expected >=0.34.0,<2.0")
-except metadata.PackageNotFoundError:
-    errors.append("huggingface_hub: missing, expected >=0.34.0,<2.0")
-
-try:
-    accelerate_version = metadata.version("accelerate")
-    print(f"accelerate={accelerate_version}")
-    if not ((1, 1, 0) <= version_tuple(accelerate_version) < (2, 0)):
-        errors.append(f"accelerate: found {accelerate_version}, expected >=1.1.0,<2.0")
-except metadata.PackageNotFoundError:
-    errors.append("accelerate: missing, expected >=1.1.0,<2.0")
-
-try:
-    peft_version = metadata.version("peft")
-    print(f"peft={peft_version}")
-    if peft_version != "0.17.0":
-        errors.append(f"peft: found {peft_version}, expected 0.17.0")
-except metadata.PackageNotFoundError:
-    errors.append("peft: missing, expected 0.17.0")
-
-if errors:
-    print("Pinned package mismatch:")
-    for error in errors:
-        print(f"- {error}")
-    raise SystemExit(1)
+pins = {"torch": "2.11.0", "torchvision": "0.26.0", "fashn-vton": "1.5.0", "fashn-human-parser": "0.1.1"}
+for package, expected in pins.items():
+    actual = metadata.version(package).split("+")[0]
+    if actual != expected:
+        raise SystemExit(f"{package}: expected {expected}, found {actual}")
 PY
+python -m pip check
 
-echo
 echo "== CPU Quality Regressions =="
 python -m drapixai_ai.scripts.validate_garment_skin_detection
 python -m drapixai_ai.scripts.validate_tryon_scorer_neutral_garments
@@ -250,7 +119,6 @@ for script in \
   "$DRAPIXAI_APP_ROOT/deploy/runpod/setup-sdk-api-stack.sh" \
   "$DRAPIXAI_APP_ROOT/deploy/runpod/start-redis.sh" \
   "$DRAPIXAI_APP_ROOT/deploy/runpod/start-all.sh" \
-  "$DRAPIXAI_APP_ROOT/deploy/runpod/prepare-security-candidate.sh" \
   "$DRAPIXAI_APP_ROOT/deploy/runpod/run-launch-tryon-test.sh"; do
   [[ -f "$script" ]] || { echo "Missing launch script: $script" >&2; exit 1; }
   bash -n "$script"

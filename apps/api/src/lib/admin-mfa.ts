@@ -72,7 +72,6 @@ const matchingTotpCounters = (
 // Cryptographic verification only; authentication must use consumeAdminTotp.
 export const verifyAdminTotp = (email: string, rawCode: unknown, now = Date.now(), requireForRole = false) => {
   if (!requireForRole && !isSystemAdminEmail(email)) return true;
-  if (!(process.env.DRAPIXAI_ADMIN_TOTP_SECRET || '').trim()) return process.env.NODE_ENV !== 'production';
   return matchingTotpCounters(rawCode, now).length > 0;
 };
 
@@ -83,7 +82,6 @@ export const consumeAdminTotp = async (
   now = Date.now(),
 ) => {
   if (!requiresAdminMfa(user.email, user.role)) return true;
-  if (!(process.env.DRAPIXAI_ADMIN_TOTP_SECRET || '').trim()) return process.env.NODE_ENV !== 'production';
   const counters = matchingTotpCounters(rawCode, now);
   if (!counters.length) return false;
   // Cover every matching step in the skew window, including rare code collisions.

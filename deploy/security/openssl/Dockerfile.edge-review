@@ -1,0 +1,31 @@
+FROM debian:trixie-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f AS packages
+ARG LIBSSL_SHA256
+ARG LEGACY_SHA256
+WORKDIR /inputs
+COPY libssl.deb legacy.deb ./
+RUN set -eu; \
+    printf '%s  %s\n' "$LIBSSL_SHA256" libssl.deb "$LEGACY_SHA256" legacy.deb | sha256sum --strict -c -; \
+    mkdir -p /overlay/var/lib/dpkg/status.d; \
+    for file in libssl legacy; do \
+        case "$file" in libssl) name=libssl3t64;; legacy) name=openssl-provider-legacy;; esac; \
+        archive="$file.deb"; \
+        test "$(dpkg-deb -f "$archive" Package)" = "$name"; \
+        test "$(dpkg-deb -f "$archive" Source)" = openssl; \
+        test "$(dpkg-deb -f "$archive" Architecture)" = amd64; \
+        test "$(dpkg-deb -f "$archive" Version)" = '3.5.9-1~deb13u1+drapixai1'; \
+        dpkg-deb -x "$archive" /overlay; \
+        dpkg-deb -e "$archive" "/tmp/$name"; \
+        status="/overlay/var/lib/dpkg/status.d/$name"; \
+        { printf 'Status: install ok installed\n'; dpkg-deb -f "$archive"; } > "$status"; \
+        cp "/tmp/$name/md5sums" "$status.md5sums"; \
+        (cd /overlay && md5sum --strict --check --status "$status.md5sums"); \
+    done
+
+FROM reviewed-edge-parent
+ARG LIBSSL_SHA256
+ARG LEGACY_SHA256
+LABEL io.drapixai.openssl.channel="private-backport-review" \
+      io.drapixai.openssl.upstream-commit="f3acb0a3328046741479482c51cec815839e1b05" \
+      io.drapixai.openssl.libssl-deb.sha256="$LIBSSL_SHA256" \
+      io.drapixai.openssl.legacy-provider-deb.sha256="$LEGACY_SHA256"
+COPY --from=packages /overlay/ /

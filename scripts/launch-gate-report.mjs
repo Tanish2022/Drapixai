@@ -11,16 +11,18 @@ if (cliArgs.length === 1 && ["--help", "-h"].includes(cliArgs[0])) {
   console.log(usage);
   process.exit(0);
 }
-const seenOptions = new Set();
+// Validate options before opening project files or starting a release check.
+const options = new Map();
 for (const arg of cliArgs) {
   const match = /^(--scope|--evidence)=(.+)$/.exec(arg);
-  if (!match || seenOptions.has(match[1])) {
+  if (!match || options.has(match[1])) {
     console.error(usage);
     process.exit(2);
   }
-  seenOptions.add(match[1]);
+  const [, name, value] = match;
+  options.set(name, value);
 }
-const requestedScope = cliArgs.find((arg) => arg.startsWith("--scope="))?.slice("--scope=".length) ?? "all";
+const requestedScope = options.get("--scope") ?? "all";
 const validScopes = new Set(["repository", "all"]);
 if (!validScopes.has(requestedScope)) {
   console.error(usage);
@@ -30,7 +32,7 @@ if (!validScopes.has(requestedScope)) {
 const root = process.cwd();
 const configPath = path.join(root, "deploy", "launch-gates.json");
 const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
-const requestedEvidencePath = cliArgs.find((arg) => arg.startsWith("--evidence="))?.slice("--evidence=".length);
+const requestedEvidencePath = options.get("--evidence");
 const evidencePath = path.resolve(root, requestedEvidencePath || path.join("runtime", "launch-evidence", "approved-evidence.json"));
 const evidenceRoot = path.join(root, "runtime", "launch-evidence");
 
@@ -105,13 +107,45 @@ const validateEvidenceArtifact = (reference, expectedSha256) => {
   }
   return { evidence: path.relative(root, artifactRealPath), sha256 };
 };
+
+function applyRecordedEvidence(gates, suppliedEvidence, commit) {
+  if (suppliedEvidence.releaseCommit !== commit) {
+    console.log(`PENDING supplied evidence targets ${suppliedEvidence.releaseCommit || "no commit"}, not ${commit}`);
+    return;
+  }
+
+  for (const gate of gates) {
+    // Only the current checkout can satisfy the clean-commit gate.
+    if (gate.id === "clean-release-commit") continue;
+    const record = suppliedEvidence.gates?.[gate.id];
+    if (!record || !["PASS", "FAIL"].includes(record.status)) continue;
+
+    const verifiedAtMs = Date.parse(record.verifiedAt);
+    const hasReviewer = typeof record.verifiedBy === "string" && record.verifiedBy.trim().length > 0;
+    const latestAllowedTime = Date.now() + 5 * 60 * 1000;
+    const validReviewTime = !Number.isNaN(verifiedAtMs) && verifiedAtMs <= latestAllowedTime;
+    const artifact = validateEvidenceArtifact(record.evidence, record.sha256);
+    if (!hasReviewer || !validReviewTime || artifact.error) {
+      console.log(`PENDING ${gate.id} has incomplete evidence metadata${artifact.error ? `: ${artifact.error}` : ""}`);
+      continue;
+    }
+    Object.assign(gate, {
+      status: record.status,
+      evidence: artifact.evidence,
+      sha256: artifact.sha256,
+      verifiedAt: new Date(verifiedAtMs).toISOString(),
+      verifiedBy: record.verifiedBy.trim()
+    });
+  }
+}
+
 const productionEnvTemplates = [
   ["deploy/env/api.production.example", "deploy/env/api.production.env"],
   ["deploy/env/web.production.example", "deploy/env/web.production.env"],
   ["deploy/env/ai.production.example", "deploy/env/ai.production.env"]
 ];
 
-const run = (gate) => {
+const runRepositoryGate = (gate) => {
   const startedAt = new Date();
   const started = Date.now();
   const invocation = commandFor(gate.runner, gate.args);
@@ -161,7 +195,7 @@ const runId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.random
 console.log(`DrapixAI launch gates: ${requestedScope}`);
 console.log(`Commit: ${commit}${dirtyEntries ? ` (${dirtyEntries} uncommitted entries)` : ""}`);
 
-const repository = config.repository.map(run);
+const repository = config.repository.map(runRepositoryGate);
 const releaseEvidence = requestedScope === "all"
   ? config.releaseEvidence.map((gate) => ({ ...gate, status: "PENDING" }))
   : [];
@@ -172,29 +206,7 @@ if (requestedScope === "all" && fs.existsSync(evidencePath)) {
   if (suppliedEvidence.schemaVersion !== 1) {
     throw new Error(`Unsupported launch evidence schema in ${path.relative(root, evidencePath)}`);
   }
-  if (suppliedEvidence.releaseCommit !== commit) {
-    console.log(`PENDING supplied evidence targets ${suppliedEvidence.releaseCommit || "no commit"}, not ${commit}`);
-  } else {
-    for (const gate of releaseEvidence) {
-      if (gate.id === "clean-release-commit") continue;
-      const evidence = suppliedEvidence.gates?.[gate.id];
-      if (!evidence || !["PASS", "FAIL"].includes(evidence.status)) continue;
-      const verifiedAtMs = Date.parse(evidence.verifiedAt);
-      const complete = typeof evidence.verifiedBy === "string" && evidence.verifiedBy.trim().length > 0
-        && !Number.isNaN(verifiedAtMs)
-        && verifiedAtMs <= Date.now() + 5 * 60 * 1000;
-      const artifact = validateEvidenceArtifact(evidence.evidence, evidence.sha256);
-      if (!complete || artifact.error) {
-        console.log(`PENDING ${gate.id} has incomplete evidence metadata${artifact.error ? `: ${artifact.error}` : ""}`);
-        continue;
-      }
-      gate.status = evidence.status;
-      gate.evidence = artifact.evidence;
-      gate.sha256 = artifact.sha256;
-      gate.verifiedAt = new Date(verifiedAtMs).toISOString();
-      gate.verifiedBy = evidence.verifiedBy.trim();
-    }
-  }
+  applyRecordedEvidence(releaseEvidence, suppliedEvidence, commit);
 }
 
 if (requestedScope === "all") {
@@ -228,17 +240,28 @@ const report = {
   releaseEvidence
 };
 
-const evidenceDir = evidenceRoot;
-fs.mkdirSync(evidenceDir, { recursive: true });
-const jsonPath = path.join(evidenceDir, `${runId}.json`);
-const markdownPath = path.join(evidenceDir, `${runId}.md`);
+fs.mkdirSync(evidenceRoot, { recursive: true });
+const jsonPath = path.join(evidenceRoot, `${runId}.json`);
+const markdownPath = path.join(evidenceRoot, `${runId}.md`);
 fs.writeFileSync(jsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
 
 const rows = [...repository, ...releaseEvidence]
   .map((gate) => `| ${gate.status} | ${gate.id} | ${gate.label} | ${gate.durationMs == null ? "-" : `${(gate.durationMs / 1000).toFixed(1)}s`} |`)
   .join("\n");
 const publicDecision = readyForPublicLaunch == null ? "NOT EVALUATED (run the complete report)" : readyForPublicLaunch ? "YES" : "NO";
-const markdown = `# DrapixAI Launch Gate Report\n\n- Run: \`${runId}\`\n- Commit: \`${commit}\`\n- Uncommitted entries: ${dirtyEntries ?? "unknown"}\n- Repository gates passed: **${repositoryGatesPassed ? "YES" : "NO"}**\n- Public launch ready: **${publicDecision}**\n- PASS: ${counts.PASS}; FAIL: ${counts.FAIL}; PENDING: ${counts.PENDING}\n\n| Status | Gate | Requirement | Duration |\n| --- | --- | --- | --- |\n${rows}\n`;
+const markdown = `# DrapixAI Launch Gate Report
+
+- Run: \`${runId}\`
+- Commit: \`${commit}\`
+- Uncommitted entries: ${dirtyEntries ?? "unknown"}
+- Repository gates passed: **${repositoryGatesPassed ? "YES" : "NO"}**
+- Public launch ready: **${publicDecision}**
+- PASS: ${counts.PASS}; FAIL: ${counts.FAIL}; PENDING: ${counts.PENDING}
+
+| Status | Gate | Requirement | Duration |
+| --- | --- | --- | --- |
+${rows}
+`;
 fs.writeFileSync(markdownPath, markdown, "utf8");
 
 console.log(`Evidence: ${path.relative(root, markdownPath)}`);

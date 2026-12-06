@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import Stripe from 'stripe';
-import { type PublicPlanKey } from './plans';
+import { PUBLIC_PLAN_KEYS, type BillingPlanKey, type PublicPlanKey } from './plans';
 
 export const STRIPE_API_VERSION = '2026-07-29.dahlia' as const;
 export const STRIPE_WEBHOOK_TOLERANCE_SECONDS = 300;
@@ -65,13 +65,16 @@ export const getStripeWebhookSecret = () => {
 const priceEnvironmentName: Record<PublicPlanKey, string> = {
   starter: 'DRAPIXAI_STRIPE_PRICE_STARTER',
   growth: 'DRAPIXAI_STRIPE_PRICE_GROWTH',
-  pro: 'DRAPIXAI_STRIPE_PRICE_PRO',
+};
+
+const validatePriceId = (priceId: string) => {
+  if (!/^price_[A-Za-z0-9]+$/.test(priceId)) throw new Error('STRIPE_PRICE_ID_INVALID');
+  return priceId;
 };
 
 export const getStripePriceId = (plan: PublicPlanKey) => {
-  const priceId = required(priceEnvironmentName[plan]);
-  if (!/^price_[A-Za-z0-9]+$/.test(priceId)) throw new Error('STRIPE_PRICE_ID_INVALID');
-  return priceId;
+  if (!PUBLIC_PLAN_KEYS.includes(plan)) throw new Error('BILLING_PLAN_INVALID');
+  return validatePriceId(required(priceEnvironmentName[plan]));
 };
 
 export const getStripeCurrency = () => {
@@ -80,12 +83,12 @@ export const getStripeCurrency = () => {
   return currency;
 };
 
-export const getPlanForStripePrice = (priceId: unknown): PublicPlanKey | null => {
+export const getPlanForStripePrice = (priceId: unknown): BillingPlanKey | null => {
   const normalized = String(priceId || '').trim();
-  for (const plan of Object.keys(priceEnvironmentName) as PublicPlanKey[]) {
-    if (normalized && normalized === String(process.env[priceEnvironmentName[plan]] || '').trim()) return plan;
-  }
-  return null;
+  if (!normalized) return null;
+  const matches: BillingPlanKey[] = PUBLIC_PLAN_KEYS.filter(plan => normalized === process.env[priceEnvironmentName[plan]]?.trim());
+  if (normalized === process.env.DRAPIXAI_STRIPE_PRICE_PRO?.trim()) matches.push('pro');
+  return matches.length === 1 ? matches[0] : null;
 };
 
 export const verifyStripeWebhook = (payload: Buffer, signature: string) => {
@@ -116,7 +119,7 @@ const finiteUnixDate = (value: unknown) => {
 export type StripeSubscriptionSnapshot = {
   customerId: string | null;
   subscriptionId: string | null;
-  plan: PublicPlanKey | null;
+  plan: BillingPlanKey | null;
   status: string;
   currentPeriodStartsAt: Date | null;
   currentPeriodEndsAt: Date | null;
@@ -171,7 +174,10 @@ export const assertStripeEnvironment = () => {
     throw new Error(`DRAPIXAI_STRIPE_SECRET_KEY_MUST_USE_${expectedPrefix.toUpperCase()}`);
   }
   getStripeWebhookSecret();
-  for (const plan of ['starter', 'growth', 'pro'] as PublicPlanKey[]) getStripePriceId(plan);
+  const priceIds = PUBLIC_PLAN_KEYS.map(getStripePriceId);
+  const retiredPrice = process.env.DRAPIXAI_STRIPE_PRICE_PRO?.trim();
+  if (retiredPrice) priceIds.push(validatePriceId(retiredPrice));
+  if (new Set(priceIds).size !== priceIds.length) throw new Error('STRIPE_PRICE_IDS_MUST_BE_UNIQUE');
   getStripeCurrency();
   getBillingRedirectUrls();
 };

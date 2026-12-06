@@ -4,6 +4,8 @@ This topology keeps staging PostgreSQL, Redis, and GPU services
 off the public internet. It is intentionally separate from every production
 database, Redis database, bucket, secret record, queue, volume, and AI endpoint.
 
+Standard GPU staging uses the stock FASHN v1.5 upper-body profile. The first CPU startup keeps inference intake off.
+
 ## Private CPU stage with managed PostgreSQL
 
 CPU, RAM, swap and process ceilings are defined on each service. Review
@@ -13,7 +15,7 @@ before starting staging alongside production.
 For the initial CPU stage, layer `docker-compose.neon-cpu.yml` after
 `docker-compose.edge.yml` using Docker Compose 2.24.4 or later. The override
 removes local PostgreSQL and its volume, keeps Redis on the private network, and
-forces try-on intake, Stripe billing (including live mode), Shopify preparation
+forces try-on intake, Stripe billing, Razorpay billing, Shopify preparation
 and real email delivery off. The API skips SMTP before opening a connection,
 including when a stale mail credential is present. Signup flows requiring an
 emailed code cannot complete during this first start. API and web remain on loopback.
@@ -51,11 +53,33 @@ procedure below applies to the standalone edge topology.
    For Linux, the API expects the host's 15-minute Roles Anywhere
    `credential-process` JSON at `/run/drapixai/staging-s3/session.json`.
    This directory lives on host tmpfs, owned by root, group 65532, mode 0750.
-   The host credential refresher should write the new session to a temporary
-   file in that directory, set owner root, group 65532 and mode 0440, then
-   rename it over `session.json` on success. Refresh every five minutes.
+   Before starting systemd, create or verify the dedicated local host group
+   with `sudo python3 deploy/workstation/staging-s3/host-group.py --create`.
+   Rerun the same command without `sudo` or `--create` for a read-only check.
+   Expect `Verified empty local group drapixai-staging-s3 with GID 65532.`
+   An empty member list and zero local users with that primary GID keep host
+   logins outside the API's credential group. Resolve any reported conflict
+   before starting the unit. Ubuntu systemd 255 can report `216/GROUP`
+   when the host cannot resolve the unit's numeric GID.
+   The [Linux refresher and systemd units](../workstation/staging-s3) request
+   a session every five minutes and atomically replace the file on success with
+   owner root, group 65532 and mode 0440. Install the verified AWS signing
+   helper at `/usr/local/bin/aws_signing_helper`. The signed Linux leaf
+   certificate and its root-owned private key live at
+   `/etc/drapixai/staging-s3/client.crt` and `client.key`, respectively.
+   Install `refresh.py` as `/usr/local/libexec/drapixai-staging-s3-refresh.py`
+   and both matching systemd units into `/etc/systemd/system`. Keep all three
+   root-owned. After the exact Linux certificate trust conditions are active,
+   reload systemd, start the service once, verify the session metadata and
+   enable the timer. Refresh failures retain the previous session until expiry.
    Keep the certificate private key on the host. Verify rotation through
    the actual API container over at least one 15-minute expiry before enabling intake.
+   For IAM trust review, render the policy with
+   `node deploy/scripts/render-staging-storage-trust.mjs --anchor-arn=<existing-staging-anchor-ARN> --linux-subject-cn=<issued-Linux-leaf-CN>`.
+   Obtain the two values from the approved anchor record and the issued public
+   certificate. Compare both rendered statements with the live role before any
+   IAM update. The original Windows-only document would remove Linux access
+   if reapplied. Keep the existing attached staging policy and permissions boundary.
    Provision the mounted API secret with the pooled Neon runtime URL, isolated
    Redis URL and application secrets. The CPU bootstrap validates the staging
    endpoint, database, runtime login and TLS settings before importing Prisma.
@@ -89,14 +113,48 @@ the same mounts. The source directories must already exist on the mounted data S
 
 | Host source | Container target | Access |
 | --- | --- | --- |
-| /data/drapixai/staging/models | /workspace/drapixai/models | Read-only |
+| /data/drapixai/staging/models/fashn-vton-1.5 | /workspace/drapixai/models/fashn-vton-1.5 | Read-only |
 | /data/drapixai/staging/runtime | /workspace/drapixai/runtime | Read/write, includes garments and torch cache |
 | /data/drapixai/staging/huggingface | /workspace/.cache/huggingface | Read/write |
 
 Before provisioning these directories or starting GPU containers, verify
 `findmnt --mountpoint /data -o SOURCE,FSTYPE,UUID` matches the data SSD.
 Configure the supervised GPU startup to require that mount across reboot.
-Shopper input spool stays at `/dev/shm/drapixai-tryon-spool`.
+The AI API and worker share one project-scoped, 256 MiB tmpfs volume at
+`/dev/shm/drapixai-tryon-spool` for temporary shopper inputs and preview results.
+The workstation cache override inherits this volume. Both processes run as
+UID/GID 10001 and have read/write access. Redis passes file references between them.
+
+From the repository root, verify the handoff on a development machine with
+a local Linux Docker engine. The test renders the production, staging and
+workstation configurations and runs a pair of disposable containers for each.
+It exercises both directions and cleanup with synthetic data.
+
+```sh
+docker pull python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258
+python deploy/scripts/test-shared-transient-spool.py
+```
+
+During the supervised GPU rollout, recreate the AI API and worker together
+after draining in-flight work. Check their running Docker mounts for the same
+volume name and destination before admitting shopper requests.
+
+### Private stock FASHN upper-body qualification
+
+Build the GPU candidate from `drapixai_ai/docker/Dockerfile.fashn-stock` with the repository root as its context. Set its OCI revision label to the tested commit. Record its immutable image reference in the private images environment as `DRAPIXAI_FASHN_RELEASE_IMAGE`. Compose also interpolates the base file's `DRAPIXAI_AI_RELEASE_IMAGE` before merging. Supply both variables. Build the API image from the same commit so it can verify the worker's model receipt.
+
+Place the pinned stock model, DWPose, parser and verified model manifest under `/data/drapixai/staging/models/fashn-vton-1.5`. The independent output checker uses `output-safety/` under that directory. Prepare it on a connected provisioning host with `python -m drapixai_ai.scripts.prepare_output_safety --weights-dir <fashn-weights-dir>` and transfer the verified assets. Garment preprocessing requires `garment-preprocessing/u2net.onnx` with SHA-256 `8d10d2f3bb75ae3b6d527c77944fc5e7dcd94b29809d47a739a7a728a912b491`. Both containers mount these files read-only and use the private AI network.
+
+Render the ordered overlays from the repository root. The first command lists the GPU services. The second lists the private edge services with intake closed.
+
+```bash
+docker compose --env-file deploy/staging/.images.env -f deploy/staging/docker-compose.ai.yml -f deploy/staging/docker-compose.workstation-cache.yml -f deploy/staging/docker-compose.fashn-upper-ai.yml config --services
+DRAPIXAI_TRYON_INTAKE_ENABLED=0 docker compose --env-file deploy/staging/.images.env -f deploy/staging/docker-compose.edge.yml -f deploy/staging/docker-compose.neon-cpu.yml -f deploy/staging/docker-compose.fashn-upper-edge.yml config --services
+```
+
+During supervised startup verify the running GPU and edge image IDs with `verify-release-images.sh fashn-ai` and `verify-release-images.sh fashn-edge` using the same environment as Compose. Confirm the private mTLS path and worker readiness, then prepare the approved upper garment in the `fashn-v15-stock-upper-v1-1024x1365` namespace. Review its cached garment, approve its SKU and confirm its storefront product mapping. Enable intake in the private edge stack only for the supervised request.
+
+Collect the response to the ordinary storefront request with shopper consent. A delivered preview must have the stock FASHN revision, `tops` category, `none` adapter and the expected stock-profile hash. Inspect its sleeves, texture and hands against the catalog and wearer. A safety or quality rejection withholds the preview. Keep intake closed following the exercise. Record the decision, request ID, response headers and image identities without retaining shopper photos.
 
 ## Public path
 
@@ -128,7 +186,7 @@ in plaintext.
    cp deploy/staging/.images.env.example deploy/staging/.images.env
    ```
 
-2. Keep the non-secret Compose image inputs beside the staging files. Copy the exact `DRAPIXAI_RELEASE_COMMIT` and API, web, and AI release-image digests from the scanned artifact record; `DRAPIXAI_AI_BUILD_IMAGE` and `DRAPIXAI_AI_RUNTIME_IMAGE` record approved builder and final-stage provenance. Compose reads `.images.env` before service `env_file` values exist. Staging object storage is a separately provisioned managed S3 bucket, never a MinIO container.
+2. Keep the non-secret Compose image inputs beside the staging files. Copy the exact `DRAPIXAI_RELEASE_COMMIT` and API, web, and AI release-image digests from the scanned artifact record; `DRAPIXAI_AI_RUNTIME_IMAGE` records the stock FASHN image base. Compose reads `.images.env` before service `env_file` values exist. Staging object storage is a separately provisioned managed S3 bucket, never a MinIO container.
 
 3. Create test-mode Stripe products and prices, register the staging webhook at
    `https://api.staging.drapixai.com/billing/webhooks/stripe`, and put the three

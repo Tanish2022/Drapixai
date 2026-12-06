@@ -1,0 +1,13 @@
+{
+  "name": "@drapixai/install",
+  "version": "0.1.0",
+  "description": "Plan and install the DrapixAI storefront integration in a merchant project.",
+  "type": "module",
+  "bin": {
+    "drapixai-install": "./cli.mjs"
+  },
+  "files": ["cli.mjs", "templates"],
+  "engines": { "node": ">=20.19" },
+  "scripts": { "test": "node --test" },
+  "private": true
+}

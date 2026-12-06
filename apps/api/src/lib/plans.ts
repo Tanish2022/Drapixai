@@ -1,12 +1,18 @@
+import publicPlanCatalog from './public-plan-catalog.json';
+
 export const TRIAL_TRYONS = 300;
 export const TRIAL_DAYS = 10;
 const ENTERPRISE_DEFAULT_QUOTA = Number(process.env.DRAPIXAI_ENTERPRISE_QUOTA || 100000);
 
-export const PUBLIC_PLAN_KEYS = ['starter', 'growth', 'pro'] as const;
+export const PUBLIC_PLAN_KEYS = ['starter', 'growth'] as const;
 export type PublicPlanKey = (typeof PUBLIC_PLAN_KEYS)[number];
+export const getMonthlyPriceMinor = (plan: PublicPlanKey, currency: 'USD' | 'INR') =>
+  publicPlanCatalog[plan].monthlyAmountMinor[currency];
+// Existing subscriptions and invoices can still refer to the retired tier.
+export type BillingPlanKey = PublicPlanKey | 'pro';
 export type PlanKey =
   | 'trial'
-  | PublicPlanKey
+  | BillingPlanKey
   | 'enterprise'
   | 'expired'
   | 'canceled'
@@ -51,20 +57,20 @@ const PLAN_CONFIG: Record<PlanKey, PlanConfig> = {
   starter: {
     key: 'starter',
     name: 'Starter',
-    quota: 1000,
+    quota: publicPlanCatalog.starter.quota,
     quality: 'standard',
     active: true,
   },
   growth: {
     key: 'growth',
     name: 'Growth',
-    quota: 7500,
+    quota: publicPlanCatalog.growth.quota,
     quality: 'standard',
     active: true,
   },
   pro: {
     key: 'pro',
-    name: 'Pro',
+    name: 'Pro (retired)',
     quota: 25000,
     quality: 'standard',
     active: true,
@@ -138,6 +144,9 @@ export const normalizeSelectedPlan = (value: string | null | undefined): PublicP
     : null;
 };
 
+export const normalizeRecordedBillingPlan = (value: string | null | undefined): BillingPlanKey | null =>
+  String(value || '').trim().toLowerCase() === 'pro' ? 'pro' : normalizeSelectedPlan(value);
+
 export const getPlanConfig = (value: string | null | undefined): PlanConfig =>
   PLAN_CONFIG[normalizePlanKey(value)];
 
@@ -186,6 +195,17 @@ export const getPlanAccessContext = (input: PlanAccessInput): PlanAccessContext 
     && (!['active', 'trialing'].includes(subscriptionStatus) || !subscriptionPeriodEndsAt)) {
     active = false;
     blockedReason = 'SUBSCRIPTION_INACTIVE';
+  }
+
+  if (active && input.subscriptionProvider === 'razorpay') {
+    const allowed = normalizedPlan === 'trial' ? ['trialing', 'non_renewing'] : ['active', 'non_renewing'];
+    if (!subscriptionPeriodEndsAt || !allowed.includes(subscriptionStatus)) {
+      active = false;
+      blockedReason = 'SUBSCRIPTION_INACTIVE';
+    } else if (subscriptionPeriodEndsAt <= at) {
+      active = false;
+      blockedReason = 'SUBSCRIPTION_PERIOD_EXPIRED';
+    }
   }
 
   if (

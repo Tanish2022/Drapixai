@@ -1,5 +1,5 @@
 import { Prisma, PrismaClient } from '@prisma/client';
-import { TRIAL_DAYS } from './plans';
+import { normalizeRecordedBillingPlan, TRIAL_DAYS } from './plans';
 import { DatabaseLockBusy, runDatabaseTransaction } from './database-transaction';
 
 const utcMonth = (at: Date) => ({
@@ -38,15 +38,16 @@ export const getUsagePeriodBounds = (user: UsagePeriodUser, at = new Date()) => 
   const plan = String(user.planType || '').trim().toLowerCase();
   if (plan === 'trial') {
     return {
-      periodStart: user.createdAt,
+      periodStart: user.subscriptionProvider === 'razorpay' && user.subscriptionCurrentPeriodStartsAt
+        ? user.subscriptionCurrentPeriodStartsAt : user.createdAt,
       periodEnd: user.trialExpiresAt || new Date(user.createdAt.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000),
       source: 'trial' as const,
     };
   }
   if (
-    user.subscriptionProvider === 'stripe'
+    (user.subscriptionProvider === 'stripe' || user.subscriptionProvider === 'razorpay')
     && user.subscriptionCurrentPeriodEndsAt
-    && ['starter', 'growth', 'pro'].includes(plan)
+    && normalizeRecordedBillingPlan(plan)
   ) {
     return {
       periodStart: user.subscriptionCurrentPeriodStartsAt || subtractUtcMonth(user.subscriptionCurrentPeriodEndsAt),

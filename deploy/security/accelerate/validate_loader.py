@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise installed Accelerate with tiny synthetic CPU tensors, never CatVTON.
+"""Exercise installed Accelerate with tiny synthetic CPU tensors, never a try-on model.
 
 Use only in a disposable venv. --expect-upstream-unsafe is a negative control
 that verifies traversal actually loads an outside synthetic tensor, not a test

@@ -2,43 +2,46 @@
 set -Eeuo pipefail
 
 APP_ROOT="${DRAPIXAI_APP_ROOT:-/workspace/drapixai}"
-PYTHON_SHIM_DIR="${DRAPIXAI_PYTHON_SHIM_DIR:-/tmp/drapixai-python311}"
+PYTHON_SHIM_DIR="${DRAPIXAI_PYTHON_SHIM_DIR:-/tmp/drapixai-python312}"
 CURRENT_BRANCH="$(git -C "$APP_ROOT" branch --show-current 2>/dev/null || true)"
-REPO_BRANCH="${DRAPIXAI_REPO_BRANCH:-${CURRENT_BRANCH:-codex/catvton-runpod-clean}}"
+REPO_BRANCH="${DRAPIXAI_REPO_BRANCH:-${CURRENT_BRANCH}}"
 
 log() {
   printf '\n[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
 }
 
-ensure_python_311_path() {
+ensure_python_312_path() {
   if command -v python >/dev/null 2>&1; then
     if python - <<'PY' >/dev/null 2>&1
 import sys
-raise SystemExit(0 if sys.version_info[:2] == (3, 11) else 1)
+raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)
 PY
     then
       return
     fi
   fi
 
-  if ! command -v python3.11 >/dev/null 2>&1; then
-    echo "python3.11 is required. Use RunPod image runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04." >&2
+  if ! command -v python3.12 >/dev/null 2>&1; then
+    echo "python3.12 is required. Use the approved PyTorch 2.11 CUDA 12.8 image." >&2
     exit 1
   fi
 
   mkdir -p "$PYTHON_SHIM_DIR"
-  ln -sf "$(command -v python3.11)" "$PYTHON_SHIM_DIR/python"
+  ln -sf "$(command -v python3.12)" "$PYTHON_SHIM_DIR/python"
   export PATH="$PYTHON_SHIM_DIR:$PATH"
 }
 
 model_assets_exist() {
-  [[ -f "$APP_ROOT/models/catvton/mix-48k-1024/attention/model.safetensors" ]] &&
-  [[ -f "$APP_ROOT/models/catvton/DensePose/model_final_162be9.pkl" ]] &&
-  [[ -f "$APP_ROOT/models/catvton/SCHP/exp-schp-201908261155-lip.pth" ]]
+  local weights="${DRAPIXAI_FASHN_WEIGHTS_DIR:-$APP_ROOT/models/fashn-vton-1.5}"
+  [[ -f "$weights/model-manifest.json" && -f "$weights/model.safetensors" &&
+     -f "$weights/dwpose/yolox_l.onnx" && -f "$weights/dwpose/dw-ll_ucoco_384.onnx" &&
+     -f "$weights/human_parser/model.safetensors" && -f "$weights/human_parser/config.json" &&
+     -f "$weights/output-safety/safety_checker/model.fp16.safetensors" &&
+     -f "$weights/garment-preprocessing/u2net.onnx" ]]
 }
 
 main() {
-  ensure_python_311_path
+  ensure_python_312_path
   cd "$APP_ROOT"
 
   local skip_model_download="${DRAPIXAI_SETUP_SKIP_MODEL_DOWNLOAD:-auto}"

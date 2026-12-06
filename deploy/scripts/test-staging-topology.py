@@ -2,6 +2,7 @@
 """Negative controls for the staging template verifier; no services are started."""
 
 import contextlib
+from copy import deepcopy
 import importlib.util
 import io
 import json
@@ -10,7 +11,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from staging_topology import load_compose, validate
+from staging_topology import SPOOL_MOUNT, SPOOL_PATH, SPOOL_VOLUME, load_compose, validate
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("topology_cli", Path(__file__).with_name("verify-staging-topology.py"))
@@ -24,7 +25,7 @@ class TopologyTests(unittest.TestCase):
         self.ai = load_compose((ROOT / "deploy/staging/docker-compose.ai.yml").read_text())
         self.images = CLI.parse_env(ROOT / "deploy/staging/.images.env.example")
         self.env = CLI.parse_env(ROOT / "deploy/env/api.staging.example")
-        self.profile = CLI.parse_env(ROOT / "deploy/release/standard-catvton-rc1.env")
+        self.profile = CLI.parse_env(ROOT / "deploy/release/standard-fashn-v15-upper-v1.env")
 
     def report(self):
         return validate(self.edge, self.ai, self.images, self.env, self.profile)
@@ -39,6 +40,47 @@ class TopologyTests(unittest.TestCase):
         report = self.report()
         self.assertTrue(report["passed"], report)
         self.assertTrue(all(report["controls"].values()))
+
+    def test_both_ai_processes_need_the_same_writable_spool(self):
+        control = "shared_transient_spool_is_private"
+        for name in ("ai-api", "ai-worker"):
+            service = self.ai["services"][name]
+            mounts = service["volumes"]
+            with self.subTest(service=name, change="private container shm only"):
+                service["volumes"] = [mount for mount in mounts if mount != SPOOL_MOUNT]
+                self.reject(control)
+            for changes in (
+                {"source": "other_spool"}, {"target": "/tmp/spool"}, {"read_only": True},
+                {"volume": {"nocopy": True, "subpath": name}},
+            ):
+                with self.subTest(service=name, change=changes):
+                    service["volumes"] = [dict(mount, **changes) if mount == SPOOL_MOUNT else mount for mount in mounts]
+                    self.reject(control)
+            service["volumes"] = mounts
+            service["environment"]["DRAPIXAI_TRANSIENT_SPOOL_DIR"] = "/workspace/drapixai/runtime"
+            self.reject(control)
+            service["environment"]["DRAPIXAI_TRANSIENT_SPOOL_DIR"] = SPOOL_PATH
+            service["tmpfs"].append(f"{SPOOL_PATH}:mode=0700")
+            self.reject(control)
+            service["tmpfs"].pop()
+
+    def test_spool_cannot_be_persistent_public_or_attached_to_redis(self):
+        control = "shared_transient_spool_is_private"
+        volumes = self.ai["volumes"]
+        volume = volumes[SPOOL_VOLUME]
+        for replacement in (None, {"external": True}, {**volume, "name": "cross-project"}):
+            with self.subTest(replacement=replacement):
+                volumes[SPOOL_VOLUME] = replacement
+                self.reject(control)
+        for option, value in (("type", "ext4"), ("device", "/dev/example"), ("o", "size=256m,mode=0777")):
+            with self.subTest(option=option):
+                candidate = deepcopy(volume)
+                candidate["driver_opts"][option] = value
+                volumes[SPOOL_VOLUME] = candidate
+                self.reject(control)
+        volumes[SPOOL_VOLUME] = volume
+        self.ai["services"]["redis"]["volumes"].append(f"{SPOOL_VOLUME}:/data/debug:ro")
+        self.reject(control)
 
     def test_every_private_service_rejects_published_ports(self):
         for topology, names in ((self.edge, ("postgres", "redis")),
@@ -94,7 +136,7 @@ class TopologyTests(unittest.TestCase):
     def test_standard_profile_missing_reordered_or_overridden(self):
         for name in ("ai-api", "ai-worker"):
             for files in (["../env/ai.staging.env"],
-                          ["../release/standard-catvton-rc1.env", "../env/ai.staging.env"]):
+                          ["../release/standard-fashn-v15-upper-v1.env", "../env/ai.staging.env"]):
                 with self.subTest(service=name, files=files):
                     self.ai["services"][name]["env_file"] = files
                     self.reject("standard_release_profile_is_loaded")

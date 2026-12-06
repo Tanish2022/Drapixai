@@ -220,7 +220,7 @@ def _protect_background_color(image: Image.Image, person: Image.Image, garment: 
     person_resized = person.convert("RGB").resize(result.size, Image.BICUBIC)
     result_arr = np.asarray(result).astype(np.float32)
     person_arr = np.asarray(person_resized).astype(np.float32)
-    garment_pixels = _garment_foreground_pixels(garment, preserve_neutral=region_mask is not None)
+    garment_pixels = _garment_foreground_pixels(garment)
     if garment_pixels.size == 0:
         return result
 

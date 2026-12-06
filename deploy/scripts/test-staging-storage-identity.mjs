@@ -6,19 +6,39 @@ import test from 'node:test';
 
 const renderer = fileURLToPath(new URL('./render-staging-storage-trust.mjs', import.meta.url));
 const anchor = 'arn:aws:rolesanywhere:ap-south-1:323965931786:trust-anchor/11111111-1111-4111-8111-111111111111';
-test('trust renderer accepts only an exact anchor in the approved account/region', () => {
-  const valid = spawnSync(process.execPath, [renderer, `--anchor-arn=${anchor}`], { encoding: 'utf8' });
+const linux = 'DrapixAI-CpuStaging-Linux-fixture';
+const render = (...args) => spawnSync(process.execPath, [renderer, ...args], { encoding: 'utf8' });
+test('both workloads require the exact anchor, account, issuer and respective certificate subject', () => {
+  const valid = render(`--anchor-arn=${anchor}`, `--linux-subject-cn=${linux}`);
   assert.equal(valid.status, 0);
-  const trust = JSON.parse(valid.stdout).Statement[0];
-  assert.equal(trust.Condition.ArnEquals['aws:SourceArn'], anchor);
-  assert.equal(trust.Condition.StringEquals['aws:SourceAccount'], '323965931786');
-  assert.equal(trust.Principal.Service, 'rolesanywhere.amazonaws.com');
-  assert.equal(trust.Condition.StringEquals['aws:PrincipalTag/x509Subject/CN'], 'DrapixAI-CpuStaging-Windows-20261024');
-  assert.equal(trust.Condition.StringEquals['aws:PrincipalTag/x509Issuer/CN'], 'DrapixAI-CpuStaging-CA-20261024');
+  const expected = ['DrapixAI-CpuStaging-Windows-20261024', linux].map(subject => ({
+    Effect: 'Allow', Principal: { Service: 'rolesanywhere.amazonaws.com' },
+    Action: ['sts:AssumeRole', 'sts:TagSession', 'sts:SetSourceIdentity'],
+    Condition: {
+      ArnEquals: {'aws:SourceArn': anchor},
+      StringEquals: {
+        'aws:SourceAccount': '323965931786',
+        'aws:PrincipalTag/x509Subject/CN': subject,
+        'aws:PrincipalTag/x509Issuer/CN': 'DrapixAI-CpuStaging-CA-20261024',
+      },
+    },
+  }));
+  assert.deepEqual(JSON.parse(valid.stdout), { Version: '2012-10-17', Statement: expected });
+});
+test('incomplete or overbroad renderer inputs emit no policy', () => {
+  const reject = (...args) => {
+    const result = render(...args);
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, '');
+  };
+  reject(`--anchor-arn=${anchor}`);
+  reject(`--linux-subject-cn=${linux}`);
+  reject(`--anchor-arn=${anchor}`, `--linux-subject-cn=${linux}`, `--linux-subject-cn=${linux}`);
+  for (const value of ['', '*', linux + '*', linux + '\n', 'DrapixAI-CpuStaging-Windows-20261024', linux + 'a'.repeat(64)]) {
+    reject(`--anchor-arn=${anchor}`, `--linux-subject-cn=${value}`);
+  }
   for (const value of ['', anchor.replace('323965931786', '000000000000'), anchor.replace('ap-south-1', 'us-east-1'), anchor.replace(/trust-anchor\/.+/, 'trust-anchor/*'), anchor + '/extra']) {
-    const rejected = spawnSync(process.execPath, [renderer, `--anchor-arn=${value}`], { encoding: 'utf8' });
-    assert.notEqual(rejected.status, 0);
-    assert.equal(rejected.stdout, '', 'Invalid scope must emit no deployable trust policy');
+    reject(`--anchor-arn=${value}`, `--linux-subject-cn=${linux}`);
   }
 });
 test('proposed policy allow statements stay within staging prefixes and omit storage administration', () => {

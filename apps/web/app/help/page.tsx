@@ -37,7 +37,7 @@ const sidebarSections = [
 
 const quickChecks = [
   'Confirm your backend token route uses the correct DrapixAI server key and returns a fresh five-minute shopper token.',
-  'Check that the garment asset is isolated, upper-body only, and not a model-worn product photo.',
+  'Choose a garment category enabled for your workspace. The product photo should show one item on its own.',
   'Check that catalog discovery has already run before expecting suggested matches.',
   'Confirm the final product pairing was manually reviewed before testing the storefront flow.',
   'Verify the person image is front-facing, clear, and not too dark or cropped.',
@@ -62,11 +62,15 @@ const accountHelp = [
 const garmentHelp = [
   {
     title: 'Garment upload is rejected',
-    body: 'Use one isolated upper-body garment only, centered in frame, preferably on a clean background. DrapixAI rejects model-worn product photos, visible body parts, multiple products in one image, and heavy blur.',
+    body: 'Center one garment on a plain background and include its full outline. DrapixAI rejects model-worn product photos, visible body parts, multiple items in a single image, and heavy blur.',
   },
   {
-    title: 'Which upper-body categories are strongest right now?',
-    body: 'Launch-ready categories are shirts, t-shirts, polos, blouses, and clean tops. Beta categories are short kurtis, hoodies, and sweatshirts. Long kurtas, jackets, blazers, coats, cardigans, and layered outerwear are currently blocked because they still weaken realism.',
+    title: 'Which garments can I preview?',
+    body: 'The demo and Standard storefront workflow are configured for eligible tops such as shirts, T-shirts, polos, and blouses. Selected bottoms require private beta access and garment approval. Dresses and other one-piece garments are in development.',
+  },
+  {
+    title: 'Which tops need extra review?',
+    body: 'Short kurtis, hoodies, and sweatshirts are beta categories. Long kurtas, jackets, blazers, coats, cardigans, and layered outerwear are currently blocked.',
   },
   {
     title: 'Garment validation passes but the brand is still confused',
@@ -100,7 +104,7 @@ const mappingHelp = [
 const tryOnHelp = [
   {
     title: 'Try-on result looks weak or unrealistic',
-    body: 'Use a clean, front-facing person image with visible upper body and better lighting. Also confirm the garment image is garment-only, color-accurate, and belongs to a launch-ready or carefully reviewed beta upper-body category.',
+    body: 'Use a well-lit, front-facing person photo that shows the entire area the garment will cover. For a shirt, include the shoulders and hem. For a trouser preview in the private beta, include the waist and both ankles. Check the product photo against the actual garment for color and detail.',
   },
   {
     title: 'Try-on fails immediately',
@@ -288,7 +292,7 @@ export default function HelpPage() {
                 {[
                   'Create an account and generate a server key that stays only in your backend secret manager.',
                   'Open Settings and save your store domain, but do not rush live verification yet.',
-                  'Upload a few garment-only upper-body assets and let DrapixAI validate them first.',
+                  'Upload a garment photo from a category enabled for your workspace and review its validation result.',
                   'Run product discovery with a feed, import, or product list to create product context.',
                   'Review the suggested matches and confirm the correct pairings manually.',
                   'Run one internal try-on preview before you expose the SDK publicly.',
@@ -426,7 +430,7 @@ export default function HelpPage() {
                   <p>2. Upload garments and run product discovery before you worry about live storefront behavior.</p>
                   <p>3. Review the suggested matches and confirm the right pairings.</p>
                   <p>4. Verify the live domain and install the SDK only after preview quality is trusted.</p>
-                  <p>5. Re-sync upper-body catalog items whenever the store assortment changes.</p>
+                  <p>5. Re-sync your catalog feed when you add or change eligible products.</p>
                 </div>
               </div>
 
@@ -458,8 +462,7 @@ export default function HelpPage() {
                 <h2 className="text-3xl font-semibold">Limits &amp; Billing</h2>
               </div>
               <div className="space-y-4 text-[#5d6961]">
-                <p>Trial, Starter, and Growth are the current public plans. Requests can fail even with a valid shopper token if the account has already consumed its quota.</p>
-                <p>Pro should currently be explained as coming soon and tied to future full-body try-ons, not as a plan brands can activate today.</p>
+                <p>A request can fail even with a valid shopper token if the account has used its quota. See <Link href="/pricing" className="underline">Plans and Pricing</Link> for enrollment status and usage allowances.</p>
                 <p>If a customer believes the limit is wrong, first check the dashboard usage counts and the admin analytics panel before assuming a billing issue.</p>
                 <p>Upgrade links should point customers to the pricing page until the live billing flow is finalized, and enterprise requests should go through the sales contact path.</p>
               </div>
@@ -475,7 +478,7 @@ export default function HelpPage() {
                 <p>When opening a support request, include:</p>
                 <div className="space-y-2">
                   {[
-                    'the account email or brand name',
+                    'your Customer ID from Dashboard or Settings, or your account email if you cannot sign in',
                     'the affected domain',
                     'the garment asset or product identifier',
                     'whether discovery and confirmation already happened',

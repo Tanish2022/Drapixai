@@ -1,5 +1,13 @@
 name: drapixai-staging-ai
 
+# RQ passes file references between these two containers. Share only the spool.
+x-tryon-spool: &tryon-spool
+  type: volume
+  source: staging_ai_transient_spool
+  target: &spool-path /dev/shm/drapixai-tryon-spool
+  volume:
+    nocopy: true
+
 services:
   redis:
     image: ${DRAPIXAI_REDIS_IMAGE:?set DRAPIXAI_REDIS_IMAGE}
@@ -34,16 +42,19 @@ services:
     pids_limit: 512
     env_file:
       - ../env/ai.staging.env
-      - ../release/standard-catvton-rc1.env
+      - ../release/standard-fashn-v15-upper-v1.env
+    environment:
+      DRAPIXAI_TRANSIENT_SPOOL_DIR: *spool-path
     command: ["bash", "/workspace/drapixai/deploy/runpod/start-ai-api.sh"]
     depends_on:
       - redis
     ports:
       - "127.0.0.1:${DRAPIXAI_STAGING_AI_PORT:-18080}:8080"
     volumes:
-      - ../../models:/workspace/drapixai/models:ro
+      - ../../models/fashn-vton-1.5:/workspace/drapixai/models/fashn-vton-1.5:ro
       - staging_ai_runtime:/workspace/drapixai/runtime
       - staging_ai_hf_cache:/workspace/.cache/huggingface
+      - *tryon-spool
     read_only: true
     tmpfs:
       - /tmp:size=2g,mode=1777
@@ -65,16 +76,18 @@ services:
     pids_limit: 1024
     env_file:
       - ../env/ai.staging.env
-      - ../release/standard-catvton-rc1.env
+      - ../release/standard-fashn-v15-upper-v1.env
     environment:
       DRAPIXAI_WORKER_ROLE: upper
+      DRAPIXAI_TRANSIENT_SPOOL_DIR: *spool-path
     command: ["bash", "/workspace/drapixai/deploy/runpod/start-ai-worker.sh"]
     depends_on:
       - redis
     volumes:
-      - ../../models:/workspace/drapixai/models:ro
+      - ../../models/fashn-vton-1.5:/workspace/drapixai/models/fashn-vton-1.5:ro
       - staging_ai_runtime:/workspace/drapixai/runtime
       - staging_ai_hf_cache:/workspace/.cache/huggingface
+      - *tryon-spool
     read_only: true
     tmpfs:
       - /tmp:size=2g,mode=1777
@@ -90,6 +103,12 @@ services:
 volumes:
   staging_ai_runtime:
   staging_ai_hf_cache:
+  staging_ai_transient_spool:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=256m,uid=10001,gid=10001,mode=0700,nosuid,nodev,noexec
 
 networks:
   ai-private:

@@ -42,7 +42,7 @@ export function setupErrorMessage(code?: string) {
   const messages: Record<string, string> = {
     GARMENT_NOT_APPROVED: 'This image is still being prepared or needs review. Check its status before confirming.',
     GARMENT_CACHE_MISS: 'This product image needs to be prepared again. Open product management for help.',
-    GARMENT_PRODUCT_TYPE_MISMATCH: 'Choose an upper-body product for this garment.',
+    GARMENT_PRODUCT_TYPE_MISMATCH: 'Choose a catalog product that matches the type of garment in the photo.',
     AI_SERVICE_UNAVAILABLE: 'Image preparation is temporarily unavailable. Your saved product is safe; try again later.',
     TRYON_INTAKE_PAUSED: 'Product preparation is temporarily paused. Please try again later.',
     UNSUPPORTED_GARMENT_CATEGORY: 'Start with a shirt, T-shirt, polo, blouse or top.',
@@ -55,7 +55,7 @@ export function setupErrorMessage(code?: string) {
     SUBJECT_TOO_SMALL: 'Use a photo with one centered garment filling more of the frame.',
     NO_BACKGROUND_REMOVAL: 'Use a plain background or a transparent garment photo.',
     MODEL_WORN_GARMENT: 'Choose a photo of the garment alone, without a person or mannequin wearing it.',
-    GARMENT_TOO_LONG: 'Start with a shirt or top. Long garments are outside the current launch scope.',
+    GARMENT_TOO_LONG: 'Choose a shorter shirt or top for this setup.',
     GARMENT_CATEGORY_UNSUPPORTED: 'Start with a shirt, T-shirt, polo, blouse or top.',
     'Garment upload failed': 'Photo preparation could not finish. Your product details are saved; try again later or ask for setup help.',
     GARMENT_NOT_FOUND: 'This image is no longer available. Refresh your products and try again.',

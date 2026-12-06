@@ -1,3 +1,11 @@
+# RQ passes file references between these two containers. Share only the spool.
+x-tryon-spool: &tryon-spool
+  type: volume
+  source: ai_transient_spool
+  target: &spool-path /dev/shm/drapixai-tryon-spool
+  volume:
+    nocopy: true
+
 services:
   redis:
     image: redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
@@ -32,18 +40,20 @@ services:
     pids_limit: 512
     env_file:
       - ./env/ai.production.env
-      - ./release/standard-catvton-rc1.env
+      - ./release/standard-fashn-v15-upper-v1.env
     environment:
       DRAPIXAI_REDIS_URL: redis://default:${DRAPIXAI_REDIS_PASSWORD:?set DRAPIXAI_REDIS_PASSWORD}@redis:6379/0
+      DRAPIXAI_TRANSIENT_SPOOL_DIR: *spool-path
     command: ["bash", "/workspace/drapixai/deploy/runpod/start-ai-api.sh"]
     depends_on:
       - redis
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
-      - ../models:/workspace/drapixai/models:ro
+      - ../models/fashn-vton-1.5:/workspace/drapixai/models/fashn-vton-1.5:ro
       - ai_runtime:/workspace/drapixai/runtime
       - ai_hf_cache:/workspace/.cache/huggingface
+      - *tryon-spool
     read_only: true
     tmpfs:
       - /tmp:size=2g,mode=1777
@@ -65,17 +75,19 @@ services:
     pids_limit: 1024
     env_file:
       - ./env/ai.production.env
-      - ./release/standard-catvton-rc1.env
+      - ./release/standard-fashn-v15-upper-v1.env
     environment:
       DRAPIXAI_REDIS_URL: redis://default:${DRAPIXAI_REDIS_PASSWORD:?set DRAPIXAI_REDIS_PASSWORD}@redis:6379/0
       DRAPIXAI_WORKER_ROLE: upper
+      DRAPIXAI_TRANSIENT_SPOOL_DIR: *spool-path
     command: ["bash", "/workspace/drapixai/deploy/runpod/start-ai-worker.sh"]
     depends_on:
       - redis
     volumes:
-      - ../models:/workspace/drapixai/models:ro
+      - ../models/fashn-vton-1.5:/workspace/drapixai/models/fashn-vton-1.5:ro
       - ai_runtime:/workspace/drapixai/runtime
       - ai_hf_cache:/workspace/.cache/huggingface
+      - *tryon-spool
     read_only: true
     tmpfs:
       - /tmp:size=2g,mode=1777
@@ -91,6 +103,12 @@ services:
 volumes:
   ai_runtime:
   ai_hf_cache:
+  ai_transient_spool:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=256m,uid=10001,gid=10001,mode=0700,nosuid,nodev,noexec
 
 networks:
   ai-private:

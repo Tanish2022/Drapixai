@@ -1,10 +1,12 @@
 import crypto from 'crypto';
-import { Prisma } from '@prisma/client';
+import { Prisma, type User } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { Request, Response, Router } from 'express';
 import Stripe from 'stripe';
 import { appendSecurityAudit, appendSecurityAuditInTransaction } from '../lib/audit-log';
-import { DatabaseLockBusy, runDatabaseTransaction } from '../lib/database-transaction';
+import { runDatabaseTransaction } from '../lib/database-transaction';
+import { lockBillingAccount } from '../lib/billing-lock';
+import razorpayRoutes from './razorpay';
 import { resolveActiveApiKey } from '../lib/api-key-auth';
 import {
   BILLING_CHECKOUT_TTL_MS,
@@ -24,7 +26,7 @@ import {
   verifyStripeWebhook,
 } from '../lib/billing';
 import { requireDashboardProxy } from '../lib/dashboard-proxy-auth';
-import { normalizeSelectedPlan, type PublicPlanKey } from '../lib/plans';
+import { normalizeRecordedBillingPlan, normalizeSelectedPlan, type PublicPlanKey } from '../lib/plans';
 import { createRateLimitMiddleware } from '../lib/rate-limit';
 import { formatLogError } from '../lib/security';
 import { lockAccountUsage } from '../lib/usage';
@@ -66,15 +68,13 @@ router.use(createRateLimitMiddleware(
   (req: BillingRequest) => `billing:${req.billingApiKey?.userId || 'unknown'}:${req.path}`,
 ));
 
-const lockBillingAccount = async (db: Prisma.TransactionClient, userId: number) => {
-  const [lock] = await db.$queryRaw<Array<{ acquired: boolean }>>`SELECT pg_try_advisory_xact_lock(1730349238, ${userId}::integer) AS acquired`;
-  if (!lock?.acquired) throw new DatabaseLockBusy();
-};
+router.use('/razorpay', razorpayRoutes);
 
 const claimCheckout = (userId: number, keyHash: string, plan: PublicPlanKey) => runDatabaseTransaction(prisma, async db => {
   await lockBillingAccount(db, userId);
   const user = await db.user.findUnique({ where: { id: userId } });
   if (!user) return { action: 'missing' as const };
+  if (user.subscriptionProvider === 'razorpay') return { action: 'subscribed' as const };
   if (user.subscriptionProvider === 'stripe' && user.subscriptionId
     && !['canceled', 'incomplete_expired'].includes(String(user.subscriptionStatus || '').toLowerCase())) {
     return { action: 'subscribed' as const };
@@ -84,12 +84,16 @@ const claimCheckout = (userId: number, keyHash: string, plan: PublicPlanKey) => 
   const existing = await db.billingCheckoutAttempt.findUnique({
     where: { userId_idempotencyKeyHash: { userId, idempotencyKeyHash: keyHash } },
   });
+  if (existing && existing.provider !== 'stripe') return { action: 'conflict' as const };
   if (existing && existing.plan !== plan) return { action: 'conflict' as const };
   const competing = await db.billingCheckoutAttempt.findFirst({
-    where: { userId, idempotencyKeyHash: { not: keyHash }, status: { in: ['creating', 'created', 'failed'] } },
+    where: { userId, idempotencyKeyHash: { not: keyHash }, status: { in: ['creating', 'created', 'failed', 'reconcile'] } },
     orderBy: { createdAt: 'asc' },
   });
   if (competing) {
+    if (competing.provider !== 'stripe') return { action: 'processing' as const };
+    // A retired checkout with an unknown provider outcome can no longer be resumed.
+    if (competing.plan === 'pro' && !competing.providerSessionId) return { action: 'reconcile' as const };
     if (competing.providerSessionId && competing.status === 'created'
       && (competing.plan === plan || competing.expiresAt.getTime() <= now)) {
       return { action: 'retrieve' as const, sessionId: competing.providerSessionId, samePlan: competing.plan === plan };
@@ -322,6 +326,36 @@ const resolveLockedWebhookUser = async (db: Prisma.TransactionClient, input: Par
   return db.user.findUnique({ where: { id: candidate.id } });
 };
 
+const isLinkedProSubscription = (user: User, customerId: string, subscriptionId: string) =>
+  user.subscriptionProvider === 'stripe' && (user.subscriptionPlan ?? user.planType) === 'pro'
+  && user.subscriptionCustomerId === customerId && user.subscriptionId === subscriptionId;
+
+// A pre-retirement checkout can create a new subscription, never change an existing tier back to Pro.
+const canLinkEarlierProCheckout = (user: User, subscriptionId: string) =>
+  !user.subscriptionId || (user.subscriptionId !== subscriptionId
+    && ['canceled', 'incomplete_expired'].includes(String(user.subscriptionStatus || '').toLowerCase()));
+
+const ignoredRetiredPlan = (user: User) => ({ userId: user.id, plan: 'pro', status: 'ignored_retired' });
+
+const handleUnlinkedProEvent = async (
+  db: Prisma.TransactionClient, user: User, subscriptionId: string, eventKind: 'checkout' | 'subscription',
+) => {
+  if (canLinkEarlierProCheckout(user, subscriptionId)) {
+    // A checkout can race the save of its Stripe session ID; a subscription can also arrive before checkout completion.
+    const pending = await db.billingCheckoutAttempt.findFirst({
+      where: {
+        userId: user.id, plan: 'pro',
+        ...(eventKind === 'checkout'
+          ? { status: 'creating', providerSessionId: null }
+          : { status: { in: ['creating', 'created'] } }),
+      },
+      select: { id: true },
+    });
+    if (pending) throw new Error('BILLING_CHECKOUT_LINK_PENDING');
+  }
+  return ignoredRetiredPlan(user);
+};
+
 const applySubscriptionEvent = async (event: Stripe.Event, db: Prisma.TransactionClient) => {
   const snapshot = getStripeSubscriptionSnapshot(event.data.object);
   const user = await resolveLockedWebhookUser(db, snapshot);
@@ -330,6 +364,15 @@ const applySubscriptionEvent = async (event: Stripe.Event, db: Prisma.Transactio
   if (!snapshot.plan) throw new Error('BILLING_PRICE_NOT_CONFIGURED');
   if (user.subscriptionCustomerId && user.subscriptionCustomerId !== snapshot.customerId) {
     throw new Error('BILLING_CUSTOMER_MISMATCH');
+  }
+  const eventCreatedAt = new Date(event.created * 1000);
+  if (snapshot.plan === 'pro' && !isLinkedProSubscription(user, snapshot.customerId, snapshot.subscriptionId)) {
+    // An old notification may arrive after this subscription has moved off Pro.
+    if (user.subscriptionId === snapshot.subscriptionId && user.subscriptionCustomerId === snapshot.customerId
+      && user.subscriptionEventCreatedAt && eventCreatedAt <= user.subscriptionEventCreatedAt) {
+      return { userId: user.id, plan: snapshot.plan, status: 'ignored_stale' };
+    }
+    return handleUnlinkedProEvent(db, user, snapshot.subscriptionId, 'subscription');
   }
   if (
     user.subscriptionId
@@ -347,7 +390,6 @@ const applySubscriptionEvent = async (event: Stripe.Event, db: Prisma.Transactio
   const samePeriod = user.subscriptionProvider === 'stripe' && user.subscriptionId === snapshot.subscriptionId
     && user.subscriptionCurrentPeriodEndsAt?.getTime() === snapshot.currentPeriodEndsAt?.getTime();
   const terminal = snapshot.status === 'canceled' || snapshot.status === 'incomplete_expired';
-  const eventCreatedAt = new Date(event.created * 1000);
   const eventPriority = getBillingStatePriority(snapshot.status);
   const updated = await db.user.updateMany({
     where: {
@@ -389,7 +431,7 @@ const applyCheckoutCompleted = async (event: Stripe.Event, db: Prisma.Transactio
   const metadataUserId = Number(session.metadata?.drapixai_user_id || session.client_reference_id);
   const customerId = stripeObjectId(session.customer);
   const subscriptionId = stripeObjectId(session.subscription);
-  const plan = normalizeSelectedPlan(session.metadata?.plan);
+  const plan = normalizeRecordedBillingPlan(session.metadata?.plan);
   const user = await resolveLockedWebhookUser(db, {
     metadataUserId: Number.isSafeInteger(metadataUserId) && metadataUserId > 0 ? metadataUserId : null,
     customerId,
@@ -400,6 +442,10 @@ const applyCheckoutCompleted = async (event: Stripe.Event, db: Prisma.Transactio
   if (attempt && (attempt.userId !== user.id || attempt.plan !== plan)) throw new Error('BILLING_CHECKOUT_LINK_INVALID');
   if (user.subscriptionCustomerId && user.subscriptionCustomerId !== customerId) {
     throw new Error('BILLING_CUSTOMER_MISMATCH');
+  }
+  if (plan === 'pro' && !isLinkedProSubscription(user, customerId, subscriptionId)) {
+    if (!attempt) return handleUnlinkedProEvent(db, user, subscriptionId, 'checkout');
+    if (attempt.status !== 'created' || !canLinkEarlierProCheckout(user, subscriptionId)) return ignoredRetiredPlan(user);
   }
   if (user.subscriptionId && user.subscriptionId !== subscriptionId
     && !['canceled', 'incomplete_expired'].includes(String(user.subscriptionStatus || '').toLowerCase())) {

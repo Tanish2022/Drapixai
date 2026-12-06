@@ -1,43 +1,30 @@
-"""Prevent a review image from asserting the old vulnerable dependency pins."""
+"""The security candidate uses the serving recipe, context filter and stock dependencies."""
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
+import tempfile
 import unittest
 
-from render_ai_candidate import render, VERSIONS, WHEEL_INSTALL
+from render_ai_candidate import build_inputs, DEPENDENCIES, DOCKERFILE, ROOT
 
 
-class CandidateDockerfileTests(unittest.TestCase):
-    def setUp(self):
-        root = Path(__file__).resolve().parents[2]
-        self.source = (root / "drapixai_ai/docker/Dockerfile").read_bytes()
-        self.requirements = (root / "drapixai_ai/requirements.rtx-pro-6000.security-candidate.txt").read_text(encoding="utf-8")
+class CandidateInputsTests(unittest.TestCase):
+    def test_attests_serving_inputs(self):
+        inputs = build_inputs(ROOT)
+        expected = [DOCKERFILE, DOCKERFILE + ".dockerignore", *("drapixai_ai/" + name for name in DEPENDENCIES)]
+        self.assertEqual(set(inputs), set(expected))
+        for relative in expected:
+            self.assertEqual(inputs[relative], hashlib.sha256((ROOT / relative).read_bytes()).hexdigest())
 
-    def test_only_exact_dependency_assertions_change(self):
-        candidate = render(self.source, self.requirements)
-        self.assertNotEqual(candidate, self.source)
-        self.assertEqual(candidate.count(WHEEL_INSTALL.encode()), 1)
-        restored = candidate.replace(WHEEL_INSTALL.encode(), b'')
-        for name, (old, new) in VERSIONS.items():
-            restored = restored.replace(f"    '{name}': '{new}',".encode(),
-                                        f"    '{name}': '{old}',".encode())
-        self.assertEqual(restored, self.source)
-
-    def test_rejects_unexpected_source_and_unsafe_candidate_pins(self):
-        for name, (old, new) in VERSIONS.items():
-            with self.subTest(name=name, boundary="serving-source"):
-                source = self.source.replace(f"'{name}': '{old}'".encode(),
-                                             f"'{name}': 'unexpected'".encode())
-                with self.assertRaisesRegex(ValueError, "SERVING_ASSERTION_CHANGED"):
-                    render(source, self.requirements)
-            with self.subTest(name=name, boundary="candidate-pin"):
-                requirements = self.requirements.replace(f"{name}=={new}", f"{name}=={old}")
-                with self.assertRaisesRegex(ValueError, "CANDIDATE_PIN_MISMATCH"):
-                    render(self.source, requirements)
-
-    def test_rejects_duplicate_pins(self):
-        with self.assertRaisesRegex(ValueError, "DUPLICATE_CANDIDATE_PIN"):
-            render(self.source, self.requirements + "\npillow==13.0.0\n")
+    def test_rejects_recipe_that_omits_model_dependencies(self):
+        with tempfile.TemporaryDirectory() as path:
+            repo = Path(path)
+            recipe = repo / DOCKERFILE
+            recipe.parent.mkdir(parents=True)
+            recipe.write_text("FROM scratch", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Missing stock dependency input"):
+                build_inputs(repo)
 
 
 if __name__ == "__main__":

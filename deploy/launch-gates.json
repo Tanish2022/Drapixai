@@ -318,7 +318,7 @@
     },
     {
       "id": "standard-release-profile",
-      "label": "Immutable Standard CatVTON release profile",
+      "label": "Immutable Standard FASHN v1.5 release profile",
       "runner": "python",
       "args": ["deploy/scripts/verify-standard-release-profile.py"]
     },

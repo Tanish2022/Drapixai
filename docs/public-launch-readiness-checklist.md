@@ -1,9 +1,14 @@
 # DrapixAI Public Launch Readiness Checklist
 
-Last updated: 2026-09-16
+Last updated 4 December 2026
 
 For the current execution order and GPU dependencies, see the
 [non-GPU-first P0 plan](p0-execution-plan.md).
+
+For the selected stock FASHN VTON v1.5 configuration, use the
+[engine migration plan and post-switch checks](releases/fashn-v15-switch-plan.md)
+alongside this checklist. The new release needs its own evidence for every
+affected gate, starting with upper-body garments.
 
 This is the final go/no-go checklist for the first DrapixAI public release. The
 launch scope is **Standard upper-body virtual try-on only**. A checked
@@ -21,7 +26,7 @@ If any item above is incomplete, the decision is **NO-GO**.
 
 ## 1. Freeze The Public Product Scope
 
-- [x] CatVTON is the only public try-on engine.
+- [x] The service is configured for stock FASHN VTON v1.5. Public traffic requires separate qualification.
 - [x] Standard is the only public quality mode.
 - [x] Public generation uses one candidate.
 - [x] SDK and REST API use the same try-on handler and quality path.
@@ -150,7 +155,7 @@ Evidence:
 
 ## 6. Pricing, Billing And Commercial Controls
 
-- [x] Public pricing defines Starter, Growth, Pro, and Enterprise quotas.
+- [x] Public pricing lists Starter and Growth allowances and custom Enterprise terms.
 - [x] SDK and REST API share the account quota.
 - [x] Only the first successful publishable result consumes a unit.
 - [x] Hosted Checkout and customer portal are implemented without DrapixAI

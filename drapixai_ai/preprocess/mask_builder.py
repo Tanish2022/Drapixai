@@ -58,11 +58,7 @@ def build_upper_body_mask(person: Image.Image) -> Image.Image:
 
 
 def build_lower_body_mask(person: Image.Image, *, preserve_shoes: bool | None = None) -> Image.Image:
-    """Create a conservative lower-body replacement mask.
-
-    This is a fallback for future lower-body beta work when CatVTON AutoMasker is
-    unavailable. The production path should prefer AutoMasker cloth_type="lower".
-    """
+    """Estimate the lower garment region for scoring and optional postprocessing."""
 
     width, height = person.size
     preserve_feet = settings.lower_body_preserve_shoes if preserve_shoes is None else preserve_shoes

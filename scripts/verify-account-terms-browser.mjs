@@ -37,7 +37,8 @@ report.buildId = fs.readFileSync(path.join(webRoot, dist, 'BUILD_ID'), 'utf8').t
 report.source = {};
 for (const name of ['apps/web/proxy.ts', 'apps/web/next.config.js', 'apps/web/app/auth/terms/page.tsx', 'apps/web/app/auth/register/page.tsx', 'apps/web/app/auth/login/page.tsx',
   'apps/web/app/api/dashboard/terms/route.ts', 'apps/web/app/api/dashboard/session/route.ts', 'apps/web/app/api/dashboard/oauth-session/route.ts',
-  'apps/web/app/lib/account-terms-server.ts', 'apps/web/app/lib/request-guard.ts', 'apps/web/app/components/PrivacyPreferences.tsx', 'scripts/verify-account-terms-browser.mjs']) {
+  'apps/web/app/lib/account-terms-server.ts', 'apps/web/app/lib/request-guard.ts', 'apps/web/app/lib/session-auth.ts',
+  'apps/web/app/components/PrivacyPreferences.tsx', 'scripts/verify-account-terms-browser.mjs']) {
   report.source[name] = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, name))).digest('hex');
 }
 const web = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(port)], {

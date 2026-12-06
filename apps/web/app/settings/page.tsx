@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { signOut } from 'next-auth/react';
 import WorkspaceHeader from '@/app/components/WorkspaceHeader';
+import CustomerId from '@/app/components/CustomerId';
 import { useWorkspaceAnchor } from '@/app/lib/use-workspace-anchor';
 
 type UsageData = {
@@ -41,6 +42,7 @@ type UsageData = {
 };
 
 type AccountProfile = {
+  customerId?: string;
   email: string;
   emailVerifiedAt?: string | null;
   companyName?: string | null;
@@ -408,7 +410,7 @@ export default function SettingsPage() {
           }
         : current
     );
-    setToast(`Catalog sync complete. ${payload?.syncedCount || 0} upper-body products refreshed.`);
+    setToast(`Catalog sync complete. ${payload?.syncedCount || 0} products refreshed.`);
   };
 
   const handleRequestEmailChange = async () => {
@@ -551,6 +553,9 @@ export default function SettingsPage() {
               <h2 className={`text-2xl font-semibold ${sectionTitleClass}`}>Identity and Contact</h2>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className={`${panelClass} md:col-span-2`}>
+                <CustomerId value={profile.customerId} />
+              </div>
               <div className={panelClass}>
                 <p className={`text-sm mb-2 ${mutedTextClass}`}>Current email</p>
                 <p className={`font-medium break-all ${strongTextClass}`}>{profile.email}</p>
@@ -560,8 +565,7 @@ export default function SettingsPage() {
               </div>
               <div className={panelClass}>
                 <p className={`text-sm mb-2 ${mutedTextClass}`}>Subscription status</p>
-                <p className={`font-medium ${strongTextClass}`}>{usage.subscriptionStatus || 'active'}</p>
-                <p className={`text-xs mt-2 ${mutedTextClass}`}>{usage.planName} plan currently active</p>
+                <p className={`font-medium capitalize ${strongTextClass}`}>{usage.subscriptionStatus?.replace(/_/g, ' ') || 'Unavailable'}</p>
               </div>
             </div>
 
@@ -871,7 +875,7 @@ export default function SettingsPage() {
               <p className={`text-sm mb-2 ${mutedTextClass}`}>Catalog sync status</p>
               <p className={`font-medium ${strongTextClass}`}>{profile.catalogLastSyncStatus || 'No catalog sync has run yet.'}</p>
               <p className={`text-sm mt-2 ${mutedTextClass}`}>
-                {profile.catalogLastSyncedAt ? `Last synced on ${new Date(profile.catalogLastSyncedAt).toLocaleString()}` : 'If you use a feed, one click will refresh only upper-body products. If you start manually, do that work in the dashboard.'}
+                {profile.catalogLastSyncedAt ? `Last synced on ${new Date(profile.catalogLastSyncedAt).toLocaleString()}` : 'Sync your feed to refresh products in supported categories. To add products manually, open the dashboard.'}
               </p>
             </div>
             <div className={`${panelClass} mt-4`}>

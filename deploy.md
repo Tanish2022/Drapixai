@@ -3,14 +3,14 @@
 This repo is now prepared for a split deployment:
 
 - Edge host: `web + api + nginx`
-- GPU host: `Runpod A100 Pod` running the AI API and worker
+- GPU host: private Ubuntu workstation running the AI API and worker
 - Managed services: `Postgres`, `Redis`, `S3`, `SMTP`, `Google OAuth`
 
 The files added for this are:
 
 - `apps/api/Dockerfile`
 - `apps/web/Dockerfile`
-- `drapixai_ai/docker/Dockerfile`
+- `drapixai_ai/docker/Dockerfile.fashn-stock`
 - `deploy/docker-compose.edge.yml`
 - `deploy/docker-compose.ai.yml`
 - `deploy/env/*.production.example`
@@ -120,81 +120,15 @@ docker compose -f deploy/docker-compose.edge.yml up -d
 WEB_URL=https://drapixai.com API_URL=https://api.drapixai.com bash deploy/scripts/healthcheck.sh
 ```
 
-## 3. RunPod Linux GPU Setup
+## 3. Private GPU service
 
-RunPod Ubuntu is the source of truth for DrapixAI CatVTON quality. Windows/local runs are only syntax and basic integration checks.
+The Standard release uses stock FASHN VTON v1.5 for upper-body garments on the Ubuntu workstation. The [Standard profile](deploy/release/standard-fashn-v15-upper-v1.env) pins inference and delivery settings. The [service Dockerfile](drapixai_ai/docker/Dockerfile.fashn-stock) defines the CUDA/PyTorch runtime. Build images separately from starting the worker.
 
-Final AI runtime:
+## 4. Model files and activation
 
-- OS: `Ubuntu 22.04`
-- Base image: `runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04`
-- Python: `3.11`
-- CUDA: `12.4.1`
-- GPU target: `A100` preferred, `A10` acceptable, `T4` only for low-cost testing
-- Python packages: pinned in `drapixai_ai/requirements.txt`
-- System packages: installed by `drapixai_ai/docker/Dockerfile` and `deploy/runpod/bootstrap.sh`
+Provision stock FASHN, DWPose, the human parser and the output safety checker into the service-owned model directory. Mount that directory read-only. Point `U2NET_HOME` at the provisioned garment-preprocessing weights. Use the [deployment checklist](deploy/staging/README.md) for private storage, credentials, queues, cache paths and signed-off image digests.
 
-Recommended Pod settings:
-
-- `On-Demand`
-- `A100 PCIe 80GB`
-- `runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04`
-- `SSH terminal access`
-- `Encrypt volume`
-- `Container Disk 30 GB`
-- `Volume Disk 150 GB`
-
-### Option A: Fastest path tomorrow
-
-Use the official Runpod PyTorch template, copy this repo into `/workspace/drapixai`, then run:
-
-```bash
-cd /workspace/drapixai
-bash deploy/runpod/bootstrap.sh /workspace/drapixai
-cp deploy/env/ai.production.example deploy/env/ai.production.env
-```
-
-The bootstrap step now also:
-
-- prepares the CatVTON dependency checkout on the Pod
-- reapplies DrapixAI's OpenPose compatibility patch
-- downloads the required `human parsing` and `body_pose_model` checkpoints if they are missing
-- prepares Hugging Face, Torch, and U2NET cache directories inside the workspace runtime path
-
-Fill `deploy/env/ai.production.env`, then:
-
-```bash
-set -a
-source deploy/env/ai.production.env
-set +a
-bash deploy/scripts/validate-env.sh ai
-bash deploy/runpod/preflight.sh
-bash deploy/runpod/start-all.sh
-```
-
-This starts:
-
-- local Redis on the Pod if `DRAPIXAI_REDIS_URL` points to localhost
-- AI API on port `8080`
-- GPU worker in the foreground
-- model preload on the A100 path so the first real try-on is not also the first model load
-
-### Option B: Custom image
-
-Build from `drapixai_ai/docker/Dockerfile` and use that as the Pod image if you want the AI Pod fully containerized from the start.
-
-## 4. GPU Models and Runtime
-
-- Put the CatVTON model files in:
-- `/workspace/drapixai/models/catvton`
-- The third-party CatVTON checkout is prepared by:
-- `python -m drapixai_ai.scripts.prepare_catvton`
-- CatVTON weights are downloaded by:
-- `python -m drapixai_ai.scripts.download_catvton`
-- The AI defaults are now tuned for `DRAPIXAI_GPU_PRESET=runpod-a100`
-- A100 presets now default to model preloading and explicit CUDA OpenPose usage
-- The API now exposes `/ready`, and the web exposes `/api/health`
-- The API S3 client no longer forces MinIO-style path access unless explicitly configured
+Existing upper-body garments need preparation and approval in the FASHN cache namespace. Use the model manifest and release profile to check the configured revision. Live readiness also requires a worker that has loaded those artifacts. During training, leave the serving worker offline. The steps below are for a later supervised startup.
 
 ## 5. Smoke Tests
 
@@ -224,18 +158,3 @@ PERSON_IMAGE=/path/to/person.png \
 CLOTH_IMAGE=/path/to/cloth.png \
 bash deploy/scripts/smoke-test.sh
 ```
-
-## 6. Tomorrow Execution Order
-
-1. Create the Runpod Pod.
-2. SSH in and run `nvidia-smi`.
-3. Copy the repo into `/workspace/drapixai`.
-4. Run `bash deploy/runpod/bootstrap.sh /workspace/drapixai`.
-5. Fill `deploy/env/ai.production.env`.
-6. Run `bash deploy/runpod/preflight.sh`.
-7. Start the AI stack with `bash deploy/runpod/start-all.sh`.
-8. Bring up the edge host with `deploy/docker-compose.edge.yml`.
-9. Point the API to the Runpod AI URL with `DRAPIXAI_AI_URL`.
-10. Run `deploy/scripts/healthcheck.sh`.
-11. Run `deploy/scripts/smoke-test.sh`.
-12. Only declare public readiness after one real `/sdk/tryon` request returns an image successfully.

@@ -57,7 +57,12 @@ export const verifyShopifyEmbedded = async (prisma: PrismaClient, request: Reque
     assert.equal((await request('/shopify/link',{installationId,token},dashboard)).status,200);
     assert.equal((await prisma.shopifyInstallation.findUniqueOrThrow({where:{id:installationId}})).userId,accountId);
     assert.equal((await request('/shopify/link-preview',{installationId,token},otherDashboard)).status,400);
-    assert.deepEqual((await request('/shopify/embedded/status',undefined,header())).body,{connected:true});
+    const providerCallsBeforeReopen = providerCalls;
+    const expectedStatus = {connected:true, workspaceUrl:'https://fixture.example.invalid/sdk-install'};
+    assert.deepEqual((await request('/shopify/embedded/status',undefined,header())).body,expectedStatus);
+    assert.deepEqual((await request('/shopify/embedded/status',undefined,header(sign({sub:'43'})))).body,expectedStatus);
+    assert.equal(providerCalls,providerCallsBeforeReopen);
+    pass('Opening an already connected store as its owner or staff returns a dashboard link without a token exchange');
     pass('Workspace preview does not consume or link; explicit authenticated confirmation links exactly once and replay cannot change ownership');
     const limited=await request('/shopify/embedded/connect',{},header());assert.equal(limited.status,200);
     // Includes the canceled acquisition. The per-shop cap blocks the eleventh.

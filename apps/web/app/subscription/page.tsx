@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import { trialAvailability, trialDetailsUrl } from '@/app/lib/trial-offer';
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { CreditCard, ExternalLink, Gauge, Loader2, ShieldCheck, Store, UserCircle2 } from 'lucide-react';
@@ -9,6 +8,7 @@ import { useThemePreference } from '@/app/lib/theme-client';
 import WorkspaceHeader from '@/app/components/WorkspaceHeader';
 import { LoadFailure } from '@/app/components/FeedbackMessage';
 import { requestJson, userError, WebsiteError } from '@/app/lib/user-feedback';
+import { RazorpayCheckout, RazorpayManagement } from './RazorpayBilling';
 
 type UsageData = {
   planType: string;
@@ -117,8 +117,9 @@ export default function SubscriptionPage() {
     );
   }
 
-  const isQuotaExhausted = usage.quotaRemaining <= 0;
-  const isQuotaLow = !isQuotaExhausted && usage.quotaRemaining <= Math.max(50, Math.ceil(usage.quota * 0.1));
+  const isQuotaExhausted = usage.quota > 0 && usage.quotaRemaining <= 0;
+  const isQuotaLow = usage.quotaRemaining > 0 && usage.quotaRemaining <= Math.max(50, Math.ceil(usage.quota * 0.1));
+  const renewalStopped = ['non_renewing', 'canceled', 'cancelled', 'expired', 'completed'].includes(usage.subscriptionStatus || '');
 
   return (
     <main className={pageClass}>
@@ -203,12 +204,12 @@ export default function SubscriptionPage() {
           <div className={cardClass}>
             <ShieldCheck className="w-8 h-8 text-emerald-400 mb-4" />
             <p className={`text-sm mb-2 ${mutedTextClass}`}>Subscription Status</p>
-            <p className="text-2xl font-bold capitalize">{usage.subscriptionStatus || 'active'}</p>
+            <p className="text-2xl font-bold capitalize">{(usage.subscriptionStatus || 'inactive').replace(/_/g, ' ')}</p>
             <p className={`text-xs mt-2 ${mutedTextClass}`}>
               {usage.planType === 'trial'
                 ? `${usage.trialDaysLeft} day(s) left in trial`
                 : usage.subscriptionCurrentPeriodEndsAt
-                  ? `Renews around ${new Date(usage.subscriptionCurrentPeriodEndsAt).toLocaleDateString()}`
+                  ? `${renewalStopped ? 'Period ends' : 'Renews around'} ${new Date(usage.subscriptionCurrentPeriodEndsAt).toLocaleDateString()}`
                   : 'Renewal date not set'}
             </p>
           </div>
@@ -260,7 +261,7 @@ export default function SubscriptionPage() {
               </div>
               <div className={panelClass}>
                 <p className={`font-medium mb-2 ${strongTextClass}`}>2. Validate products and onboarding flow</p>
-                <p className={mutedTextClass}>Sync your upper-body catalog, upload matching garments, and run internal try-ons before you send live traffic to the widget.</p>
+                <p className={mutedTextClass}>Sync eligible catalog products, upload their garment photos, and review private try-ons before showing the widget to shoppers.</p>
               </div>
               <div className={panelClass}>
                 <p className={`font-medium mb-2 ${strongTextClass}`}>3. Increase volume only after validation</p>
@@ -295,10 +296,7 @@ export default function SubscriptionPage() {
           <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
             <div>
               <p className={`mb-2 text-xs font-bold uppercase ${themePreference === 'light' ? 'text-[#31725b]' : 'text-[#7fb29a]'}`}>Secure hosted billing</p>
-              <h2 id="secure-billing-heading" className="text-2xl font-semibold">Choose capacity without sharing card details with DrapixAI.</h2>
-              <p className={`mt-2 max-w-3xl text-sm leading-7 ${mutedTextClass}`}>
-                Payment and tax details are collected by Stripe. DrapixAI enables a paid plan only after a signed provider event is verified and processed.
-              </p>
+              <h2 id="secure-billing-heading" className="text-2xl font-semibold">Subscription billing</h2>
             </div>
             {usage.subscriptionProvider === 'stripe' ? (
               <button
@@ -316,10 +314,10 @@ export default function SubscriptionPage() {
             <p className={`mt-6 border-t pt-5 text-sm ${themePreference === 'light' ? 'border-black/10' : 'border-white/10'} ${mutedTextClass}`}>
               Use Manage billing to change plan, update payment details, review invoices, or cancel renewal without creating a duplicate subscription.
             </p>
-          ) : (
-            <p className={`mt-6 text-sm ${mutedTextClass}`}>
-              {trialAvailability} <Link className="underline" href={trialDetailsUrl}>View trial details</Link>
-            </p>
+          ) : usage.subscriptionProvider === 'razorpay' ? (
+            <RazorpayManagement renewalStopped={renewalStopped} />
+          ) : !usage.subscriptionProvider && usage.planType === 'none' ? <RazorpayCheckout /> : (
+            <p className={`mt-5 text-sm ${mutedTextClass}`}>For changes to this plan, <a className="underline" href="mailto:support@drapixai.com">contact billing support</a>.</p>
           )}
         </section>
       </div>

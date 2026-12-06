@@ -232,6 +232,17 @@ GARMENT_RULES: tuple[GarmentRule, ...] = (
 )
 
 
+_UPPER_CATEGORY_NAMES = {
+    _normalize(name)
+    for rule in GARMENT_RULES if rule.support_level in {"launch_ready", "beta"}
+    for name in (rule.key, rule.label, *rule.aliases)
+} | {"upper", "upper body", "tops"}
+
+
+def is_upper_garment_category(value: str) -> bool:
+    return _normalize(value) in _UPPER_CATEGORY_NAMES
+
+
 def resolve_garment_rule(*hints: str | None) -> GarmentRule:
     normalized_haystack = " ".join(filter(None, (_normalize(hint) for hint in hints)))
     if normalized_haystack:

@@ -8,7 +8,7 @@ Usage:
   DRAPIXAI_EXPECTED_GIT_REF=<40-character-release-commit> \
   bash deploy/scripts/publish-release-images.sh [deploy/env/ai.production.env]
 
-Builds the API, web, and Standard CatVTON runtime from one clean release commit,
+Builds the API, web, and Standard FASHN v1.5 runtime from one clean release commit,
 blocks publication on HIGH/CRITICAL image findings, pushes the artifacts, and
 writes immutable digest references to runtime/release-images/<commit>.env.
 Registry credentials must be provided by the operator's Docker credential helper.
@@ -40,10 +40,6 @@ source "$ai_env"
 set +a
 [[ "${DRAPIXAI_AI_RUNTIME_IMAGE:-}" =~ ^pytorch/pytorch:[a-zA-Z0-9._-]+@sha256:[a-f0-9]{64}$ ]] || {
   echo "DRAPIXAI_AI_RUNTIME_IMAGE must be the digest-pinned approved PyTorch base before release publication." >&2
-  exit 1
-}
-[[ "${DRAPIXAI_AI_BUILD_IMAGE:-}" =~ ^pytorch/pytorch:[a-zA-Z0-9._-]+@sha256:[a-f0-9]{64}$ ]] || {
-  echo "DRAPIXAI_AI_BUILD_IMAGE must be the digest-pinned approved PyTorch build image before release publication." >&2
   exit 1
 }
 
@@ -86,9 +82,8 @@ docker build --platform linux/amd64 \
   -f "$repo_root/apps/web/Dockerfile" -t "$web_tag" "$repo_root"
 docker build --platform linux/amd64 \
   --label "org.opencontainers.image.revision=$current_commit" \
-  --build-arg "DRAPIXAI_AI_BUILD_IMAGE=$DRAPIXAI_AI_BUILD_IMAGE" \
   --build-arg "DRAPIXAI_AI_BASE_IMAGE=$DRAPIXAI_AI_RUNTIME_IMAGE" \
-  -f "$repo_root/drapixai_ai/docker/Dockerfile" -t "$ai_tag" "$repo_root"
+  -f "$repo_root/drapixai_ai/docker/Dockerfile.fashn-stock" -t "$ai_tag" "$repo_root"
 
 scan_evidence="${DRAPIXAI_CONTAINER_SCAN_EVIDENCE:-$repo_root/runtime/launch-evidence/release-record/container-scan.json}"
 DRAPIXAI_RELEASE_COMMIT="$current_commit" \

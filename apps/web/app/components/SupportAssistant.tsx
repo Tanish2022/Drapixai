@@ -37,8 +37,8 @@ const supportTopics: SupportTopic[] = [
     id: 'garment-upload',
     title: 'Garment upload help',
     summary:
-      'Start with garment-only upper-body images on plain backgrounds. DrapixAI should validate those assets first, before product discovery or storefront install enters the conversation.',
-    keywords: ['garment', 'upload', 'rejected', 'image', 'background', 'product prep', 'asset', 'cache'],
+      'Upload one garment on a plain background with the entire item in frame. Start with an eligible top for the demo or Standard storefront workflow. Selected bottoms require private beta access and garment approval. Dresses and other one-piece garments are in development.',
+    keywords: ['garment', 'upload', 'rejected', 'image', 'background', 'product prep', 'asset', 'cache', 'tops', 'bottoms', 'trousers', 'dress', 'one-piece', 'lower body', 'full body'],
     links: [
       { href: '/dashboard#garment-onboarding', label: 'Open product and garment prep' },
       { href: '/help#garments-images', label: 'Open garment guidance' },

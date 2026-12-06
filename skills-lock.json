@@ -1,6 +1,12 @@
 {
   "version": 1,
   "skills": {
+    "modern-web-guidance": {
+      "source": "GoogleChrome/modern-web-guidance",
+      "sourceType": "github",
+      "skillPath": "skills/modern-web-guidance/SKILL.md",
+      "computedHash": "b1bf4e291a703d3bde93ee41f06303e7fb860a9c26b35bd787e9477e1c12bd28"
+    },
     "neon": {
       "source": "neondatabase/agent-skills",
       "sourceType": "github",

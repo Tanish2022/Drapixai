@@ -1,6 +1,6 @@
 // Explicit public discovery inventory. Never derive a sitemap from account routes.
 export const DISCOVERY_PAGES = {
-  '/': { title: 'Virtual Try-On for Fashion Brands', description: 'Explore DrapixAI virtual try-on for fashion brands: upper-body garment evaluation, storefront integration and a guided merchant workflow.' },
+  '/': { title: 'Virtual Try-On for Fashion Brands', description: 'Explore virtual try-on for your fashion storefront. See which garments DrapixAI supports today and how to prepare your catalog for a preview.' },
   '/virtual-try-on': { title: 'Virtual Try-On: Merchant Guide', description: 'How virtual try-on works for Shopify and custom stores, which garments to evaluate, and what to check before a merchant pilot.' },
   '/pricing': { title: 'Plans and Pricing', description: 'Review DrapixAI trial and subscription plans, usage allowances, cancellation terms and rollout considerations for fashion stores.' },
   '/docs': { title: 'Developer Quickstart', description: 'Prepare a product, request a scoped storefront token and review the DrapixAI Standard virtual try-on integration.' },

@@ -1,3 +1,4 @@
+import { stockSkuApproved } from '../lib/stock-fashn-receipt';
 import crypto from 'crypto';
 import { isPublicRemoteUrl } from '../lib/network-address';
 import { Router } from 'express';
@@ -14,14 +15,13 @@ import {
 import { createRateLimitMiddleware, rateLimitRouteKey } from '../lib/rate-limit';
 import { getPlanAccessContext } from '../lib/plans';
 import { getUserQuotaUsage } from '../lib/usage';
-import { readStoredObject } from '../lib/storage';
 import { appendSecurityAudit } from '../lib/audit-log';
 import {
   createWebhookSecret,
   encryptWebhookSecret,
 } from '../services/webhooks';
 import { PUBLIC_TRYON_ROUTE, PublicTryOnReceipt, publicTryOnReceiptOwner } from '../lib/public-tryon-completion';
-import { detectImageMimeType, formatLogError } from '../lib/security';
+import { formatLogError } from '../lib/security';
 import { requireTryOnIntake } from '../lib/tryon-intake';
 import openApiV1 from '../openapi/v1';
 
@@ -136,20 +136,8 @@ const replayIdempotentResult = async (req: any, res: any, record: any) => {
     });
     return true;
   }
-  const image = await readStoredObject(result.resultImageUrl);
-  if (!image) return false;
-  const contentType = detectImageMimeType(image);
-  if (!contentType) return false;
-  res.setHeader('Content-Type', contentType);
-  res.setHeader('x-drapixai-tryon-result-id', String(result.id));
-  res.setHeader('x-drapixai-engine', result.engine);
-  if (result.qualityScore !== null) res.setHeader('x-drapixai-quality-score', String(result.qualityScore));
-  res.setHeader('x-drapixai-candidate-count', String(result.candidateCount));
-  if (result.processingMs !== null) res.setHeader('x-drapixai-processing-ms', String(result.processingMs));
-  if (result.latencyMs !== null) res.setHeader('x-drapixai-latency-ms', String(result.latencyMs));
-  res.setHeader('DrapixAI-Idempotent-Replay', 'true');
-  res.send(image);
-  return true;
+  // Current shopper outputs are transient. A completed request cannot replay older retained pixels.
+  return false;
 };
 
 router.use(requestIdMiddleware);
@@ -179,9 +167,14 @@ router.post('/tokens', serverKeyAuth, serverKeyRateLimit, async (req: any, res) 
   if (productIds.length > 0) {
     const readyMatches = await prisma.garmentMatch.findMany({
       where: { userId: req.user.id, status: 'confirmed', confirmedProductId: { in: productIds } },
-      select: { confirmedProductId: true },
+      select: { confirmedProductId: true, garmentId: true },
     });
-    const ready = new Set(readyMatches.map((match) => match.confirmedProductId));
+    const garments = await prisma.garment.findMany({
+      where: { userId: req.user.id, garmentId: { in: readyMatches.map(match => match.garmentId) } },
+      select: { garmentId: true, status: true, garmentType: true, cacheKey: true },
+    });
+    const approved = new Set(garments.filter(stockSkuApproved).map(garment => garment.garmentId));
+    const ready = new Set(readyMatches.filter(match => approved.has(match.garmentId)).map(match => match.confirmedProductId));
     const unavailable = productIds.filter((id) => !ready.has(id));
     if (unavailable.length > 0) return res.status(409).json({ error: 'PRODUCT_NOT_DRAPIXAI_READY', product_ids: unavailable });
   }

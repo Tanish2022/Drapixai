@@ -44,7 +44,7 @@ def main() -> None:
             "SECRET_SCANNER_POLICY_DOES_NOT_DETECT_SYNTHETIC_TOKEN"
         )
         public_examples = (
-            'repo_id = "zhengchong/CatVTON"\n'
+            'repo_id = "fashn-ai/fashn-vton-1.5"\n'
             'api = "DRAPIXAI_ALLOW_LEGACY_API_KEYS=0"\n'
             'curl https://example.test -H "Authorization: Bearer SERVER_API_KEY"\n'
         )
@@ -52,7 +52,7 @@ def main() -> None:
         status, findings = scan(policy, "placeholders.json")
         assert status == 0 and not findings, "EXACT_PUBLIC_PLACEHOLDERS_NOT_RECOGNIZED"
         (fixtures / "synthetic.txt").write_text(
-            public_examples + 'token = "' + canary + '" # SERVER_API_KEY zhengchong/CatVTON\n',
+            public_examples + 'token = "' + canary + '" # SERVER_API_KEY fashn-ai/fashn-vton-1.5\n',
             encoding="utf-8",
         )
         status, findings = scan(policy, "adjacent-token.json")

@@ -1,0 +1,117 @@
+# syntax=docker/dockerfile:1.7
+ARG DRAPIXAI_AI_BASE_IMAGE=pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime@sha256:eee11b3b3872a8c838e35ef48f08b2d5def2080902c7f666831310ca1a0ef2be
+FROM ${DRAPIXAI_AI_BASE_IMAGE}
+
+LABEL org.opencontainers.image.title="DrapixAI stock FASHN v1.5 runtime"
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 \
+    VIRTUAL_ENV=/opt/drapixai-venv PATH=/opt/drapixai-venv/bin:$PATH \
+    DRAPIXAI_APP_ROOT=/workspace/drapixai PYTHONPATH=/workspace/drapixai \
+    DRAPIXAI_TRYON_ENGINE=fashn_vton DRAPIXAI_WORKER_ROLE=upper \
+    DRAPIXAI_GARMENT_CACHE_DIR=/workspace/drapixai/runtime/garments \
+    HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
+
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends python3-venv ca-certificates libgl1 libglib2.0-0 libgomp1 libsm6 libxext6 libxrender1 \
+    && apt-get autoremove -y \
+    && apt-get purge -y linux-libc-dev \
+    && apt-get clean \
+    && rm -rf \
+        /var/lib/apt/lists/* \
+        /opt/nvidia/nsight-compute \
+        /opt/nvidia/nsight-systems \
+        /usr/local/cuda-*/libnvvp \
+        /usr/local/bin/uv \
+        /usr/local/bin/uvx \
+        /usr/local/bin/spin \
+        /usr/local/lib/python3.12/dist-packages/PIL \
+        /usr/local/lib/python3.12/dist-packages/pillow-* \
+        /usr/local/lib/python3.12/dist-packages/msgpack \
+        /usr/local/lib/python3.12/dist-packages/msgpack-* \
+        /usr/local/lib/python3.12/dist-packages/setuptools \
+        /usr/local/lib/python3.12/dist-packages/setuptools-* \
+        /usr/local/lib/python3.12/dist-packages/spin \
+        /usr/local/lib/python3.12/dist-packages/spin-* \
+        /usr/local/lib/python3.12/dist-packages/urllib3 \
+        /usr/local/lib/python3.12/dist-packages/urllib3-* \
+        /usr/local/lib/python3.12/dist-packages/uv-* \
+    && /usr/bin/python3 -m venv --system-site-packages "$VIRTUAL_ENV"
+WORKDIR /workspace/drapixai
+COPY drapixai_ai/requirements.fashn-stock.txt drapixai_ai/requirements.lower-body-models.txt /tmp/
+RUN python -m pip install --upgrade pip==26.2.1 setuptools==81.0.0 wheel==0.48.0 \
+    && python -m pip install -r /tmp/requirements.fashn-stock.txt -r /tmp/requirements.lower-body-models.txt \
+    && python -m pip check
+
+# Copy only runtime Python sources and startup scripts.
+COPY drapixai_ai/__init__.py ./drapixai_ai/
+COPY drapixai_ai/api/*.py ./drapixai_ai/api/
+COPY drapixai_ai/configs/*.py ./drapixai_ai/configs/
+COPY drapixai_ai/engines/__init__.py drapixai_ai/engines/base.py drapixai_ai/engines/fashn_vton.py ./drapixai_ai/engines/
+COPY drapixai_ai/limits/*.py ./drapixai_ai/limits/
+COPY drapixai_ai/pipeline/*.py ./drapixai_ai/pipeline/
+COPY drapixai_ai/postprocess/*.py ./drapixai_ai/postprocess/
+COPY drapixai_ai/preprocess/*.py ./drapixai_ai/preprocess/
+COPY drapixai_ai/quality/*.py ./drapixai_ai/quality/
+COPY drapixai_ai/queue/*.py ./drapixai_ai/queue/
+COPY drapixai_ai/services/*.py ./drapixai_ai/services/
+COPY drapixai_ai/worker/*.py ./drapixai_ai/worker/
+COPY deploy/scripts/verify-model-artifacts.py ./deploy/scripts/
+COPY deploy/runpod/common.sh deploy/runpod/start-ai-api.sh deploy/runpod/start-ai-worker.sh ./deploy/runpod/
+RUN python - <<'PY'
+from pathlib import Path
+for script in Path('deploy').rglob('*.sh'):
+    if b'\r' in script.read_bytes():
+        raise SystemExit(f'Shell script contains non-LF line endings: {script}')
+PY
+RUN find /workspace/drapixai/deploy -type f -name '*.sh' -exec bash -n {} \;
+RUN groupadd --gid 10001 drapixai \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin drapixai \
+    && mkdir -p /workspace/.cache/huggingface models runtime \
+    && chown -R 10001:10001 runtime /workspace/.cache
+USER 10001:10001
+RUN --network=none python - <<'PY'
+import sys
+from importlib.metadata import version
+from pathlib import Path
+
+import msgpack
+import PIL
+import urllib3
+
+import cv2
+import onnxruntime
+import torch
+import torchvision
+from diffusers.pipelines.stable_diffusion.safety_checker import StableDiffusionSafetyChecker
+from fashn_human_parser import FashnHumanParser
+from fashn_vton import TryOnPipeline
+from drapixai_ai.api.ai_server import app
+from drapixai_ai.worker import gpu_worker
+from rembg import remove
+
+venv = Path('/opt/drapixai-venv').resolve()
+for module in (PIL, msgpack, urllib3):
+    module_path = Path(module.__file__).resolve()
+    if not module_path.is_relative_to(venv):
+        raise SystemExit(f'Runtime dependency escaped the patched venv: {module_path}')
+
+for distribution, expected in {
+    'msgpack': '1.2.1',
+    'pillow': '12.3.0',
+    'urllib3': '2.7.0',
+}.items():
+    installed = version(distribution)
+    if installed != expected:
+        raise SystemExit(f'Unexpected {distribution} version: {installed}')
+
+assert sys.version_info[:2] == (3, 12)
+assert torch.__version__.split("+")[0] == "2.11.0"
+assert torchvision.__version__.split("+")[0] == "0.26.0"
+assert torch.version.cuda.startswith("12.8")
+assert "CUDAExecutionProvider" in onnxruntime.get_available_providers()
+assert version("fashn-vton") == "1.5.0"
+assert version("fashn-human-parser") == "0.1.1"
+PY
+ENV DRAPIXAI_VENV=/opt/drapixai-venv
+CMD ["bash", "/workspace/drapixai/deploy/runpod/start-ai-api.sh"]

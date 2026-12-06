@@ -8,7 +8,6 @@ from PIL import Image
 
 from drapixai_ai.configs.settings import settings
 from drapixai_ai.engines.base import TryOnCandidate, TryOnEngine, TryOnResult
-from drapixai_ai.engines.catvton import CatVTONEngine
 from drapixai_ai.pipeline.tryon_pipeline import DrapixAITryOnPipeline
 from drapixai_ai.worker import gpu_worker
 
@@ -33,28 +32,12 @@ class _FallbackEngine(TryOnEngine):
         return person.copy()
 
 
-class _MaskProcessor:
-    @staticmethod
-    def blur(mask, blur_factor):
-        return mask
-
-
-class _CapturingCatVTONPipeline:
-    def __init__(self) -> None:
-        self.batch_size = 0
-
-    def __call__(self, *, image, condition_image, mask, **kwargs):
-        self.batch_size = int(image.shape[0])
-        assert int(condition_image.shape[0]) == self.batch_size
-        assert int(mask.shape[0]) == self.batch_size
-        return [
-            Image.new("RGB", (kwargs["width"], kwargs["height"]), (40 + index, 80, 120))
-            for index in range(self.batch_size)
-        ]
-
-
 class _BatchEngine(_FallbackEngine):
-    name = "catvton"
+    name = "fashn_vton_1_5"
+
+    def render_identity(self, garment_type, **kwargs):
+        return {"model_category": "tops", "model_adapter": "none"}
+
 
     def generate_batch(
         self,
@@ -88,6 +71,9 @@ class _Scorer:
 
 
 class _WorkerBatchPipeline:
+    def _engine_for(self, garment_type):
+        return SimpleNamespace(check_output_safety=lambda image: False)
+
     def __init__(self) -> None:
         self.batch_calls = 0
         self.single_calls = 0
@@ -97,12 +83,12 @@ class _WorkerBatchPipeline:
         return [
             TryOnResult(
                 image=person.copy(),
-                engine="catvton",
+                engine="fashn_vton_1_5",
                 quality_score=0.97,
                 candidate_count=1,
                 candidate_scores=[0.97],
                 warnings=[],
-                metadata={"timings": {}, "batch_index": index},
+                metadata={"timings": {}, "batch_index": index, "safety_blocked": False},
             )
             for index, person in enumerate(persons)
         ]
@@ -111,12 +97,12 @@ class _WorkerBatchPipeline:
         self.single_calls += 1
         return TryOnResult(
             image=person.copy(),
-            engine="catvton",
+            engine="fashn_vton_1_5",
             quality_score=0.97,
             candidate_count=1,
             candidate_scores=[0.97],
             warnings=[],
-            metadata={"timings": {}},
+            metadata={"timings": {}, "safety_blocked": False},
         )
 
 
@@ -133,30 +119,6 @@ class AdaptiveBatchingTests(unittest.TestCase):
         outputs = engine.generate_batch(persons, persons)
         self.assertEqual(len(outputs), 3)
         self.assertEqual([image.getpixel((0, 0))[0] for image in outputs], [0, 1, 2])
-
-    def test_catvton_receives_one_true_three_image_tensor_batch(self) -> None:
-        engine = CatVTONEngine()
-        engine.loaded = True
-        engine.device = "cpu"
-        engine.width = 8
-        engine.height = 8
-        engine.mask_processor = _MaskProcessor()
-        engine.pipeline = _CapturingCatVTONPipeline()
-        engine._build_mask = lambda person, garment_type: Image.new(  # type: ignore[method-assign]
-            "L", person.size, 255
-        )
-        engine._preserve_untucked_hem = lambda mask, garment_type: mask  # type: ignore[method-assign]
-        engine._preserve_long_sleeves = (  # type: ignore[method-assign]
-            lambda mask, garment, garment_type: mask
-        )
-        images = [Image.new("RGB", (8, 8), (30, 60, 90)) for _ in range(3)]
-
-        outputs = engine.generate_batch(images, images)
-
-        self.assertEqual(engine.pipeline.batch_size, 3)
-        self.assertEqual(len(outputs), 3)
-        self.assertEqual(len(engine.last_generation_masks), 3)
-        self.assertEqual(engine.last_safety_blocked_flags, [False, False, False])
 
     def test_pipeline_keeps_standard_metadata_isolated_per_output(self) -> None:
         pipeline = DrapixAITryOnPipeline.__new__(DrapixAITryOnPipeline)
@@ -205,7 +167,7 @@ class AdaptiveBatchingTests(unittest.TestCase):
             self.assertEqual(result.metadata["quality_mode"], "standard")
             self.assertEqual(result.metadata["batch_size"], 3)
             self.assertEqual(result.metadata["batch_index"], index)
-            self.assertTrue(result.metadata["true_gpu_batch"])
+            self.assertFalse(result.metadata["true_gpu_batch"])
             self.assertEqual(result.quality_score, 0.97)
             self.assertNotIn("lower_body_person_validation", result.metadata)
 
@@ -230,7 +192,7 @@ class AdaptiveBatchingTests(unittest.TestCase):
         with (
             patch.object(gpu_worker, "_get_pipeline", return_value=pipeline),
             patch.object(gpu_worker, "_decode_payload", side_effect=decode),
-            patch.object(gpu_worker, "_finalize_output_image", side_effect=lambda value: value),
+            patch.object(gpu_worker, "_finalize_output_image", side_effect=lambda value, **kwargs: value),
             patch.object(
                 gpu_worker,
                 "_store_output_image",
@@ -267,7 +229,7 @@ class AdaptiveBatchingTests(unittest.TestCase):
         with (
             patch.object(gpu_worker, "_get_pipeline", return_value=pipeline),
             patch.object(gpu_worker, "_decode_payload", side_effect=decode),
-            patch.object(gpu_worker, "_finalize_output_image", side_effect=lambda value: value),
+            patch.object(gpu_worker, "_finalize_output_image", side_effect=lambda value, **kwargs: value),
             patch.object(gpu_worker, "_store_output_image", return_value="result"),
             patch.object(gpu_worker, "_gpu_memory_metrics", return_value={}),
             patch.object(gpu_worker, "cleanup_expired_transients"),

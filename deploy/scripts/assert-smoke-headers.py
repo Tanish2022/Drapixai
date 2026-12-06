@@ -52,6 +52,8 @@ def main() -> int:
     cache_status = header("x-drapixai-garment-cache-status")
 
     failures: list[str] = []
+    if header("x-drapixai-engine") != "fashn_vton_1_5" or header("x-drapixai-stock-profile-sha256") != "93a662649c68b7346e192621d653a0ef3e1df6e94a66ee77ffde4af0394d8fe5":
+        failures.append("missing or unverified stock FASHN upper-body receipt")
     if quality is None:
         failures.append("missing x-drapixai-quality-score")
     elif quality < min_quality:
@@ -61,8 +63,8 @@ def main() -> int:
         failures.append(f"candidate_count must be 1 for Standard launch path, got {candidate_count!r}")
     if quality_mode.lower() != "standard":
         failures.append(f"quality mode must be standard, got {quality_mode!r}")
-    if garment_source != "original_verified_cache_gate":
-        failures.append(f"garment source must be original_verified_cache_gate, got {garment_source!r}")
+    if garment_source != "cache":
+        failures.append(f"garment source must be cache, got {garment_source!r}")
     if cache_status != "verified":
         failures.append(f"garment cache status must be verified, got {cache_status!r}")
     if warnings:

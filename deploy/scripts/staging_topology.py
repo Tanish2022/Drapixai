@@ -7,7 +7,14 @@ import yaml
 
 DIGEST_IMAGE = re.compile(r"[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}")
 PYTORCH_IMAGE = re.compile(r"pytorch/pytorch:[A-Za-z0-9._-]+@sha256:[a-f0-9]{64}")
-PROFILE = "../release/standard-catvton-rc1.env"
+PROFILE = "../release/standard-fashn-v15-upper-v1.env"
+SPOOL_VOLUME = "staging_ai_transient_spool"
+SPOOL_PATH = "/dev/shm/drapixai-tryon-spool"
+SPOOL_MOUNT = {
+    "type": "volume", "source": SPOOL_VOLUME, "target": SPOOL_PATH,
+    "volume": {"nocopy": True},
+}
+SPOOL_OPTIONS = sorted(["size=256m", "uid=10001", "gid=10001", "mode=0700", "nodev", "nosuid", "noexec"])
 IMAGES = {
     "edge": {"postgres": "DRAPIXAI_POSTGRES_IMAGE", "redis": "DRAPIXAI_REDIS_IMAGE",
              "api": "DRAPIXAI_API_RELEASE_IMAGE", "web": "DRAPIXAI_WEB_RELEASE_IMAGE"},
@@ -72,6 +79,15 @@ def environment(value) -> dict:
     return result
 
 
+def uses_spool(mount) -> bool:
+    if isinstance(mount, dict):
+        return mount.get("source") == SPOOL_VOLUME or mount.get("target") == SPOOL_PATH
+    if isinstance(mount, str):
+        source, _, target_and_options = mount.partition(":")
+        return source == SPOOL_VOLUME or target_and_options.partition(":")[0] == SPOOL_PATH
+    return False
+
+
 def validate(edge: dict, ai: dict, images: dict, api_env: dict, profile: dict) -> dict:
     controls = {key: True for key in (
         "data_services_have_no_host_ports", "web_and_api_origins_are_loopback_only",
@@ -80,6 +96,7 @@ def validate(edge: dict, ai: dict, images: dict, api_env: dict, profile: dict) -
         "all_staging_service_images_are_digest_pinned", "staging_deploys_without_source_builds",
         "api_to_gpu_mtls_is_configured", "staging_environment_is_restricted",
         "reviewed_topology_is_preserved", "secret_mounts_are_read_only",
+        "shared_transient_spool_is_private",
     )}
     failures = []
     secret_sources = set()
@@ -88,6 +105,17 @@ def validate(edge: dict, ai: dict, images: dict, api_env: dict, profile: dict) -
         if not ok:
             controls[control] = False
             failures.append(message)
+
+    volumes = ai.get("volumes")
+    spool = volumes.get(SPOOL_VOLUME) if isinstance(volumes, dict) else None
+    options = spool.get("driver_opts") if isinstance(spool, dict) else None
+    private_spool = (
+        isinstance(spool, dict) and spool.get("driver") == "local" and not spool.get("external") and "name" not in spool
+        and isinstance(options, dict) and options.get("type") == options.get("device") == "tmpfs"
+        and isinstance(options.get("o"), str) and sorted(options["o"].split(",")) == SPOOL_OPTIONS
+    )
+    check(private_spool, "shared_transient_spool_is_private",
+          "ai: shopper files require a project-scoped, private and bounded RAM volume")
 
     for label, document in (("edge", edge), ("ai", ai)):
         services = document.get("services", {})
@@ -137,12 +165,20 @@ def validate(edge: dict, ai: dict, images: dict, api_env: dict, profile: dict) -
                   f"{prefix}: staging Compose must deploy immutable release artifacts without source builds")
 
             mounts = service.get("volumes", [])
+            is_ai_process = label == "ai" and name in ("ai-api", "ai-worker")
+            if label == "ai":
+                spool_mounts = [m for m in mounts if uses_spool(m)] if isinstance(mounts, list) else []
+                check(spool_mounts == ([SPOOL_MOUNT] if is_ai_process else []),
+                      "shared_transient_spool_is_private", f"{prefix}: incorrect shared spool attachment")
             mount_ok = isinstance(mounts, list) and not any(
                 key in service for key in ("volumes_from", "secrets", "configs")
             )
             targets = []
             if mount_ok:
                 for mount in mounts:
+                    if is_ai_process and mount == SPOOL_MOUNT:
+                        targets.append(SPOOL_PATH)
+                        continue
                     # Unknown mount forms require review rather than bypassing checks.
                     if not isinstance(mount, str) or len(mount.split(":")) < 2:
                         mount_ok = False
@@ -162,6 +198,9 @@ def validate(edge: dict, ai: dict, images: dict, api_env: dict, profile: dict) -
                 for filename in REQUIRED_PRIVATE_MOUNTS.get((label, name), set()):
                     mount_ok = mount_ok and f"./private/{filename}:/run/secrets/{filename}:ro" in mounts
             tmpfs = service.get("tmpfs", [])
+            if is_ai_process and isinstance(tmpfs, list):
+                check(not any(isinstance(item, str) and item.split(":", 1)[0] == SPOOL_PATH for item in tmpfs),
+                      "shared_transient_spool_is_private", f"{prefix}: a per-container tmpfs hides the shared spool")
             if not isinstance(tmpfs, list) or any(
                 not isinstance(item, str) or item.split(":", 1)[0] in ("/", "/run", "/run/secrets")
                 or item.startswith("/run/secrets/") for item in tmpfs
@@ -170,12 +209,15 @@ def validate(edge: dict, ai: dict, images: dict, api_env: dict, profile: dict) -
             check(mount_ok, "secret_mounts_are_read_only", f"{prefix}: unsafe, duplicate or unsupported mount")
             if label == "edge" and name == "api":
                 check(mount_ok, "api_to_gpu_mtls_is_configured", "edge:api: mTLS mounts may be obscured or writable")
-            if label == "ai" and name in ("ai-api", "ai-worker"):
+            if is_ai_process:
                 try:
                     settings = environment(service.get("environment"))
                     settings_ok = all(str(settings[key]) == value for key, value in profile.items() if key in settings)
                 except ValueError:
+                    settings = {}
                     settings_ok = False
+                check(settings.get("DRAPIXAI_TRANSIENT_SPOOL_DIR") == SPOOL_PATH,
+                      "shared_transient_spool_is_private", f"{prefix}: image spool path must point to the shared volume")
                 check(service.get("env_file") == ["../env/ai.staging.env", PROFILE] and settings_ok,
                       "standard_release_profile_is_loaded", f"{prefix}: Standard profile must be last and not overridden")
 
@@ -212,8 +254,7 @@ def validate(edge: dict, ai: dict, images: dict, api_env: dict, profile: dict) -
             check(ok, "api_to_gpu_mtls_is_configured", f"API mTLS environment is unsafe: {key}")
     check(bool(re.fullmatch(r"[a-f0-9]{40}", images.get("DRAPIXAI_RELEASE_COMMIT", ""))),
           "application_release_images_are_digest_pinned", "staging images must record a 40-character release commit")
-    for key in ("DRAPIXAI_AI_BUILD_IMAGE", "DRAPIXAI_AI_RUNTIME_IMAGE"):
-        check(bool(PYTORCH_IMAGE.fullmatch(images.get(key, ""))),
-              "all_staging_service_images_are_digest_pinned", f"staging images must record official digest for {key}")
+    check(bool(PYTORCH_IMAGE.fullmatch(images.get("DRAPIXAI_AI_RUNTIME_IMAGE", ""))),
+          "all_staging_service_images_are_digest_pinned", "staging must record the official digest of the FASHN runtime base")
     return {"passed": not failures, "controls": controls, "failures": failures,
             "secret_sources": sorted(secret_sources)}

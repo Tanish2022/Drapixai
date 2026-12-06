@@ -88,7 +88,9 @@ router.get('/profile', async (req, res) => {
   }
 
   const { user, activeKey } = resolved;
+  if (activeKey.kind !== 'dashboard') return res.status(403).json({ error: 'DASHBOARD_CREDENTIAL_REQUIRED' });
   return res.json({
+    customerId: user.customerId,
     email: user.email,
     emailVerifiedAt: user.emailVerifiedAt?.toISOString() || null,
     companyName: user.companyName || '',

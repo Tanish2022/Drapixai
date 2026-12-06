@@ -57,3 +57,7 @@ drapixai_runpod_*.tar
 drapixai_runpod_*.patch
 tmp
 tmp_*
+
+# The stock serving and edge images never use third-party training checkouts.
+drapixai_ai/third_party
+**/*[Cc][Aa][Tt][Vv][Tt][Oo][Nn]*

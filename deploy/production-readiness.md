@@ -12,7 +12,7 @@ The hard public-launch security decision is defined in `docs/security-release-ga
 - Prisma schema is valid, and the initial migration has been deployed successfully to an isolated clean database
 - Web and API builds pass
 - Python compile validation for `drapixai_ai` passes
-- Local Windows output is not a CatVTON quality gate.
+- The FASHN quality gate requires the selected Linux serving image.
 
 ## 1A. Linux GPU Source Of Truth
 
@@ -20,17 +20,17 @@ DrapixAI public quality and reliability are validated on the same Linux GPU runt
 
 - Host OS: Ubuntu Linux with the NVIDIA driver and Docker NVIDIA runtime verified.
 - GPU preset: rtx-pro-6000-blackwell.
-- AI runtime: dependencies compile in the digest-pinned `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-devel` builder configured by `DRAPIXAI_AI_BUILD_IMAGE`; the final artifact uses the matching digest-pinned `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime` image configured by `DRAPIXAI_AI_RUNTIME_IMAGE`. Its CUDA 12.8/PyTorch 2.11 build is Blackwell-capable and uses Python 3.12. The older RunPod Python 3.11/CUDA 12.4 stack is reference-only and must not run production Compose.
+- AI runtime: the stock FASHN image is built on the approved digest of `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime` in `DRAPIXAI_AI_RUNTIME_IMAGE`.
 - Host driver: NVIDIA 570 or newer; workstation preflight rejects an older driver before AI services start.
-- Runtime: Blackwell-native Linux image and the audited security-candidate Python stack, promoted only after direct, SDK, quality, latency, and three-tenant tests.
-- Mode: Standard-only CatVTON, one candidate, 22 steps, 2.5 guidance scale.
+- Runtime: Blackwell-native Linux image and the stock serving dependencies, promoted only after direct, SDK, quality, latency, and three-tenant tests.
+- Mode: Stock FASHN v1.5 tops, one candidate, 50 steps, 1.5 guidance scale, no adapter.
 - Caches and model locks are immutable for a release; shopper images remain transient under /dev/shm.
 
 Do not approve public quality from Windows/local smoke images or from a different GPU class. The rights-cleared matrix, direct/SDK parity, and three-tenant test must run on the exact RTX workstation image and release commit that will serve traffic.
 
 ## 1B. Immutable Release Artifact Promotion
 
-Production hosts must never rebuild DrapixAI source during a rollout. Build and scan the API, web, and Standard CatVTON runtime from the exact tagged release commit, then deploy only their registry digests. Provision object storage separately as a managed S3 bucket. This preserves the approved Standard quality configuration while making rollback and forensic review deterministic.
+Production hosts must never rebuild DrapixAI source during a rollout. Build and scan the API, web, and Standard FASHN v1.5 runtime from the exact tagged release commit, then deploy only their registry digests. Provision object storage separately as a managed S3 bucket. This preserves the approved Standard quality configuration while making rollback and forensic review deterministic.
 
 1. On an isolated trusted builder with registry login, check out the exact release commit with a clean worktree.
 2. Set `DRAPIXAI_RELEASE_REGISTRY` to the private registry namespace and `DRAPIXAI_EXPECTED_GIT_REF` to that 40-character commit, then run:
@@ -200,8 +200,8 @@ Required:
 - `DRAPIXAI_DEVICE=cuda`
 - `DRAPIXAI_CUDA_DEVICE=0`
 - `DRAPIXAI_REDIS_URL`
-- `DRAPIXAI_MODEL_DIR=/workspace/drapixai/models/catvton`
-- `DRAPIXAI_TRYON_ENGINE=catvton`
+- `DRAPIXAI_FASHN_WEIGHTS_DIR=/workspace/drapixai/models/fashn-vton-1.5`
+- `DRAPIXAI_TRYON_ENGINE=fashn_vton`
 - `DRAPIXAI_GARMENT_CACHE_DIR=/workspace/drapixai/runtime/garments`
 - `DRAPIXAI_MIN_QUALITY_SCORE=0.95`
 - `DRAPIXAI_ADMIN_TOKEN`
@@ -241,7 +241,7 @@ These are hard launch gates, not recommendations:
 - The same `DRAPIXAI_AI_SERVICE_TOKEN` must be configured on the API and AI service.
 - Run `bash deploy/scripts/validate-production-env-set.sh` after editing production env files to verify shared secrets match across API, web, and AI.
 - The AI service must run with `DRAPIXAI_ENV=production` on the GPU host so missing service/admin tokens fail startup.
-- CatVTON output safety must remain enabled with `DRAPIXAI_CATVTON_SKIP_SAFETY_CHECK=0`; GPU preflight verifies its safety checker, feature extractor, and replacement image before startup.
+- The independent output-safety classifier and its preprocessor must match the reviewed hashes. Worker readiness requires successful load, and a missing safety verdict withholds the image.
 - API and Shopify catalog image writes must fail closed when object storage is unavailable. Keep `DRAPIXAI_ALLOW_LOCAL_STORAGE_FALLBACK=0` in production so temporary node disks never become an accidental data store.
 - Public upload paths only accept `jpg`, `jpeg`, `png`, and `webp` images.
 - `/ready` must not expose detailed internal errors in production unless `DRAPIXAI_EXPOSE_READY_DETAILS=1` is intentionally set for staging.
@@ -454,11 +454,11 @@ The on-premises RTX PRO 6000 Blackwell workstation is the primary production GPU
 - GPU: RTX PRO 6000 Blackwell Workstation Edition, 96 GB VRAM.
 - OS: supported Ubuntu Linux with a validated NVIDIA driver and Docker NVIDIA Container Toolkit.
 - GPU preset: rtx-pro-6000-blackwell.
-- AI runtime: dependencies compile in the digest-pinned `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-devel` builder configured by `DRAPIXAI_AI_BUILD_IMAGE`; the final artifact uses the matching digest-pinned `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime` image configured by `DRAPIXAI_AI_RUNTIME_IMAGE`. Its CUDA 12.8/PyTorch 2.11 build is Blackwell-capable and uses Python 3.12. The older RunPod Python 3.11/CUDA 12.4 stack is reference-only and must not run production Compose.
+- AI runtime: the stock FASHN image is built on the approved digest of `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime` in `DRAPIXAI_AI_RUNTIME_IMAGE`.
 - Host driver: NVIDIA 570 or newer; workstation preflight rejects an older driver before AI services start.
 - Runtime storage: immutable models and a persistent garment cache; transient shopper image spool in /dev/shm only.
 - Queue: private Redis credentials and network segment distinct from public API and database services.
-- Worker: preload CatVTON before opening traffic; begin with adaptive batching disabled, then enable three-user batching only after its acceptance test passes.
+- Worker: preload stock FASHN v1.5 before opening traffic; begin with adaptive batching disabled, then enable three-user batching only after its acceptance test passes.
 
 Before starting the AI Compose project on the workstation, set the exact release
 commit and a reviewed, digest-pinned CUDA probe image, then run:
@@ -470,8 +470,8 @@ bash deploy/workstation/preflight.sh deploy/env/ai.production.env
 ```
 ### Assumptions that still need live confirmation
 
-- the audited Blackwell-native runtime passes its dependency audit and xFormers CUDA kernel check on this exact driver;
-- the enabled CatVTON safety checker stays inside the 12-second warm SDK target without changing accepted-result realism;
+- the audited Blackwell-native runtime passes its dependency audit and pinned PyTorch and ONNX CUDA runtime checks on this exact driver;
+- the independent output safety checker stays inside the 12-second warm SDK target without changing accepted-result realism;
 - direct and SDK requests return equivalent, warning-free Standard outputs;
 - the three-tenant batch leaves at least 20% VRAM headroom and has no cross-tenant result mix-up;
 - private TLS, workstation firewall, VPN routing, and fail-closed AI service authentication work together on the deployed hosts.

@@ -34,7 +34,7 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     } })));
     const period = getUsagePeriodBounds(user, at);
     await prisma.billingUsagePeriod.create({ data: {
-      apiKeyId: keys[0].id, periodStart: period.periodStart, periodEnd: period.periodEnd, renderCount: 999,
+      apiKeyId: keys[0].id, periodStart: period.periodStart, periodEnd: period.periodEnd, renderCount: 499,
     } });
     const attempts = await Promise.all(Array.from({ length: 12 }, (_, index) =>
       reserveTryOnUsage(index % 2 ? prisma : replica, user.id, keys[index % 2].id, crypto.randomUUID(), 'tryon', at)));
@@ -44,9 +44,9 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     const admitted = winners[0];
     assert.ok(admitted.ok);
     const ticket = admitted.ticket;
-    assert.equal(await getUserMonthlyUsage(prisma, user.id, at), 999, 'Reservation is not a charge');
+    assert.equal(await getUserMonthlyUsage(prisma, user.id, at), 499, 'Reservation is not a charge');
     const snapshot = await getUserQuotaUsage(prisma, user.id, at);
-    assert.equal(snapshot.used, 999);
+    assert.equal(snapshot.used, 499);
     assert.equal(snapshot.reserved, 1, 'Reporting must expose pending work separately from charged usage');
     await prisma.usageReservation.update({ where: { id: ticket.id }, data: { createdAt: new Date(0) } });
     const stale = await reserveTryOnUsage(prisma, user.id, keys[0].id, crypto.randomUUID(), 'tryon', at);
@@ -63,7 +63,7 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     const committed = await Promise.all(Array.from({ length: 6 }, (_, index) =>
       commitTryOnResultUsage(index % 2 ? prisma : replica, ticket, data(ticket))));
     assert.equal(new Set(committed.map((item) => item.id)).size, 1, 'Settlement retry must not create or charge a second result');
-    assert.equal(await getUserMonthlyUsage(prisma, user.id, at), 1000);
+    assert.equal(await getUserMonthlyUsage(prisma, user.id, at), 500);
     assert.equal(await prisma.securityAuditLog.count({ where: { targetId: ticket.id, action: 'billing.quota_committed' } }), 1);
     assert.equal((await prisma.usage.aggregate({ where: { apiKey: { userId: user.id } }, _sum: { renderCount: true } }))._sum.renderCount, 1);
     assert.equal((await prisma.usageDaily.aggregate({ where: { apiKey: { userId: user.id } }, _sum: { count: true } }))._sum.count, 1);
@@ -272,7 +272,7 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     assert.ok((await verifySecurityAuditChain(prisma)).valid, 'Concurrent quota-related audit writes must preserve one valid chain');
     console.log('PASS concurrent audit writes across replicas preserve the immutable chain');
 
-    for (const [planType, quota] of [['growth', 7500], ['pro', 25000]] as const) {
+    for (const [planType, quota] of [['growth', 5000], ['pro', 25000]] as const) {
       const paidUser = await prisma.user.create({ data: {
         email: `billing-db-quota-${planType}-${marker}@example.invalid`,
         passwordHash: 'synthetic-not-a-login',

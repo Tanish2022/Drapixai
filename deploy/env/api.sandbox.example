@@ -8,7 +8,19 @@ DRAPIXAI_STRIPE_CURRENCY=usd
 # Test-mode DRAPIXAI_STRIPE_SECRET_KEY and DRAPIXAI_STRIPE_WEBHOOK_SECRET are loaded from Secrets Manager.
 DRAPIXAI_STRIPE_PRICE_STARTER=replace-with-stripe-test-starter-price-id
 DRAPIXAI_STRIPE_PRICE_GROWTH=replace-with-stripe-test-growth-price-id
-DRAPIXAI_STRIPE_PRICE_PRO=replace-with-stripe-test-pro-price-id
+# Razorpay Subscriptions test checkout. See docs/billing-security-runbook.md.
+DRAPIXAI_RAZORPAY_BILLING_ENABLED=0
+# When enabled, inject DRAPIXAI_RAZORPAY_KEY_SECRET and DRAPIXAI_RAZORPAY_WEBHOOK_SECRET via the secret provider.
+# Set the test key ID, account ID and agreed number of monthly billing cycles.
+# DRAPIXAI_RAZORPAY_KEY_ID=
+# DRAPIXAI_RAZORPAY_ACCOUNT_ID=
+# DRAPIXAI_RAZORPAY_TOTAL_COUNT=
+# Set a Test Mode monthly plan ID for each offer to display. The API checks its price against the catalog.
+# Starter: INR 2,999 / USD 39. Growth: INR 14,999 / USD 199.
+# DRAPIXAI_RAZORPAY_PLAN_STARTER_INR=
+# DRAPIXAI_RAZORPAY_PLAN_GROWTH_INR=
+# DRAPIXAI_RAZORPAY_PLAN_STARTER_USD=
+# DRAPIXAI_RAZORPAY_PLAN_GROWTH_USD=
 DRAPIXAI_SECRETS_PROVIDER=aws-secrets-manager
 DRAPIXAI_AWS_SECRET_ID=drapixai/sandbox/api
 DATABASE_URL=postgresql://SANDBOX_USER:SANDBOX_PASSWORD@sandbox-db.internal:5432/drapixai_sandbox?sslmode=require&sslaccept=strict
@@ -20,3 +32,6 @@ DRAPIXAI_TRYON_INTAKE_ENABLED=1
 S3_BUCKET=drapixai-sandbox
 AWS_REGION=ap-south-1
 DRAPIXAI_AWS_USE_WORKLOAD_IDENTITY=1
+DRAPIXAI_SDK_GENERATION_SOURCE=cache
+DRAPIXAI_GARMENT_CACHE_VERSION=fashn-v15-stock-upper-v1-1024x1365
+DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256=93a662649c68b7346e192621d653a0ef3e1df6e94a66ee77ffde4af0394d8fe5

@@ -88,16 +88,17 @@ probe_image="${DRAPIXAI_NVIDIA_CUDA_PROBE_IMAGE:-}"
 }
 docker run --rm --network none --read-only --gpus all "$probe_image" nvidia-smi -L >/dev/null
 
-for required_path in \
-  "$repo_root/models/model-lock.json" \
-  "$repo_root/models/catvton/mix-48k-1024/attention/model.safetensors" \
-  "$repo_root/models/catvton/DensePose/model_final_162be9.pkl" \
-  "$repo_root/models/catvton/SCHP/exp-schp-201908261155-lip.pth"; do
-  [[ -f "$required_path" ]] || {
-    echo "Missing required model artifact: $required_path" >&2
-    exit 1
-  }
-done
+# Verify the host bytes mounted by Compose using the pinned serving image and its Python dependencies.
+docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --mount "type=bind,src=$repo_root/models/fashn-vton-1.5,dst=/weights,readonly" \
+  --entrypoint python "$DRAPIXAI_AI_RELEASE_IMAGE" -c '
+from pathlib import Path
+from drapixai_ai.services.lower_body_artifacts import verify_lower_body_artifacts
+from drapixai_ai.services.output_safety import verify_output_safety
+root = Path("/weights")
+verify_lower_body_artifacts(root)
+verify_output_safety(root)
+'
 
 python3 "$repo_root/deploy/scripts/verify-standard-release-profile.py"
 docker compose --env-file "$env_file" -f "$repo_root/deploy/docker-compose.ai.yml" config --quiet

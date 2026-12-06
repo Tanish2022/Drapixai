@@ -15,7 +15,7 @@ import {
   resetStripeClientForTests,
   verifyStripeWebhook,
 } from '../lib/billing';
-import { getPlanAccessContext } from '../lib/plans';
+import { getPlanAccessContext, normalizeSelectedPlan, PUBLIC_PLAN_KEYS } from '../lib/plans';
 import { getUsagePeriodBounds } from '../lib/usage';
 
 const trialEnd = new Date('2026-01-11T00:00:00Z');
@@ -32,7 +32,7 @@ process.env.DRAPIXAI_STRIPE_SECRET_KEY = `sk_test_${'a'.repeat(48)}`;
 process.env.DRAPIXAI_STRIPE_WEBHOOK_SECRET = `whsec_${'b'.repeat(48)}`;
 process.env.DRAPIXAI_STRIPE_PRICE_STARTER = 'price_starterSecure';
 process.env.DRAPIXAI_STRIPE_PRICE_GROWTH = 'price_growthSecure';
-process.env.DRAPIXAI_STRIPE_PRICE_PRO = 'price_proSecure';
+delete process.env.DRAPIXAI_STRIPE_PRICE_PRO;
 process.env.DRAPIXAI_STRIPE_CURRENCY = 'usd';
 process.env.DRAPIXAI_WEB_BASE_URL = 'https://dashboard.drapixai.example/base';
 resetStripeClientForTests();
@@ -43,10 +43,24 @@ const check = (name: string, callback: () => void) => {
   checks.push(name);
 };
 
-check('billing environment validates test-mode secrets and fixed prices', () => {
+check('Starter and Growth are the self-service plans and need only their own Stripe prices', () => {
+  assert.deepEqual(PUBLIC_PLAN_KEYS, ['starter', 'growth']);
+  for (const plan of PUBLIC_PLAN_KEYS) assert.equal(normalizeSelectedPlan(plan), plan);
+  for (const plan of ['pro', 'Pro', 'unknown']) assert.equal(normalizeSelectedPlan(plan), null);
   assert.doesNotThrow(() => assertStripeEnvironment());
+  assert.equal(getPlanForStripePrice('price_starterSecure'), 'starter');
   assert.equal(getPlanForStripePrice('price_growthSecure'), 'growth');
+  assert.equal(getPlanForStripePrice('price_proSecure'), null);
   assert.equal(getPlanForStripePrice('price_unknown'), null);
+});
+
+check('a configured historical Pro price must be valid and distinct from current prices', () => {
+  for (const invalidPrice of ['invalid', 'price_growthSecure']) {
+    process.env.DRAPIXAI_STRIPE_PRICE_PRO = invalidPrice;
+    assert.throws(() => assertStripeEnvironment());
+  }
+  process.env.DRAPIXAI_STRIPE_PRICE_PRO = 'price_proSecure';
+  assert.doesNotThrow(() => assertStripeEnvironment());
 });
 
 check('checkout and portal redirects are server-owned HTTPS URLs', () => {

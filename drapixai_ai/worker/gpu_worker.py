@@ -5,6 +5,7 @@ import os
 import sys
 import time
 import traceback
+import uuid
 from typing import Any, Dict, Sequence
 
 import torch
@@ -15,9 +16,11 @@ from rq.timeouts import JobTimeoutException, TimerDeathPenalty
 from rq.utils import utcnow
 
 from drapixai_ai.configs.settings import settings
+from drapixai_ai.engines.base import TryOnResult
 from drapixai_ai.pipeline.tryon_pipeline import DrapixAITryOnPipeline
 from drapixai_ai.queue.redis_queue import create_worker_redis
 from drapixai_ai.services.logger import get_logger
+from drapixai_ai.services.lower_body_artifacts import worker_name_prefix
 from drapixai_ai.services.transient_spool import (
     cleanup_expired_transients,
     delete_transient,
@@ -45,8 +48,9 @@ def _get_pipeline() -> DrapixAITryOnPipeline:
     global _PIPELINE
     if _PIPELINE is None:
         logger.info("loading_model")
-        _PIPELINE = DrapixAITryOnPipeline()
-        _PIPELINE.preload(settings.worker_role)
+        pipeline = DrapixAITryOnPipeline()
+        pipeline.preload(settings.worker_role)
+        _PIPELINE = pipeline
         if settings.low_vram_mode:
             logger.info("warmup_skipped_low_vram")
         else:
@@ -89,13 +93,15 @@ def _store_output_image(image: Image.Image) -> str:
     return write_transient_bytes(buf.getvalue())
 
 
-def _finalize_output_image(image: Image.Image) -> Image.Image:
+def _finalize_output_image(image: Image.Image, *, sharpen: bool = True) -> Image.Image:
     if not settings.enable_final_output_upscale:
         return image
     target_size = (settings.output_width, settings.output_height)
     if image.size == target_size:
         return image
     resized = image.resize(target_size, Image.Resampling.LANCZOS)
+    if not sharpen:
+        return resized
     return resized.filter(ImageFilter.UnsharpMask(radius=0.7, percent=35, threshold=4))
 
 
@@ -160,8 +166,28 @@ def _serialize_result(
     fallback_warning: str | None = None,
 ) -> Dict[str, Any]:
     encode_start = time.perf_counter()
-    output_image = _finalize_output_image(result.image)
+    if result.engine != "fashn_vton_1_5":
+        return {"engine": result.engine, "output_safety": "unavailable", "metadata": result.metadata}
+    if "SAFETY_CHECK_UNAVAILABLE" in result.warnings:
+        return {"engine": result.engine, "output_safety": "unavailable", "metadata": result.metadata}
+    if result.metadata.get("safety_blocked") is True or "SAFETY_CHECK_BLOCKED" in result.warnings:
+        return {"engine": result.engine, "output_safety": "blocked", "metadata": result.metadata}
+    is_stock_upper = (result.metadata.get("model_category") == "tops"
+                      and result.metadata.get("postprocess_applied") is False)
+    if is_stock_upper:
+        output_image = _finalize_output_image(result.image, sharpen=False)
+    else:
+        output_image = _finalize_output_image(result.image)
     output_upscale_ms = int((time.perf_counter() - encode_start) * 1000)
+    safety_start = time.perf_counter()
+    if result.metadata.get("safety_blocked") is not False or settings.output_format.lower() != "png":
+        return {"engine": result.engine, "output_safety": "unavailable", "metadata": result.metadata}
+    engine = _get_pipeline()._engine_for(payload.get("garment_type"))
+    blocked = engine.check_output_safety(output_image)
+    if blocked is not False:
+        return {"engine": result.engine, "output_safety": "blocked" if blocked is True else "unavailable",
+                "metadata": result.metadata}
+    output_safety_ms = int((time.perf_counter() - safety_start) * 1000)
     encode_start = time.perf_counter()
     output_image_ref = _store_output_image(output_image)
     encode_ms = int((time.perf_counter() - encode_start) * 1000)
@@ -177,6 +203,7 @@ def _serialize_result(
         "decode_ms": int(payload.get("_decode_ms", 0)),
         "worker_pipeline_ms": pipeline_ms,
         "output_upscale_ms": output_upscale_ms,
+        "output_safety_ms": output_safety_ms,
         "encode_ms": encode_ms,
         "worker_total_ms": total_ms,
         "worker_batch_size": batch_size,
@@ -206,6 +233,11 @@ def _serialize_result(
             "user_id": payload.get("user_id"),
             "request_id": payload.get("request_id"),
             "engine": result.engine,
+            **({"stock_profile_sha256": result.metadata["stock_profile_sha256"],
+                "model_revision": result.metadata["model_revision"],
+                "model_category": result.metadata["model_category"],
+                "model_adapter": result.metadata["model_adapter"]}
+               if result.engine == "fashn_vton_1_5" and result.metadata.get("stock_profile_sha256") else {}),
             "quality_score": result.quality_score,
             "candidate_count": result.candidate_count,
             "warnings": warnings,
@@ -216,6 +248,7 @@ def _serialize_result(
 
     return {
         "output_image_ref": output_image_ref,
+        "output_safety": "passed",
         "format": settings.output_format,
         "engine": result.engine,
         "quality_score": result.quality_score,
@@ -263,29 +296,33 @@ def _run_tryon_payload_batch(
             logger.warning("gpu_memory_metrics_reset_unavailable")
 
     valid_payloads = [payloads[index] for index in valid_indices]
-    inference_steps = valid_payloads[0].get("inference_steps")
-    guidance_scale = valid_payloads[0].get("guidance_scale")
     pipeline_start = time.perf_counter()
+
+    def render_individually() -> list[TryOnResult]:
+        return [
+            pipeline.run_tryon_with_metadata(
+                person,
+                cloth,
+                inference_steps=payload.get("inference_steps"),
+                guidance_scale=payload.get("guidance_scale"),
+                garment_type=payload.get("garment_type"),
+                quality=payload.get("quality"),
+            )
+            for person, cloth, payload in zip(persons, cloths, valid_payloads)
+        ]
+
     fallback_warning = None
     try:
         if len(valid_indices) == 1:
-            payload = valid_payloads[0]
-            results = [
-                pipeline.run_tryon_with_metadata(
-                    persons[0],
-                    cloths[0],
-                    inference_steps=payload.get("inference_steps"),
-                    guidance_scale=payload.get("guidance_scale"),
-                    garment_type=payload.get("garment_type"),
-                    quality=payload.get("quality"),
-                )
-            ]
+            results = render_individually()
         else:
+            # The worker groups jobs by shared inference steps and guidance scale.
+            batch_settings = valid_payloads[0]
             results = pipeline.run_tryon_batch_with_metadata(
                 persons,
                 cloths,
-                inference_steps=inference_steps,
-                guidance_scale=guidance_scale,
+                inference_steps=batch_settings.get("inference_steps"),
+                guidance_scale=batch_settings.get("guidance_scale"),
                 garment_types=[
                     payload.get("garment_type") for payload in valid_payloads
                 ],
@@ -302,17 +339,7 @@ def _run_tryon_payload_batch(
         )
         torch.cuda.empty_cache()
         fallback_warning = "BATCH_OOM_FALLBACK"
-        results = [
-            pipeline.run_tryon_with_metadata(
-                person,
-                cloth,
-                inference_steps=payload.get("inference_steps"),
-                guidance_scale=payload.get("guidance_scale"),
-                garment_type=payload.get("garment_type"),
-                quality=payload.get("quality"),
-            )
-            for person, cloth, payload in zip(persons, cloths, valid_payloads)
-        ]
+        results = render_individually()
     except Exception:
         logger.exception(
             "gpu_batch_execution_fallback",
@@ -320,17 +347,7 @@ def _run_tryon_payload_batch(
         )
         fallback_warning = "BATCH_EXECUTION_FALLBACK"
         try:
-            results = [
-                pipeline.run_tryon_with_metadata(
-                    person,
-                    cloth,
-                    inference_steps=payload.get("inference_steps"),
-                    guidance_scale=payload.get("guidance_scale"),
-                    garment_type=payload.get("garment_type"),
-                    quality=payload.get("quality"),
-                )
-                for person, cloth, payload in zip(persons, cloths, valid_payloads)
-            ]
+            results = render_individually()
         except Exception as exc:
             for index in valid_indices:
                 outputs[index] = exc
@@ -376,7 +393,7 @@ def run_tryon_job(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 class AdaptiveBatchWorker(CUDASimpleWorker):
-    """RQ worker that executes up to three try-on jobs in one GPU call."""
+    """Group compatible jobs for one worker while retaining per-shopper results."""
 
     @staticmethod
     def _is_tryon_job(job) -> bool:
@@ -539,7 +556,11 @@ def main() -> None:
         worker_cls = WindowsSimpleWorker if os.name == "nt" else Worker
     connection = create_worker_redis()
     queues = [Queue(name, connection=connection) for name in queue_names]
-    worker = worker_cls(queues, connection=connection)
+    # Register only after the model, parser and output safety checker load.
+    pipeline = _get_pipeline()
+    identity = pipeline.engine.render_identity("lower" if role == "lower" else "upper")
+    name = worker_name_prefix(role, settings, identity["model_identity_sha256"]) + uuid.uuid4().hex
+    worker = worker_cls(queues, name=name, connection=connection)
     worker.work(with_scheduler=False)
 
 

@@ -289,14 +289,19 @@ def _result_gate_failures(result: object, latency_ms: int) -> list[str]:
         failures.append(f"WARNINGS_PRESENT:{','.join(warnings)}")
     if latency_ms > TARGET_LATENCY_MS:
         failures.append(f"LATENCY_ABOVE_{TARGET_LATENCY_MS}:{latency_ms}")
-    if str(getattr(result, "engine", "")).lower() != "catvton":
-        failures.append(f"ENGINE_NOT_CATVTON:{getattr(result, 'engine', None)}")
+    if str(getattr(result, "engine", "")).lower() != "fashn_vton_1_5":
+        failures.append(f"ENGINE_NOT_STOCK_FASHN:{getattr(result, 'engine', None)}")
+    metadata = getattr(result, "metadata", {}) or {}
+    if (metadata.get("model_category") != "tops" or metadata.get("model_adapter") != "none"
+            or metadata.get("stock_profile_sha256") != "93a662649c68b7346e192621d653a0ef3e1df6e94a66ee77ffde4af0394d8fe5"
+            or metadata.get("safety_blocked") is not False):
+        failures.append("STOCK_UPPER_RECEIPT_OR_SAFETY_MISSING")
     return failures
 
 
 def main() -> int:
-    if settings.tryon_engine.lower() != "catvton":
-        raise RuntimeError(f"STRICT_MATRIX_REQUIRES_CATVTON:{settings.tryon_engine}")
+    if settings.tryon_engine.lower() != "fashn_vton":
+        raise RuntimeError(f"STRICT_MATRIX_REQUIRES_STOCK_FASHN:{settings.tryon_engine}")
     if not 0.0 <= MIN_QUALITY_SCORE <= 1.0:
         raise ValueError("DRAPIXAI_MATRIX_MIN_QUALITY_SCORE must be between 0 and 1")
     if TARGET_LATENCY_MS <= 0:
@@ -355,6 +360,11 @@ def main() -> int:
                     "gate_failures": gate_failures,
                     "result_metadata": {
                         "engine": result.engine,
+                        "model_revision": result.metadata.get("model_revision"),
+                        "model_category": result.metadata.get("model_category"),
+                        "model_adapter": result.metadata.get("model_adapter"),
+                        "stock_profile_sha256": result.metadata.get("stock_profile_sha256"),
+                        "safety_blocked": result.metadata.get("safety_blocked"),
                         "quality_score": result.quality_score,
                         "candidate_count": result.candidate_count,
                         "candidate_scores": result.candidate_scores,
@@ -391,7 +401,7 @@ def main() -> int:
         "full_matrix_run": len(selected) == 50,
         "quality_mode": "standard",
         "gates": {
-            "engine": "catvton",
+            "engine": "fashn_vton_1_5",
             "candidate_count": 1,
             "min_quality_score": MIN_QUALITY_SCORE,
             "target_latency_ms": TARGET_LATENCY_MS,

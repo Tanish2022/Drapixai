@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the immutable upper-body Standard CatVTON release profile."""
+"""Verify the immutable upper-body Standard stock FASHN v1.5 release profile."""
 
 from __future__ import annotations
 
@@ -9,30 +9,43 @@ from pathlib import Path
 
 
 EXPECTED = {
-    "DRAPIXAI_RELEASE_PROFILE": "standard-catvton-rc1",
-    "DRAPIXAI_QUALITY_MODE": "standard",
-    "DRAPIXAI_TRYON_ENGINE": "catvton",
+    "DRAPIXAI_RELEASE_PROFILE": "standard-fashn-v15-upper-v1",
+    "DRAPIXAI_DEVICE": "cuda",
+    "DRAPIXAI_TRYON_ENGINE": "fashn_vton",
     "DRAPIXAI_WORKER_ROLE": "upper",
     "DRAPIXAI_ENABLE_LOWER_BODY": "0",
-    "DRAPIXAI_CATVTON_GIT_COMMIT": "7818397f25613beedb3d861a34769f607cfcf3b1",
-    "DRAPIXAI_CATVTON_MODEL_REVISION": "2969fcf85fe62f2036605716f0b56f0b81d01d79",
-    "DRAPIXAI_CATVTON_BASE_REVISION": "8a4288a76071f7280aedbdb3253bdb9e9d5d84bb",
-    "DRAPIXAI_CATVTON_VAE_REVISION": "31f26fdeee1355a5c34592e401dd41e45d25a493",
+    "DRAPIXAI_ENFORCE_UPPER_BODY": "1",
+    "DRAPIXAI_FASHN_WEIGHTS_DIR": "/workspace/drapixai/models/fashn-vton-1.5",
+    "U2NET_HOME": "/workspace/drapixai/models/fashn-vton-1.5/garment-preprocessing",
+    "DRAPIXAI_PRELOAD_MODEL": "1",
+    "DRAPIXAI_ADAPTIVE_BATCHING": "0",
+    "DRAPIXAI_GPU_BATCH_MAX": "1",
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+    "HF_HUB_DISABLE_TELEMETRY": "1",
+    "DRAPIXAI_QUALITY_MODE": "standard",
     "DRAPIXAI_CANDIDATE_COUNT": "1",
-    "DRAPIXAI_INFERENCE_STEPS": "22",
-    "DRAPIXAI_GUIDANCE_SCALE": "2.5",
-    "DRAPIXAI_CATVTON_WIDTH": "768",
-    "DRAPIXAI_CATVTON_HEIGHT": "1024",
-    "DRAPIXAI_CATVTON_MASK_SOURCE": "automasker",
-    "DRAPIXAI_CATVTON_SKIP_SAFETY_CHECK": "0",
+    "DRAPIXAI_FASHN_NUM_TIMESTEPS": "50",
+    "DRAPIXAI_FASHN_GUIDANCE_SCALE": "1.5",
+    "DRAPIXAI_INFERENCE_STEPS": "50",
+    "DRAPIXAI_GUIDANCE_SCALE": "1.5",
+    "DRAPIXAI_FASHN_GARMENT_PHOTO_TYPE": "flat-lay",
+    "DRAPIXAI_FASHN_SEGMENTATION_FREE": "1",
+    "DRAPIXAI_FASHN_ENABLE_POSTPROCESS": "0",
+    "DRAPIXAI_ENABLE_GARMENT_COLOR_FIX": "0",
+    "DRAPIXAI_ENABLE_NATURAL_LIGHTING_FIX": "0",
+    "DRAPIXAI_ENABLE_FASHION_POLISH": "0",
+    "DRAPIXAI_ENABLE_REFINEMENT": "0",
+    "DRAPIXAI_ENABLE_UPSCALE": "0",
     "DRAPIXAI_MIN_QUALITY_SCORE": "0.95",
-    "DRAPIXAI_GARMENT_CACHE_VERSION": "v3-1024x1365",
+    "DRAPIXAI_GARMENT_CACHE_VERSION": "fashn-v15-stock-upper-v1-1024x1365",
+    "DRAPIXAI_GARMENT_TARGET_WIDTH": "1024",
+    "DRAPIXAI_GARMENT_TARGET_HEIGHT": "1365",
     "DRAPIXAI_ENABLE_FINAL_OUTPUT_UPSCALE": "1",
     "DRAPIXAI_OUTPUT_WIDTH": "1024",
     "DRAPIXAI_OUTPUT_HEIGHT": "1365",
     "DRAPIXAI_OUTPUT_FORMAT": "png",
-    "DRAPIXAI_ADAPTIVE_BATCHING": "0",
-    "DRAPIXAI_TARGET_TRYON_MS": "12000",
+    "DRAPIXAI_TARGET_TRYON_MS": "12000"
 }
 
 
@@ -58,7 +71,7 @@ def main() -> int:
     parser.add_argument(
         "--profile",
         type=Path,
-        default=repo_root / "deploy" / "release" / "standard-catvton-rc1.env",
+        default=repo_root / "deploy" / "release" / "standard-fashn-v15-upper-v1.env",
     )
     args = parser.parse_args()
 
@@ -98,12 +111,12 @@ def main() -> int:
         "production_release_profile_precedence": (
             repo_root / "deploy" / "docker-compose.ai.yml",
             "./env/ai.production.env",
-            "./release/standard-catvton-rc1.env",
+            "./release/standard-fashn-v15-upper-v1.env",
         ),
         "staging_release_profile_precedence": (
             repo_root / "deploy" / "staging" / "docker-compose.ai.yml",
             "../env/ai.staging.env",
-            "../release/standard-catvton-rc1.env",
+            "../release/standard-fashn-v15-upper-v1.env",
         ),
     }
     profile_precedence_failures = []

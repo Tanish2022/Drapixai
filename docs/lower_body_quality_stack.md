@@ -1,6 +1,6 @@
 # DrapixAI Lower-Body Quality Stack Plan
 
-Lower-body try-on is a future, feature-flagged extension with a dedicated FASHN VTON 1.5 worker and DrapixAI quality stack. CatVTON remains the measured lower-body baseline. The existing CatVTON upper-body launch path remains unchanged and is the only public production path until the lower stack passes the real-data release gates.
+Lower-body try-on is a future, feature-flagged extension with a dedicated FASHN VTON 1.5 worker and DrapixAI quality stack. Both categories use stock FASHN v1.5. The Standard release selects upper-body; lower-body needs separate approval.
 
 ## Product Scope
 
@@ -17,7 +17,7 @@ Initial lower-body scope:
 Release ladder:
 
 - V1 generation candidate: FASHN VTON 1.5 for jeans, pants, trousers, shorts, skirts, leggings, and joggers
-- V1 baseline and fallback: CatVTON lower mode
+- A missing or unavailable lower-body worker withholds the request.
 - V1 quality: DrapixAI lower-body validator, lower masks, lower scorer, and admin review
 - V1 release: internal beta only
 
@@ -40,7 +40,7 @@ The lower-body candidate stack is:
 FASHN VTON 1.5 bottoms mode + DrapixAI quality stack
 ```
 
-FASHN is isolated in a dedicated lower-body queue, worker role, dependency set, and container. CatVTON remains the upper-body engine. DrapixAI owns production quality through validation, preprocessing, category rules, scoring, benchmark provenance, debug artifacts, admin review, and controlled rollout.
+The lower-body worker uses a separate queue and the stock FASHN service image. DrapixAI owns production quality through validation, preprocessing, category rules, scoring, benchmark provenance, debug artifacts, admin review, and controlled rollout.
 
 ## Category Profiles
 
@@ -96,44 +96,11 @@ Existing production stack remains the baseline:
 - Redis and RQ
 - FastAPI AI service
 - Python GPU worker
-- CatVTON model runtime
+- Stock FASHN VTON v1.5 runtime
 - S3, MinIO, or local image cache
 - Admin review queue
 
-AI runtime requirements:
-
-- `torch==2.4.0`
-- `torchvision==0.19.0`
-- `diffusers==0.31.0`
-- `transformers==4.46.3`
-- `accelerate==0.31.0`
-- `xformers==0.0.27.post2`
-- `Pillow`
-- `opencv-python-headless`
-- `numpy`
-- `scikit-image`
-- `rembg`
-- `onnxruntime`
-- `pycocotools`
-
-Dedicated FASHN lower-worker additions:
-
-- Python 3.11
-- CUDA 12.4 and cuDNN 9
-- `fashn-vton==1.5.0`
-- `fashn-human-parser==0.1.1`
-- `onnxruntime-gpu==1.20.1`
-- FASHN VTON 1.5 model weights and DWPose ONNX weights pinned to explicit revisions
-- `drapixai_ai/docker/Dockerfile.lower-body`
-
-CatVTON requirements:
-
-- CatVTON checkout: `drapixai_ai/third_party/CatVTON`
-- Weights: `models/catvton`
-- Base model: `runwayml/stable-diffusion-inpainting`
-- CatVTON repo: `zhengchong/CatVTON`
-- AutoMasker dependencies: DensePose and SCHP
-- Lower-body cloth type: `lower`
+The [stock FASHN Dockerfile](../drapixai_ai/docker/Dockerfile.fashn-stock) defines the serving runtime. Its dependency manifests pin the FASHN pipeline and human parser. The worker verifies the local FASHN weights, DWPose files, human parser, and output safety assets before serving.
 
 Hardware requirements:
 
@@ -161,8 +128,13 @@ Hard rejects:
 - `ANKLES_NOT_VISIBLE`
 - `FULL_BODY_REQUIRED`
 - `PERSON_IMAGE_TOO_SMALL`
-- `SITTING_POSE_UNSUPPORTED` once pose checks are added
-- `MULTI_PERSON_UNSUPPORTED` once person count checks are added
+- `SITTING_POSE_UNSUPPORTED` / `BENT_LEG_POSE_UNSUPPORTED`
+- `MULTI_PERSON_UNSUPPORTED`
+- `CROSSED_LEGS_UNSUPPORTED`, `FEET_NOT_VISIBLE`, and landmark visibility failures
+
+DWPose intake is now implemented and unit-tested. See
+`docs/lower-body-person-validation.md` for provisioning, conservative geometric
+rules and the pending real-image accuracy/occlusion validation.
 
 Garment image v1:
 
@@ -217,7 +189,7 @@ Deliverables:
 
 Deliverables:
 
-- Prefer CatVTON AutoMasker with `cloth_type="lower"`
+- Inspect the lower-body region against the parsed pose and protect visible hands and shoes
 - Store mask debug artifacts
 - Tune pants, shorts, skirt, leggings, and joggers fallback masks
 - Preserve shoes by default
@@ -282,11 +254,17 @@ Deliverables:
 
 Launch gates:
 
-- Average quality score >= `0.90`
-- Admin-approved rate >= `80%`
-- No repeated severe leg distortion
-- No repeated shoe corruption when preserve-shoes is enabled
-- No severe face/background changes
+- Every accepted result has a finite score >= `0.95` and passes all category
+  region/fidelity checks; an average cannot qualify a result.
+- At least 12 cleared cases per category, targeting 24, across all seven categories.
+- Automated pass rate >= `90%`; admin and combined pass rates >= `95%` per category.
+- Two complete, reviewed runs on the identical manifest with distinct seeds.
+- Zero inference failures or severe visual failures, including leg, shoe,
+  face or background corruption.
+- A100 end-to-end p95 <=35 seconds under the current lower-body evaluator;
+  public product latency approval and live capacity evidence remain required.
+
+See `docs/lower_body_real_benchmark.md` for the authoritative category policy.
 
 ### Phase 7: Internal Beta
 
@@ -319,7 +297,7 @@ Initial scaffolding:
 - `drapixai_ai/services/garment_rules.py`
 - `drapixai_ai/services/garment_preprocessor.py`
 - `drapixai_ai/preprocess/mask_builder.py`
-- `drapixai_ai/engines/catvton.py`
+- `drapixai_ai/engines/fashn_vton.py`
 - `drapixai_ai/pipeline/tryon_pipeline.py`
 - `drapixai_ai/api/ai_server.py`
 
