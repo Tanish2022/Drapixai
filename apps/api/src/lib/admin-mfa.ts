@@ -51,11 +51,11 @@ export const isSystemAdminEmail = (email: string) => {
 export const requiresAdminMfa = (email: string, role: unknown) =>
   role === 'system_admin' || isSystemAdminEmail(email);
 
-const matchingTotpCounters = (
+export const matchingTotpCounters = (
   rawCode: unknown,
   now: number,
+  secretValue = (process.env.DRAPIXAI_ADMIN_TOTP_SECRET || '').trim(),
 ) => {
-  const secretValue = (process.env.DRAPIXAI_ADMIN_TOTP_SECRET || '').trim();
   const code = String(rawCode || '').replace(/\s+/g, '');
   if (!secretValue || !/^\d{6}$/.test(code) || !Number.isFinite(now) || now < 0) return [];
 

@@ -22,7 +22,7 @@ env.PATH=path.dirname(process.execPath)+path.delimiter+(process.env.PATH||proces
 for(const file of ['.env','.env.local','.env.production','.env.production.local']){const p=path.join(web,file);if(fs.existsSync(p))for(const [,key]of fs.readFileSync(p,'utf8').matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm))env[key]='';}
 const reserve=net.createServer();await new Promise(r=>reserve.listen(0,'127.0.0.1',r));const port=reserve.address().port;await new Promise(r=>reserve.close(r));const origin=`http://127.0.0.1:${port}`;
 const overrides=new Map();let loginStatus=200,loginError='INVALID_CREDENTIALS',termsDown=false,ready=true;
-const summary={customerId:'DPX-17BEBB098A6D555F',email:'merchant@fixture.invalid',companyName:'Synthetic Merchant',planType:'trial',planName:'Trial',rendersUsed:0,quota:300,quotaRemaining:300,trialDaysLeft:12,storeConnected:false,storeVerified:false,uploadedGarmentCount:0,cacheReadyGarmentCount:0,discoveredProductCount:0,confirmedMatchCount:0,dailyUsage:[],recentRenders:[]};
+const summary={customerId:'DPX-17BEBB098A6D555F',email:'merchant@fixture.invalid',companyName:'Synthetic Merchant',planType:'trial',planName:'Trial',rendersUsed:0,quota:120,quotaRemaining:120,trialDaysLeft:10,storeConnected:false,storeVerified:false,uploadedGarmentCount:0,cacheReadyGarmentCount:0,discoveredProductCount:0,confirmedMatchCount:0,dailyUsage:[],recentRenders:[]};
 const profile={...summary,mobileNumber:null,themePreference:'light',catalogSyncSource:'manual',storeVerificationMetaTag:'synthetic-verification-tag'};
 const requests=[];
 const api=http.createServer(async(req,res)=>{

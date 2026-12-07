@@ -16,6 +16,8 @@ model User {
   role                            String                @default("brand_admin")
   authVersion                     Int                   @default(1)
   adminTotpLastCounter             BigInt?
+  merchantMfaEnabled               Boolean               @default(false)
+  authenticator                   MerchantAuthenticator?
   companyName                     String?
   mobileNumber                    String?
   themePreference                 String                @default("light")
@@ -51,7 +53,16 @@ model User {
   shopifyInstallations            ShopifyInstallation[]
   billingCheckoutAttempts         BillingCheckoutAttempt[]
   usageReservations               UsageReservation[]
+  apiUsageBills                   ApiUsageBill[]
   termsAcceptances                AccountTermsAcceptance[]
+}
+
+model MerchantAuthenticator {
+  userId       Int @id
+  secretCipher String
+  lastCounter  BigInt?
+  recoveryHash String?
+  user         User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model TermsDocument {
@@ -166,7 +177,10 @@ model UsageReservation {
   apiKeyId       Int
   kind           String
   status         String   @default("reserved")
-  quota          Int
+  quota          Int?
+  meteredUnitMinor Int?
+  billId         String?
+  bill           ApiUsageBill? @relation(fields: [billId], references: [id], onDelete: Restrict)
   periodStart    DateTime
   periodEnd      DateTime
   admittedAt     DateTime
@@ -180,6 +194,24 @@ model UsageReservation {
 
   @@index([userId, periodStart, periodEnd, status])
   @@index([status, createdAt])
+}
+
+model ApiUsageBill {
+  id          String   @id @default(uuid())
+  userId      Int
+  periodStart DateTime
+  periodEnd   DateTime
+  units       Int
+  amountMinor Int
+  issuedAt    DateTime?
+  paidAt      DateTime?
+  paymentId   String?  @unique
+  refundedMinor Int    @default(0)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  reservations UsageReservation[]
+
+  @@unique([userId, periodStart])
+  @@index([issuedAt, periodEnd])
 }
 
 model EmailLog {

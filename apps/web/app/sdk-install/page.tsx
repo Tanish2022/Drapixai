@@ -183,7 +183,10 @@ function CustomGuide({ platform }: {platform: CustomStorePlatform}) {
   const rotate = () => {
     if (keyExists && !window.confirm('Replace the current key? Your server will need the new key to issue shopper tokens.')) return;
     void run(async () => {
-      const result = await requestJson('/api/dashboard/proxy/analytics/api-key/rotate', { method: 'POST' });
+      const result = await requestJson('/api/dashboard/proxy/analytics/api-key/rotate', { method: 'POST' }).catch(error => {
+        if (error instanceof WebsiteError && error.code === 'MFA_REQUIRED_OR_INVALID') window.location.assign('/settings#server-key');
+        throw error;
+      });
       if (typeof result.apiKey !== 'string' || !result.apiKey.trim()) throw new Error('Invalid key response');
       setNewKey(result.apiKey.trim());
       notify('Copy the new key into your server’s secret settings now.', 'success');

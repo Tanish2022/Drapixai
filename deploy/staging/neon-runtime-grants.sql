@@ -51,6 +51,10 @@ TO drapixai_staging_api;
 -- statement --
 GRANT SELECT, INSERT, DELETE ON TABLE public."EmailDeliveryEvent" TO drapixai_staging_api;
 -- statement --
+GRANT SELECT, INSERT, UPDATE ON TABLE public."ApiUsageBill" TO drapixai_staging_api;
+-- statement --
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."MerchantAuthenticator" TO drapixai_staging_api;
+-- statement --
 GRANT SELECT, INSERT, UPDATE ON TABLE public."EmailRecipientSuppression" TO drapixai_staging_api;
 -- statement --
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, drapixai_staging_api;

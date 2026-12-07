@@ -7,6 +7,7 @@ import { appendSecurityAudit, appendSecurityAuditInTransaction } from '../lib/au
 import { runDatabaseTransaction } from '../lib/database-transaction';
 import { lockBillingAccount } from '../lib/billing-lock';
 import razorpayRoutes from './razorpay';
+import meteredRoutes from './metered-api';
 import { resolveActiveApiKey } from '../lib/api-key-auth';
 import {
   BILLING_CHECKOUT_TTL_MS,
@@ -69,12 +70,13 @@ router.use(createRateLimitMiddleware(
 ));
 
 router.use('/razorpay', razorpayRoutes);
+router.use('/metered', meteredRoutes);
 
 const claimCheckout = (userId: number, keyHash: string, plan: PublicPlanKey) => runDatabaseTransaction(prisma, async db => {
   await lockBillingAccount(db, userId);
   const user = await db.user.findUnique({ where: { id: userId } });
   if (!user) return { action: 'missing' as const };
-  if (user.subscriptionProvider === 'razorpay') return { action: 'subscribed' as const };
+  if (user.subscriptionProvider === 'razorpay' || user.planType === 'api_metered') return { action: 'subscribed' as const };
   if (user.subscriptionProvider === 'stripe' && user.subscriptionId
     && !['canceled', 'incomplete_expired'].includes(String(user.subscriptionStatus || '').toLowerCase())) {
     return { action: 'subscribed' as const };

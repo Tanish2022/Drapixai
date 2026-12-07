@@ -14,6 +14,7 @@ import {
 } from '../lib/api-key-auth';
 import { createRateLimitMiddleware, rateLimitRouteKey } from '../lib/rate-limit';
 import { getPlanAccessContext } from '../lib/plans';
+import { meteredEnabled, meteredPeriod, meteredRate } from '../lib/metered-api';
 import { getUserQuotaUsage } from '../lib/usage';
 import { appendSecurityAudit } from '../lib/audit-log';
 import {
@@ -201,6 +202,15 @@ router.post('/tokens', serverKeyAuth, serverKeyRateLimit, async (req: any, res) 
 
 router.get('/usage', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireScope('api:usage'), async (req: any, res) => {
   const plan = getPlanAccessContext(req.user);
+  if (plan.normalizedPlan === 'api_metered') {
+    const { periodStart, periodEnd } = meteredPeriod();
+    const bill = await prisma.apiUsageBill.findUnique({ where: { userId_periodStart: { userId: req.user.id, periodStart } } });
+    const pending = await prisma.usageReservation.count({ where: { userId: req.user.id, meteredUnitMinor: { not: null }, status: 'reserved' } });
+    return res.json({ environment: getApiEnvironment(), billing_mode: 'monthly_metered', active: meteredEnabled(),
+      period: periodStart.toISOString() + '/' + periodEnd.toISOString(), period_start: periodStart, period_end: periodEnd,
+      approved_tryons: bill?.units ?? 0, reserved_tryons: pending, quota: null, remaining: null,
+      currency: 'INR', unit_amount_minor: meteredRate, accrued_amount_minor: bill?.amountMinor ?? 0 });
+  }
   const { used, reserved, period: usagePeriod } = await getUserQuotaUsage(prisma, req.user.id);
   res.json({
     environment: getApiEnvironment(),

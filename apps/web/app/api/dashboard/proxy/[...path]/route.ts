@@ -25,6 +25,10 @@ const isAllowedDashboardPath = (segments: string[], method: string) => {
   if (root === 'sdk' && second && allowedSdkRoots.has(second)) return true;
   if (root === 'shopify' && second && allowedShopifyActions.has(second)) return true;
   if (root === 'billing' && second && allowedBillingActions.has(second) && segments.length === 2) return true;
+  if (root === 'billing' && second === 'metered') {
+    return (method === 'GET' && segments.length === 2)
+      || (method === 'POST' && segments.length === 3 && (action === 'enroll' || action === 'pay'));
+  }
   if (root === 'billing' && second === 'razorpay' && segments.length === 3) {
     return (method === 'GET' && (action === 'offers' || action === 'trial-invoice'))
       || (method === 'POST' && (action === 'checkout' || action === 'cancel'));

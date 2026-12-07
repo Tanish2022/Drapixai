@@ -2,6 +2,7 @@ import assert from 'assert';
 import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { requireDisposableDatabase } from '../lib/disposable-database';
+import { issueMonthlyApiBills, meteredPeriod } from '../lib/metered-api';
 import { getUsagePeriodBounds, getUserMonthlyUsage, getUserQuotaUsage } from '../lib/usage';
 import { redactShopifyInstallationData } from '../services/shopify-redaction';
 import { appendSecurityAudit, verifySecurityAuditChain } from '../lib/audit-log';
@@ -272,14 +273,61 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     assert.ok((await verifySecurityAuditChain(prisma)).valid, 'Concurrent quota-related audit writes must preserve one valid chain');
     console.log('PASS concurrent audit writes across replicas preserve the immutable chain');
 
-    for (const [planType, quota] of [['growth', 5000], ['pro', 25000]] as const) {
+    const app = await prisma.user.create({ data: { email: `billing-metered-${marker}@example.invalid`,
+      passwordHash: 'synthetic', planType: 'api_metered' } });
+    ownedUsers.push(app.id);
+    const appKey = await prisma.apiKey.create({ data: { userId: app.id, keyHash: crypto.randomBytes(32).toString('hex'), kind: 'manual', domainWhitelist: 'fixture.example.invalid' } });
+    process.env.DRAPIXAI_METERED_API_ENABLED = '1';
+    const reserveApi = async (id = crypto.randomUUID()) => {
+      const result = await reserveTryOnUsage(prisma, app.id, appKey.id, id, 'tryon', at, true);
+      assert.ok(result.ok);
+      return result.ticket;
+    };
+    assert.equal((await reserveTryOnUsage(prisma, app.id, appKey.id, crypto.randomUUID())).ok, false);
+    const failed = await reserveApi();
+    await markUsageDispatched(prisma, failed);
+    await releaseProvenNoResultUsage(prisma, failed, 'ai_terminal_failure');
+    const rejectedApi = await reserveApi();
+    await markUsageDispatched(prisma, rejectedApi);
+    await commitTryOnResultUsage(prisma, rejectedApi, data(rejectedApi, 'rejected'));
+    assert.equal(await prisma.apiUsageBill.count({ where: { userId: app.id } }), 0);
+    console.log('PASS failed and quality-rejected metered API attempts accrue zero rupees and create no bill');
+    const apiSuccess = await reserveApi();
+    await markUsageDispatched(prisma, apiSuccess);
+    const claim = await prisma.apiIdempotencyRecord.create({ data: { userId: app.id, apiKeyId: appKey.id,
+      route: PUBLIC_TRYON_ROUTE, keyHash: crypto.randomBytes(32).toString('hex'), expiresAt: new Date(Date.now() + 60000) } });
+    const finish = (db: PrismaClient) => commitTryOnResultUsage(db, apiSuccess, data(apiSuccess),
+      (tx, result) => completePublicTryOn(tx, claim, result));
+    await Promise.all([finish(prisma), finish(replica), finish(prisma)]);
+    const bill = await prisma.apiUsageBill.findFirstOrThrow({ where: { userId: app.id } });
+    assert.equal(bill.amountMinor, 800);
+    assert.equal(bill.units, 1);
+    assert.equal(bill.issuedAt, null);
+    assert.equal((await prisma.apiIdempotencyRecord.findUniqueOrThrow({ where: { id: claim.id } })).state, 'completed');
+    assert.equal((await reserveTryOnUsage(prisma, app.id, appKey.id, apiSuccess.requestId, 'tryon', at, true)).ok, false);
+    console.log('PASS duplicate metered settlement and reservation produce one result, one receipt and one INR 8 charge');
+    const december = meteredPeriod(new Date('2025-12-31T18:29:59.999Z'));
+    assert.equal(december.periodEnd.toISOString(), '2025-12-31T18:30:00.000Z');
+    assert.deepEqual(meteredPeriod(december.periodEnd).periodStart, december.periodEnd);
+    const old = await prisma.apiUsageBill.create({ data: { ...december, userId: app.id, units: 3, amountMinor: 2400 } });
+    await issueMonthlyApiBills(prisma);
+    await issueMonthlyApiBills(replica);
+    assert.deepEqual((await prisma.apiUsageBill.findUniqueOrThrow({ where: { id: old.id } })).issuedAt, december.periodEnd);
+    assert.equal((await prisma.apiUsageBill.findUniqueOrThrow({ where: { id: bill.id } })).issuedAt, null);
+    assert.equal(await prisma.apiUsageBill.count({ where: { userId: app.id, issuedAt: { not: null } } }), 1);
+    console.log('PASS monthly bill issuance catches up and runs twice with exactly one bill at the India month boundary');
+    delete process.env.DRAPIXAI_METERED_API_ENABLED;
+    for (const [planType, quota] of [['trial', 120], ['growth', 2000], ['pro', 25000]] as const) {
+      const isTrial = planType === 'trial';
+      const trialEnd = new Date(at.getTime() + 10 * 86400000);
       const paidUser = await prisma.user.create({ data: {
         email: `billing-db-quota-${planType}-${marker}@example.invalid`,
         passwordHash: 'synthetic-not-a-login',
         planType,
         subscriptionProvider: 'stripe',
-        subscriptionStatus: 'active',
-        subscriptionCurrentPeriodEndsAt: periodEnd,
+        subscriptionStatus: isTrial ? 'trialing' : 'active',
+        subscriptionCurrentPeriodEndsAt: isTrial ? trialEnd : periodEnd,
+        trialExpiresAt: isTrial ? trialEnd : null,
       } });
       ownedUsers.push(paidUser.id);
       const key = await prisma.apiKey.create({ data: {
@@ -293,13 +341,13 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
         apiKeyId: key.id,
         periodStart: paidPeriod.periodStart,
         periodEnd: paidPeriod.periodEnd,
-        renderCount: 1200,
+        renderCount: isTrial ? 0 : 1200,
       } });
       const reservePaid = () => reserveTryOnUsage(prisma, paidUser.id, key.id, crypto.randomUUID(), 'tryon', at);
-      const aboveOldCap = await reservePaid();
-      assert.ok(aboveOldCap.ok);
-      assert.equal(aboveOldCap.plan.quota, quota);
-      assert.equal(await releaseUndispatchedUsage(prisma, aboveOldCap.ticket), true);
+      const admitted = await reservePaid();
+      assert.ok(admitted.ok);
+      assert.equal(admitted.plan.quota, quota);
+      assert.equal(await releaseUndispatchedUsage(prisma, admitted.ticket), true);
       await prisma.billingUsagePeriod.update({ where: { id: usage.id }, data: { renderCount: quota - 1 } });
       const lastUnit = await reservePaid();
       assert.ok(lastUnit.ok);
@@ -307,7 +355,12 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
       await commitTryOnResultUsage(prisma, lastUnit.ticket, data(lastUnit.ticket));
       assert.equal(await getUserMonthlyUsage(prisma, paidUser.id, at), quota);
       assert.deepEqual(await reservePaid(), { ok: false, reason: 'QUOTA_EXCEEDED' });
-      console.log(`PASS ${planType} admits usage above 1200 and stops at its paid allowance of ${quota}`);
+      if (isTrial) {
+        await prisma.billingUsagePeriod.update({ where: { id: usage.id }, data: { renderCount: 175 } });
+        assert.deepEqual(await reservePaid(), { ok: false, reason: 'QUOTA_EXCEEDED' });
+        assert.equal(await getUserMonthlyUsage(prisma, paidUser.id, at), 175);
+      }
+      console.log(`PASS ${planType} enforces its allowance of ${quota} successful try-ons`);
     }
   } finally {
     await replica.$disconnect();

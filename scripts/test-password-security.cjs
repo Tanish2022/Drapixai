@@ -183,7 +183,7 @@ function accountFixture(user, stale=false) {
     verificationCode:{updateMany:async(args)=>{writes.push({codes:args});return{count:1};}},$transaction:async ops=>Promise.all(ops)};
   const load=loader({express:{Router:()=>router},'@prisma/client':{PrismaClient:class{constructor(){return db;}}},
     '../lib/rate-limit':{createRateLimitMiddleware:()=>()=>{}},'../lib/dashboard-proxy-auth':{requireDashboardProxy:()=>{}},
-    '../lib/api-key-auth':{resolveActiveApiKey:async()=>({userId:10}),applyVerifiedPassword:async(_db,snapshot,passwordHash,advance)=>{
+    '../lib/api-key-auth':{resolveActiveApiKey:async()=>({userId:10,kind:'dashboard'}),applyVerifiedPassword:async(_db,snapshot,passwordHash,advance)=>{
       if(stale)throw Object.assign(Error('synthetic stale proof'),{code:'P2025'});
       writes.push({proof:snapshot.id,advance});current={...current,passwordHash,authVersion:current.authVersion+Number(advance)};return {...current};}},
   });

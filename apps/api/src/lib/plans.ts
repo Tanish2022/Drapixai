@@ -1,6 +1,6 @@
 import publicPlanCatalog from './public-plan-catalog.json';
 
-export const TRIAL_TRYONS = 300;
+export const TRIAL_TRYONS = publicPlanCatalog.trial.quota;
 export const TRIAL_DAYS = 10;
 const ENTERPRISE_DEFAULT_QUOTA = Number(process.env.DRAPIXAI_ENTERPRISE_QUOTA || 100000);
 
@@ -12,6 +12,7 @@ export const getMonthlyPriceMinor = (plan: PublicPlanKey, currency: 'USD' | 'INR
 export type BillingPlanKey = PublicPlanKey | 'pro';
 export type PlanKey =
   | 'trial'
+  | 'api_metered'
   | BillingPlanKey
   | 'enterprise'
   | 'expired'
@@ -47,6 +48,8 @@ export type PlanAccessContext = {
 };
 
 const PLAN_CONFIG: Record<PlanKey, PlanConfig> = {
+  // Dedicated REST entitlement. Generic subscription/SDK callers stay closed.
+  api_metered: { key: 'api_metered', name: 'Pay-as-you-go API', quota: 0, quality: 'standard', active: false },
   trial: {
     key: 'trial',
     name: 'Trial',

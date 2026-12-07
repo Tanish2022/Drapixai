@@ -39,6 +39,7 @@ import {
   upsertCatalogProductsForUser,
 } from '../lib/catalog-matching';
 import { getPlanAccessContext } from '../lib/plans';
+import { meteredEnabled } from '../lib/metered-api';
 import {
   buildProductAccuracyReport,
   getTryOnConfidenceBadge,
@@ -734,7 +735,9 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
 
     const now = new Date();
     const plan = getUserPlanContext(user);
-    if (!plan.active) {
+    const publicApi = Boolean(res.locals.publicTryOnReceipt);
+    const metered = publicApi && user.planType === 'api_metered' && meteredEnabled();
+    if (!metered && !plan.active) {
       cleanupTryOnUploadFiles();
       return res.status(403).json({
         error: 'No active subscription',
@@ -744,9 +747,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
           : 'Please upgrade your plan to continue using DrapixAI'
       });
     }
-    const rendersUsed = await getUserMonthlyUsage(prisma, user.id, now);
-
-    if (rendersUsed >= plan.quota) {
+    if (!metered && await getUserMonthlyUsage(prisma, user.id, now) >= plan.quota) {
       cleanupTryOnUploadFiles();
       return res.status(429).json({ error: 'TRY_ON_LIMIT_EXCEEDED' });
     }
@@ -823,7 +824,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
         cloth_cache_key: garment.cacheKey,
       };
 
-      const admission = await reserveTryOnUsage(prisma, user.id, apiKey.id, requestId, 'tryon');
+      const admission = await reserveTryOnUsage(prisma, user.id, apiKey.id, requestId, 'tryon', now, publicApi);
       if (!admission.ok) return res.status(admission.reason === 'QUOTA_EXCEEDED' ? 429 : 403).json({ error: admission.reason });
       usageTicket = admission.ticket;
       const slot = await acquireTryOnSlot(user.id, aiRequestSignal(req, res));

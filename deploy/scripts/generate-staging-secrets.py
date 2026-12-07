@@ -90,6 +90,7 @@ def main() -> int:
         "DRAPIXAI_ADMIN_PASSWORD": token(32),
         "DRAPIXAI_ADMIN_TOTP_SECRET": base64.b32encode(secrets.token_bytes(20)).decode("ascii"),
         "DRAPIXAI_STOREFRONT_TOKEN_SECRET": token(64),
+        "DRAPIXAI_MERCHANT_MFA_KEY": secrets.token_hex(32),
         "DRAPIXAI_AUDIT_LOG_SECRET": token(64),
         "DRAPIXAI_WEBHOOK_ENCRYPTION_KEY": token(32),
         "DRAPIXAI_METRICS_TOKEN": token(48),

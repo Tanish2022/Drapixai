@@ -757,6 +757,7 @@ for (const purpose of ['admin', 'dashboard']) {
     const payload = { mode: 'login', email: 'fixture@example.test', password: f.config.expectedPassword, mfaCode: '123456' };
     assert.equal((await route.POST(new Request('https://app.example.test/api/session', { method: 'POST', headers: { origin: 'https://app.example.test', 'content-type': 'application/json' }, body: JSON.stringify(payload) }))).status, 200);
     const primary = f.writes.find((cookie) => cookie.name === `__Host-drapixai_${purpose}_session` && cookie.maxAge > 0);
+    assert.equal(JSON.parse(f.calls.find(call => call.url.endsWith('/auth/login')).init.body).mfaCode, payload.mfaCode);
     assert.ok(primary); assert.equal(primary.secure, true); assert.equal(primary.httpOnly, true);
     assert.equal(primary.sameSite, 'strict'); assert.equal(primary.path, '/'); assert.equal(primary.domain, undefined);
     assert.ok(f.writes.some((cookie) => cookie.name === f.legacy && cookie.maxAge === 0));

@@ -145,6 +145,19 @@ async function request(path: string, body?: JsonObject): Promise<JsonObject> {
   }
 }
 
+export async function monthlyBillPaymentLink(id: string, amount: number) {
+  const reference = encodeURIComponent(id);
+  const existing = await request('payment_links?reference_id=' + reference);
+  if (!Array.isArray(existing.payment_links)) throw Error('INVALID_PAYMENT_LINK_LIST');
+  const link = existing.payment_links.length ? object(existing.payment_links[0]) :
+    await request('payment_links', { amount, currency: 'INR', reference_id: id,
+      description: 'DrapixAI monthly API usage', accept_partial: false,
+      notes: { drapixai_bill: id } });
+  if (link.reference_id !== id || link.amount !== amount || link.currency !== 'INR'
+    || link.status !== 'created' || object(link.notes).drapixai_bill !== id) throw Error('BILL_LINK_UNAVAILABLE');
+  return hostedUrl(link.short_url);
+}
+
 export async function verifyRazorpayPlan(offer: RazorpayOffer): Promise<void> {
   const plan = entity(await request('plans/' + providerId(offer.planId, 'plan')), 'plan');
   const item = object(plan.item);

@@ -9,6 +9,7 @@ import WorkspaceHeader from '@/app/components/WorkspaceHeader';
 import { LoadFailure } from '@/app/components/FeedbackMessage';
 import { requestJson, userError, WebsiteError } from '@/app/lib/user-feedback';
 import { RazorpayCheckout, RazorpayManagement } from './RazorpayBilling';
+import MeteredApiBilling from './MeteredApiBilling';
 
 type UsageData = {
   planType: string;
@@ -118,6 +119,11 @@ export default function SubscriptionPage() {
   }
 
   const isQuotaExhausted = usage.quota > 0 && usage.quotaRemaining <= 0;
+  if (usage.planType === 'api_metered') return (
+    <main className={pageClass}><WorkspaceHeader active="subscription" />
+      <div className="mx-auto max-w-5xl px-5 py-10"><h1 className="text-3xl font-bold">API usage and bills</h1><MeteredApiBilling /></div>
+    </main>
+  );
   const isQuotaLow = usage.quotaRemaining > 0 && usage.quotaRemaining <= Math.max(50, Math.ceil(usage.quota * 0.1));
   const renewalStopped = ['non_renewing', 'canceled', 'cancelled', 'expired', 'completed'].includes(usage.subscriptionStatus || '');
 
@@ -140,6 +146,7 @@ export default function SubscriptionPage() {
           </div>
         </div>
 
+        {['none', 'expired', 'canceled'].includes(usage.planType) && <MeteredApiBilling />}
         {billingNotice === 'success' ? (
           <div className={`mb-8 border p-5 ${themePreference === 'light' ? 'border-emerald-200 bg-emerald-50 text-emerald-950' : 'border-emerald-400/30 bg-emerald-500/10 text-emerald-100'}`}>
             Checkout returned. Your plan will update after billing verification confirms the subscription.

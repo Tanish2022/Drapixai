@@ -145,7 +145,7 @@ export default function DocsPage() {
             <div>
               <p className="text-xs font-bold uppercase text-[#31725b]">API usage pricing</p>
               <h2 className="mt-4 font-serif text-4xl text-[#101712]">Successful results consume quota.</h2>
-              <p className="mt-5 max-w-md leading-7 text-[#68736b]">SDK and REST API usage share the same monthly allowance. Quality-gate rejections and idempotent retries do not consume another unit.</p>
+               <p className="mt-5 max-w-md leading-7 text-[#68736b]">Starter and Growth share one allowance across the SDK and REST API. Third-party apps can choose monthly billing at ₹{planCatalog.apiMetered.unitAmountMinor / 100} per successful REST try-on. Quality-gate rejections and duplicate retries are free.</p>
               <Link href="/pricing" className="mt-7 inline-flex items-center gap-2 text-sm font-bold text-[#183f32] hover:text-[#31725b]">
                 Full billing rules <ArrowRight className="h-4 w-4" />
               </Link>

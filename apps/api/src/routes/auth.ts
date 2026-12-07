@@ -6,6 +6,7 @@ import { createRateLimitMiddleware } from '../lib/rate-limit';
 import { issueApiKeyForUser, applyVerifiedPassword } from '../lib/api-key-auth';
 import { resolveActiveApiKey } from '../lib/api-key-auth';
 import { ADMIN_MFA_SCOPE, ADMIN_SESSION_KEY_MAX_AGE_MS, requiresAdminMfa, consumeAdminTotp } from '../lib/admin-mfa';
+import { consumeMerchantFactor } from '../lib/merchant-mfa';
 import { validatePasswordStrength } from '../lib/security';
 import { hashPassword, hashPasswordAfterAuthorization, verifyPassword, isPasswordHashBusy, LOGIN_TIMING_SENTINEL_HASH } from '../lib/password-hash';
 import { isConfiguredSystemAdmin } from '../lib/authorization';
@@ -256,7 +257,10 @@ router.post('/login', authIdentityRateLimit, async (req, res) => {
     }
     // Do any necessary KDF work before consuming a one-use operator TOTP.
     const upgradedHash = verified.needsUpgrade ? await hashPassword(password) : undefined;
-    if (!await consumeAdminTotp(prisma, user, mfaCode)) {
+    const factorValid = requiresAdminMfa(user.email, user.role)
+      ? await consumeAdminTotp(prisma, user, mfaCode)
+      : await consumeMerchantFactor(prisma, user, mfaCode);
+    if (!factorValid) {
       await appendSecurityAudit(prisma, {
         actorUserId: user.id,
         actorRole: user.role,
@@ -363,11 +367,12 @@ router.post('/oauth/google', async (req, res) => {
     }
 
     let apiKeyValue: string | null = null;
+    if (user.merchantMfaEnabled) return res.status(403).json({ error: 'MERCHANT_PASSWORD_MFA_REQUIRED' });
     const termsRequired = !await hasCurrentAccountTerms(prisma, user.id);
     if (issueNewKey) {
-      apiKeyValue = await issueApiKeyForUser(prisma, user.id, termsRequired ? {
+      apiKeyValue = await issueApiKeyForUser(prisma, user.id, { expectedAuthVersion: user.authVersion, ...(termsRequired ? {
         scopes: [TERMS_PENDING_SCOPE], expiresAt: new Date(Date.now() + TERMS_PENDING_MAX_AGE_MS),
-      } : {});
+      } : {}) });
     }
 
     return res.json({ ok: true, userId: user.id, apiKey: apiKeyValue, termsRequired });

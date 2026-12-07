@@ -36,6 +36,10 @@ const handler = NextAuth({
           },
           body: JSON.stringify({ email: user.email, name: user.name, issueNewKey: true })
         });
+        if (res.status === 403) {
+          const failure = await res.json().catch(() => null);
+          if (failure?.error === 'MERCHANT_PASSWORD_MFA_REQUIRED') return '/auth/login?factor=required';
+        }
         if (!res.ok) return false;
         const data = await res.json();
         if (!data.apiKey) return false;

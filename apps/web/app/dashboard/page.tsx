@@ -577,8 +577,9 @@ export default function Dashboard() {
   const hasWarningFreeExamples = (usage.warningFreeTryOnCount || 0) > 0;
   const readyForPreview = hasConfirmedMappings;
   const readyForGoLive = hasVerifiedStore && hasConfirmedMappings && hasCacheReady && hasApprovedTryOnResult && hasWarningFreeExamples;
-  const isQuotaExhausted = usage.quotaRemaining <= 0;
-  const isQuotaLow = !isQuotaExhausted && usage.quotaRemaining <= Math.max(50, Math.ceil(usage.quota * 0.1));
+  const metered = usage.planType === 'api_metered';
+  const isQuotaExhausted = !metered && usage.quotaRemaining <= 0;
+  const isQuotaLow = !metered && !isQuotaExhausted && usage.quotaRemaining <= Math.max(50, Math.ceil(usage.quota * 0.1));
 
   const nextBestAction = isQuotaExhausted
     ? 'Your plan has reached its try-on limit. Upgrade volume or contact sales before continuing previews or storefront rollout.'
@@ -960,18 +961,20 @@ export default function Dashboard() {
           <div className={subtleCardClass}>
             <p className={`text-sm ${mutedTextClass}`}>Renders Used</p>
             <p className={`text-2xl font-bold ${strongTextClass}`}>
-              {usage.rendersUsed} <span className={`text-sm ${mutedTextClass}`}>/ {usage.quota}</span>
+              {usage.rendersUsed} {!metered && <span className={`text-sm ${mutedTextClass}`}>/ {usage.quota}</span>}
             </p>
           </div>
           <div className={subtleCardClass}>
+            {metered ? <Link className="underline" href="/subscription#metered-api">View monthly API usage and bills</Link> : <>
             <p className={`text-sm ${mutedTextClass}`}>Quota Remaining</p>
             <p className={`text-2xl font-bold ${isQuotaExhausted ? (themePreference === 'light' ? 'text-rose-700' : 'text-rose-300') : strongTextClass}`}>{usage.quotaRemaining}</p>
             {(usage.quotaReserved || 0) > 0 && <p className={`mt-2 text-xs ${mutedTextClass}`}>{usage.quotaReserved} try-on(s) are in progress or awaiting confirmation. They are not yet counted as completed usage. Contact support if they remain pending.</p>}
             <p className={`text-xs mt-2 ${isQuotaExhausted ? (themePreference === 'light' ? 'text-rose-700' : 'text-rose-300') : isQuotaLow ? (themePreference === 'light' ? 'text-amber-700' : 'text-amber-300') : mutedTextClass}`}>
               {isQuotaExhausted ? 'Upgrade required before more try-ons can run' : isQuotaLow ? 'Plan is close to its limit' : 'Current period remaining'}
-            </p>
+            </p></>}
           </div>
           <div className={subtleCardClass}>
+            {metered ? <><p>Monthly billing date</p><strong>1st · India time</strong></> : <>
             <p className={`text-sm ${mutedTextClass}`}>{usage.planType === 'trial' ? 'Trial Days Left' : 'Days Until Renewal'}</p>
             <p className={`text-2xl font-bold ${strongTextClass}`}>
               {usage.planType === 'trial'
@@ -985,7 +988,7 @@ export default function Dashboard() {
                       )
                     )
                   : '--'}
-            </p>
+            </p></>}
           </div>
         </div>
 
@@ -1014,12 +1017,13 @@ export default function Dashboard() {
     });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok || !data?.apiKey) {
+                  if (data?.error === 'MFA_REQUIRED_OR_INVALID') { window.location.assign('/settings#server-key'); return; }
                   setToast('Unable to create the storefront key right now.', 'error');
                   return;
                 }
                 setStorefrontApiKey(data.apiKey);
                 setStorefrontKeyExists(true);
-                setToast(storefrontKeyExists ? 'Storefront key rotated. Update the installed widget with this new key.' : 'Storefront key created. Copy it now.');
+                setToast('Copy the new key to your server’s secret settings.');
               })}
               disabled={actionBusy}
               className={actionClass}

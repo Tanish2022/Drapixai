@@ -2,8 +2,12 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import { prisma } from '../lib/prisma';
 import { createRateLimitMiddleware } from '../lib/rate-limit';
-import { resolveActiveApiKey, applyVerifiedPassword } from '../lib/api-key-auth';
+import { resolveActiveApiKey, applyVerifiedPassword, passwordCredentialWhere } from '../lib/api-key-auth';
 import { requireDashboardProxy } from '../lib/dashboard-proxy-auth';
+import { requiresAdminMfa } from '../lib/admin-mfa';
+import { beginMerchantMfa, confirmMerchantSetup, consumeMerchantFactor, merchantMfaConfigured } from '../lib/merchant-mfa';
+import { appendSecurityAuditInTransaction } from '../lib/audit-log';
+import { runDatabaseTransaction } from '../lib/database-transaction';
 import { parseCatalogFeed } from '../lib/catalog-feed';
 import { upsertCatalogProductsForUser } from '../lib/catalog-matching';
 import { normalizePublicDomain, safeFetchText } from '../lib/remote-fetch';
@@ -64,9 +68,9 @@ const normalizeCatalogSyncFailure = (error: unknown) => {
 router.use(accountRateLimit);
 router.use(requireDashboardProxy);
 
-const resolveUser = async (authorizationHeader: string | undefined) => {
+const resolveUser = async (authorizationHeader: string | undefined, dashboardOnly = true) => {
   const activeKey = await resolveActiveApiKey(prisma, authorizationHeader);
-  if (!activeKey) {
+  if (!activeKey || (dashboardOnly && activeKey.kind !== 'dashboard')) {
     return null;
   }
 
@@ -81,8 +85,48 @@ const resolveUser = async (authorizationHeader: string | undefined) => {
   return { activeKey, user };
 };
 
+router.use('/security', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+router.get('/security', async (req, res) => {
+  const auth = await resolveUser(req.headers.authorization);
+  if (!auth) return res.status(401).json({ error: 'DASHBOARD_KEY_REQUIRED' });
+  const manualKey = await prisma.apiKey.findFirst({ where: { userId: auth.user.id, kind: 'manual', isActive: true,
+    revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+    orderBy: { createdAt: 'desc' }, select: { createdAt: true, lastUsedAt: true, expiresAt: true } });
+  res.json({ enabled: auth.user.merchantMfaEnabled, available: merchantMfaConfigured(),
+    operator: requiresAdminMfa(auth.user.email, auth.user.role), manualKey });
+});
+
+router.post('/security/authenticator/:action', async (req, res) => {
+  const auth = await resolveUser(req.headers.authorization);
+  if (!auth) return res.status(401).json({ error: 'DASHBOARD_KEY_REQUIRED' });
+  const { user } = auth;
+  if (requiresAdminMfa(user.email, user.role)) return res.status(403).json({ error: 'OPERATOR_MFA_MANAGED_SEPARATELY' });
+  const action = req.params.action;
+  if (!['setup','confirm','disable'].includes(action)) return res.sendStatus(404);
+  if (user.merchantMfaEnabled !== (action === 'disable')) return res.status(409).json({ error: 'MFA_STATE_CHANGED' });
+  if (action !== 'disable' && !merchantMfaConfigured()) return res.status(503).json({ error: 'MERCHANT_MFA_UNAVAILABLE' });
+  if (!(await verifyPassword(req.body?.password, user.passwordHash)).matches) return res.status(403).json({ error: 'CURRENT_PASSWORD_INCORRECT' });
+  if (action === 'setup') return res.json(beginMerchantMfa(user));
+  const factor = action === 'confirm' ? confirmMerchantSetup(user, req.body?.ticket, req.body?.code) : null;
+  if (action === 'confirm' && !factor) return res.status(403).json({ error: 'MFA_REQUIRED_OR_INVALID' });
+  const changed = await runDatabaseTransaction(prisma, async db => {
+    if (!factor && !await consumeMerchantFactor(db, user, req.body?.code)) return false;
+    await db.user.update({ where: { ...passwordCredentialWhere(user), merchantMfaEnabled: user.merchantMfaEnabled },
+      data: { merchantMfaEnabled: Boolean(factor), authVersion: { increment: 1 } } });
+    if (factor) await db.merchantAuthenticator.create({ data: { userId: user.id, ...factor } });
+    else await db.merchantAuthenticator.delete({ where: { userId: user.id } });
+    await db.apiKey.updateMany({ where: { userId: user.id, kind: 'dashboard', isActive: true },
+      data: { isActive: false, revokedAt: new Date() } });
+    await appendSecurityAuditInTransaction(db, { actorUserId: user.id, actorRole: user.role,
+      action: factor ? 'auth.merchant_mfa.enabled' : 'auth.merchant_mfa.disabled', ip: req.ip });
+    return true;
+  });
+  if (!changed) return res.status(403).json({ error: 'MFA_REQUIRED_OR_INVALID' });
+  return res.json({ enabled: Boolean(factor), signInRequired: true });
+});
+
 router.get('/profile', async (req, res) => {
-  const resolved = await resolveUser(req.headers.authorization);
+  const resolved = await resolveUser(req.headers.authorization, false);
   if (!resolved) {
     return res.status(401).json({ error: 'INVALID_API_KEY' });
   }

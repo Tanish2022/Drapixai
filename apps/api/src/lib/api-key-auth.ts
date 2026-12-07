@@ -95,6 +95,7 @@ export const issueApiKeyForUser = async (
     expiresAt?: Date | null;
     scopes?: string[];
     passwordProof?: { snapshot: PasswordCredentialSnapshot; upgradedHash?: string };
+    expectedAuthVersion?: number;
   } = {},
 ) => {
   const kind = options.kind || 'dashboard';
@@ -108,6 +109,10 @@ export const issueApiKeyForUser = async (
   const keyHash = hashApiKey(apiKey);
 
   const operations: Prisma.PrismaPromise<unknown>[] = [];
+  if (options.expectedAuthVersion !== undefined) {
+    operations.push(prisma.user.update({ where: { id: userId, authVersion: options.expectedAuthVersion },
+      data: { authVersion: { increment: 0 } } }));
+  }
   if (options.passwordProof) {
     if (options.passwordProof.snapshot.id !== userId) throw new Error('PASSWORD_PROOF_USER_MISMATCH');
     // The conditional user update locks the same row as credential resets. It

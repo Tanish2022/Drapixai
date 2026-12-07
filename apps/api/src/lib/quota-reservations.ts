@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient, TryOnResult } from '@prisma/client';
 import { getPlanAccessContext } from './plans';
+import { accrueMeteredResult, meteredEnabled, meteredPeriod, meteredRate } from './metered-api';
 import { getUsagePeriodBounds, incrementUsageInTransaction, lockAccountUsage } from './usage';
 import { runDatabaseTransaction } from './database-transaction';
 import { appendSecurityAuditInTransaction } from './audit-log';
@@ -10,7 +11,7 @@ export type QuotaTicket = {
 
 export const reserveTryOnUsage = async (
   prisma: PrismaClient, userId: number, apiKeyId: number, requestId: string,
-  kind: QuotaTicket['kind'] = 'tryon', at = new Date(),
+  kind: QuotaTicket['kind'] = 'tryon', at = new Date(), publicApi = false,
 ) => {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(requestId)
     || !['tryon', 'legacy_render'].includes(kind) || !Number.isFinite(at.getTime())) {
@@ -25,32 +26,35 @@ export const reserveTryOnUsage = async (
     if (!key) return { ok: false as const, reason: 'API_KEY_INACTIVE' as const };
     const user = key.user;
     const plan = getPlanAccessContext({ ...user, at });
-    if (!plan.active || !Number.isSafeInteger(plan.quota) || plan.quota <= 0) {
+    const metered = publicApi && kind === 'tryon' && key.kind === 'manual'
+      && user.planType === 'api_metered' && meteredEnabled();
+    if (!metered && (!plan.active || !Number.isSafeInteger(plan.quota) || plan.quota <= 0)) {
       return { ok: false as const, reason: 'PLAN_INACTIVE' as const };
     }
     if (await transaction.usageReservation.findUnique({ where: { requestId } })) {
       return { ok: false as const, reason: 'REQUEST_ALREADY_RESERVED' as const };
     }
-    const period = getUsagePeriodBounds(user, at);
+    const period = metered ? meteredPeriod(at) : getUsagePeriodBounds(user, at);
     if (period.periodEnd <= period.periodStart) throw new Error('QUOTA_PERIOD_INVALID');
-    const used = await transaction.billingUsagePeriod.aggregate({
-      where: { periodStart: period.periodStart, periodEnd: period.periodEnd, apiKey: { userId } },
-      _sum: { renderCount: true },
-    });
-    // Reserved work never expires merely with time: the remote worker may still
-    // be running after an API failure. Only terminal evidence may settle it.
-    const held = await transaction.usageReservation.count({
-      where: { userId, periodStart: period.periodStart, periodEnd: period.periodEnd, status: 'reserved' },
-    });
-    if ((used._sum.renderCount || 0) + held >= plan.quota) {
-      return { ok: false as const, reason: 'QUOTA_EXCEEDED' as const };
+    if (!metered) {
+      const used = await transaction.billingUsagePeriod.aggregate({
+        where: { periodStart: period.periodStart, periodEnd: period.periodEnd, apiKey: { userId } },
+        _sum: { renderCount: true },
+      });
+      // A remote worker may still be running. Only terminal evidence releases a hold.
+      const held = await transaction.usageReservation.count({
+        where: { userId, periodStart: period.periodStart, periodEnd: period.periodEnd, status: 'reserved', meteredUnitMinor: null },
+      });
+      if ((used._sum.renderCount || 0) + held >= plan.quota) return { ok: false as const, reason: 'QUOTA_EXCEEDED' as const };
     }
     const reservation = await transaction.usageReservation.create({ data: {
-      requestId, userId, apiKeyId, kind, quota: plan.quota, admittedAt: at,
+      requestId, userId, apiKeyId, kind, quota: metered ? null : plan.quota, admittedAt: at,
+      meteredUnitMinor: metered ? meteredRate : null,
       periodStart: period.periodStart, periodEnd: period.periodEnd,
     } });
     const ticket: QuotaTicket = { id: reservation.id, userId, apiKeyId, requestId, kind };
-    await auditReservation(transaction, ticket, 'billing.quota_reserved', { quota: plan.quota });
+    await auditReservation(transaction, ticket, 'billing.quota_reserved',
+      metered ? { unitAmountMinor: meteredRate, currency: 'INR' } : { quota: plan.quota });
     return { ok: true as const, ticket, plan };
   });
 };
@@ -129,9 +133,15 @@ export const commitTryOnResultUsage = async (
     if (reservation.status !== 'reserved' || !reservation.dispatchedAt) throw new Error('QUOTA_RESULT_STATE_INVALID');
     const result = await transaction.tryOnResult.create({ data });
     const billable = data.status === 'generated';
-    if (billable) await incrementUsageInTransaction(transaction, ticket.apiKeyId, reservation.admittedAt, reservation);
+    let billId: string | null = null;
+    if (billable) {
+      if (reservation.meteredUnitMinor !== null) {
+        billId = await accrueMeteredResult(transaction, ticket.userId, reservation.meteredUnitMinor);
+      }
+      await incrementUsageInTransaction(transaction, ticket.apiKeyId, reservation.admittedAt, billId ? null : reservation);
+    }
     await transaction.usageReservation.update({ where: { id: ticket.id }, data: {
-      status: billable ? 'committed' : 'released', settledAt: new Date(), tryOnResultId: result.id,
+      status: billable ? 'committed' : 'released', settledAt: new Date(), tryOnResultId: result.id, billId,
     } });
     await auditReservation(transaction, ticket, billable ? 'billing.quota_committed' : 'billing.quota_released', {
       tryOnResultId: result.id, reason: billable ? 'generated' : 'quality_rejected',

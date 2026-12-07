@@ -5,8 +5,6 @@ import { Check, Mail } from 'lucide-react';
 import MarketingFooter from '../components/MarketingFooter';
 import MarketingNav from '../components/MarketingNav';
 
-const TRIAL_TRYONS = 300;
-
 const paidPlans = [
   {
     name: 'Starter',
@@ -33,7 +31,7 @@ export default function PricingPage() {
             <div className="px-5 py-16 sm:px-8 lg:border-r lg:border-black/10 lg:px-12 lg:py-24">
               <p className="text-xs font-bold uppercase text-[#2b654f]">Pricing</p>
               <h1 className="mt-5 max-w-4xl font-serif text-5xl font-normal leading-[1.02] sm:text-6xl lg:text-7xl">Try DrapixAI on your own products.</h1>
-              <p className="mt-7 max-w-2xl text-lg leading-8 text-[#59645c]">Compare previews with garments from your catalog during the 10-day paid trial. After the trial, your selected plan renews monthly in your billing currency unless you cancel.</p>
+              <p className="mt-7 max-w-2xl text-lg leading-8 text-[#59645c]">Choose a monthly storefront plan or pay per successful try-on in your app. Starter and Growth offer a 10-day paid trial before monthly renewal.</p>
             </div>
             <div id="paid-trial" className="scroll-mt-24 flex flex-col justify-between border-t border-black/10 bg-[#b8d8c7] px-5 py-10 sm:px-8 lg:border-t-0 lg:px-12 lg:py-16">
               <p className="text-sm font-bold uppercase text-[#1e5b44]">10-day paid trial</p>
@@ -80,6 +78,12 @@ export default function PricingPage() {
               ))}
             </div>
 
+            <article id="pay-as-you-go-api" className="mt-6 border border-black/15 bg-white p-6 sm:p-8">
+              <h3 className="text-2xl font-bold">Pay-as-you-go API</h3>
+              <p className="mt-2 text-2xl font-bold text-[#183f32]">₹{planCatalog.apiMetered.unitAmountMinor / 100} per successful try-on</p>
+              <p className="mt-3 max-w-3xl leading-7">For third-party apps using approved upper-body garments. No subscription or prepaid pack required. Your bill is issued on the 1st of each month (India time) for the previous month’s successful results. Zero usage costs ₹0.</p>
+              <Link href="/subscription#metered-api" className="mt-3 inline-flex min-h-11 items-center font-semibold underline">View API billing</Link>
+            </article>
             <div className="mt-12 border-y border-black/15">
               <div className="grid lg:grid-cols-[0.8fr_1.2fr]">
                 <div className="border-b border-black/10 py-8 lg:border-b-0 lg:border-r lg:pr-10">
@@ -128,7 +132,7 @@ export default function PricingPage() {
         <section className="bg-[#eef2ec] py-16 lg:py-20">
           <div className="mx-auto grid max-w-[1440px] gap-px border border-black/10 bg-black/10 sm:grid-cols-3">
             {[
-              ['Trial allowance', `Validate quality with ${TRIAL_TRYONS} try-ons before monthly usage begins.`],
+              ['Trial allowance', `Up to ${planCatalog.trial.quota} successful try-ons during the 10-day trial, shared across your storefront and API.`],
               ['One quality mode', 'Starter and Growth both use Standard quality.'],
               ['Monthly renewal', 'Cancel before the trial ends to avoid the first monthly charge.'],
             ].map(([title, body]) => (

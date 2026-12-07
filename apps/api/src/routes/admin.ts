@@ -7,7 +7,8 @@ import { sendGarmentApprovalEmail } from '../services/emailer';
 import { createStorageClient, getStorageSummary } from '../lib/storage';
 import { resolveActiveApiKey } from '../lib/api-key-auth';
 import { createRateLimitMiddleware } from '../lib/rate-limit';
-import { formatPlanLabel, getPlanAccessContext } from '../lib/plans';
+import { formatPlanLabel } from '../lib/plans';
+import { getAccountAccessContext } from '../lib/metered-api';
 import { buildProductAccuracyReport, getTryOnConfidenceBadge, normalizeWarnings } from '../lib/tryon-quality';
 import { formatLogError, readLocalUploadFile } from '../lib/security';
 import { withOperationTimeout } from '../lib/operation-timeout';
@@ -129,11 +130,12 @@ router.post('/customers/lookup', async (req, res) => {
     metadata: { found: Boolean(merchant) },
   });
   if (!merchant) return res.status(404).json({ error: 'CUSTOMER_NOT_FOUND' });
-  const plan = getPlanAccessContext(merchant);
+  const plan = getAccountAccessContext(merchant);
   return res.json({
     customerId: merchant.customerId, companyName: merchant.companyName,
     email: merchant.email, mobileNumber: merchant.mobileNumber,
-    planName: plan.planName, active: plan.active, subscriptionStatus: merchant.subscriptionStatus,
+    planName: plan.planName, active: plan.active,
+    subscriptionStatus: merchant.subscriptionStatus,
     validUntil: plan.normalizedPlan === 'trial' ? merchant.trialExpiresAt : merchant.subscriptionCurrentPeriodEndsAt,
   });
 });

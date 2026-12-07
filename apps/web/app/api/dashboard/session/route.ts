@@ -92,7 +92,8 @@ async function startPasswordSession(body: Record<string, unknown>, mode: 'login'
     ? await postCredentials('/auth/register', {
         email, password, companyName, selectedPlan, mobileNumber, otp, termsAcceptance,
       })
-    : await postCredentials('/auth/login', { email, password, issueNewKey: true });
+    : await postCredentials('/auth/login', { email, password, issueNewKey: true,
+        ...(typeof body.mfaCode === 'string' ? { mfaCode: body.mfaCode } : {}) });
   if (!authResponse) return signInUnavailableResponse();
 
   const authPayload = (await authResponse.json().catch(() => null)) as { apiKey?: string; error?: string; termsRequired?: boolean } | null;

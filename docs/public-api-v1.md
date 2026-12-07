@@ -1,5 +1,9 @@
 # DrapixAI Public API v1
 
+Merchants can enable an authenticator app in **Settings → Two-factor authentication**. Save the six recovery codes in a password manager. Each recovery code works once. After enrollment, sign in with your DrapixAI password and a fresh authenticator or recovery code. Changing the authenticator signs out existing dashboard sessions.
+
+In **Settings → Server API key**, create, rotate or revoke the server credential. When two-factor authentication is enabled these actions require a fresh code. Store the key in the integrating server’s secret store. Give the browser only the scoped shopper token. Revoking or rotating the server key also invalidates its outstanding public API access tokens.
+
 The public REST API and storefront SDK use the same Standard stock FASHN v1.5 try-on handler. API versioning changes the integration contract, not the generation model, preprocessing, garment cache, or quality gate.
 
 ## Security boundary
@@ -57,13 +61,14 @@ Successful responses contain PNG bytes and the same `x-drapixai-*` quality and l
 
 The storefront SDK and REST API share one account quota for each subscription billing period. All public plans use the same Standard generation pipeline.
 
-All new customers will need a recurring card mandate or, for eligible INR payments, UPI AutoPay. The one-time trial invoice is ₹1 or US$1 for 10 days. The selected monthly plan renews after day 10 unless canceled before renewal. Live enrollment is closed. Eligible merchants can review the Razorpay Test Mode offer under **Subscription** in a configured billing sandbox.
+Starter and Growth require a recurring card mandate or, for eligible INR payments, UPI AutoPay. The one-time trial invoice is ₹1 or US$1 for 10 days. The selected monthly plan renews after day 10 unless canceled before renewal. Live enrollment is closed. Eligible merchants can review the Razorpay Test Mode offer under **Subscription** in a configured billing sandbox.
 
 | Plan | Price | Included successful try-ons |
 | --- | --- | ---: |
-| Trial | ₹1 or US$1 for 10 days | 300 |
+| Trial | ₹1 or US$1 for 10 days | 120 |
 | Starter | ₹2,999 or US$39 per month | 500 |
-| Growth | ₹14,999 or US$199 per month | 5,000 |
+| Growth | ₹5,999 or US$79 per month | 2,000 |
+| Pay-as-you-go API | ₹8 per successful REST try-on, billed monthly in INR | Metered, no subscription or base fee |
 | Enterprise | Custom | By agreement |
 
 One unit is consumed only when `POST /v1/tryons` produces its first successful, publishable HTTP 200 result. The following do not consume another unit:
@@ -74,6 +79,14 @@ One unit is consumed only when `POST /v1/tryons` produces its first successful, 
 - token exchange, usage reads, webhook operations, and OpenAPI access
 
 Starter and Growth cover approved upper-body garments. Both use a hard quota aligned to the subscription billing period, with no automatic overage billing at launch. Trial access requires a recorded expiry. When quota is exhausted, try-on creation returns HTTP 429. Use `GET /v1/usage` to read current usage, quota, remaining capacity, `period_start`, and `period_end`.
+
+### Monthly billing for third-party apps
+
+An eligible verified account opts in under **Subscription → Pay-as-you-go API billing**. API keys belonging to that account share one bill. Each first publishable result adds 800 paise to the month in which the result settles. Failed and quality-rejected requests cost ₹0. Calls authenticated through the storefront cannot spend on this plan.
+
+The billing period starts at midnight on the 1st in Asia/Kolkata. The merchant dashboard shows current usage, the running INR total and issued bills with the customer ID and a unique bill number. Zero usage generates no bill. A bill can be paid individually in a configured Razorpay sandbox. There is no recurring debit. For example, 125 successful results cost ₹1,000.
+
+For metered accounts, `GET /v1/usage` returns `billing_mode: "monthly_metered"`, `currency: "INR"`, `unit_amount_minor: 800`, and `accrued_amount_minor`. The `quota` and `remaining` fields are null. Duplicate requests use the existing 24-hour idempotency policy below.
 
 ## Idempotency
 

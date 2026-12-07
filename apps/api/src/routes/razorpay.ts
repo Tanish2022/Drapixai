@@ -9,7 +9,7 @@ import { runDatabaseTransaction } from '../lib/database-transaction';
 import { getPlanAccessContext, normalizeSelectedPlan, TRIAL_DAYS } from '../lib/plans';
 import {
   cancelRazorpaySubscription, createRazorpaySubscription, fetchRazorpayInvoice, fetchRazorpaySubscription,
-  getRazorpayAccountId, getRazorpayOffers, isRazorpayBillingEnabled, verifyRazorpayPlan,
+  fetchRazorpayPayment, getRazorpayAccountId, getRazorpayOffers, isRazorpayBillingEnabled, verifyRazorpayPlan,
   verifyRazorpayWebhook, type RazorpaySubscription,
 } from '../lib/razorpay';
 import { getRazorpayEvidence, matchesRazorpayAgreement, type RazorpayEvidence } from '../lib/razorpay-evidence';
@@ -140,20 +140,20 @@ function effectiveState(user: User, attempt: BillingCheckoutAttempt, sub: Razorp
   const ended = terminal.has(sub.status);
   const mandate = sub.payment_method === 'card' || (sub.payment_method === 'upi' && attempt.currency === 'INR');
   const eligible = (mandate && (sub.status === 'authenticated' || sub.status === 'active')) || (ended && user.subscriptionId === sub.id);
-  if (eligible && sub.customer_id) {
-    if ((attempt.trialInvoiceId || evidence.trial) && evidence.renewal && sub.paid_count > 0) {
-      return {
-        ...base, planType: attempt.plan, subscriptionStatus: ended ? 'non_renewing' : 'active',
-        subscriptionCurrentPeriodStartsAt: evidence.renewal.start, subscriptionCurrentPeriodEndsAt: evidence.renewal.end
-      };
-    }
-    if (evidence.trial && attempt.recurringStartAt! > new Date()) {
-      return {
-        ...base, planType: 'trial', subscriptionStatus: ended ? 'non_renewing' : 'trialing',
-        trialExpiresAt: attempt.recurringStartAt, subscriptionCurrentPeriodStartsAt: evidence.trial.paidAt,
-        subscriptionCurrentPeriodEndsAt: attempt.recurringStartAt
-      };
-    }
+  if (eligible && sub.customer_id && (attempt.trialInvoiceId || evidence.trial) && evidence.renewal && sub.paid_count > 0) {
+    return {
+      ...base, planType: attempt.plan, subscriptionStatus: ended ? 'non_renewing' : 'active',
+      subscriptionCurrentPeriodStartsAt: evidence.renewal.start, subscriptionCurrentPeriodEndsAt: evidence.renewal.end
+    };
+  }
+  // A capture can arrive after a cancellation, before the first entitlement binds the user.
+  const canceledBoundMandate = sub.status === 'cancelled' && mandate && attempt.providerSessionId === sub.id;
+  if ((eligible || canceledBoundMandate) && sub.customer_id && evidence.trial && attempt.recurringStartAt! > new Date()) {
+    return {
+      ...base, planType: 'trial', subscriptionStatus: ended ? 'non_renewing' : 'trialing',
+      trialExpiresAt: attempt.recurringStartAt, subscriptionCurrentPeriodStartsAt: evidence.trial.paidAt,
+      subscriptionCurrentPeriodEndsAt: attempt.recurringStartAt
+    };
   }
   return {
     ...base, planType: 'none', subscriptionStatus: ended ? 'canceled' : 'pending',
@@ -328,6 +328,39 @@ razorpayWebhookRouter.post('/', async (req, res) => {
   };
   try {
     if (await duplicate()) return;
+    if (receipt.type === 'payment_link.paid' && body.payload?.payment_link?.entity?.notes?.drapixai_bill) {
+      const link = body.payload.payment_link.entity;
+      const bill = await prisma.apiUsageBill.findUniqueOrThrow({ where: { id: link.notes.drapixai_bill } });
+      const payment = await fetchRazorpayPayment(body.payload.payment.entity.id);
+      if (!bill.issuedAt || link.reference_id !== bill.id || link.status !== 'paid' || link.currency !== 'INR'
+        || link.amount_paid !== bill.amountMinor || link.amount !== bill.amountMinor
+        || !payment.captured || payment.currency !== 'INR' || payment.amount !== bill.amountMinor) {
+        throw Error('METERED_PAYMENT_MISMATCH');
+      }
+      await runDatabaseTransaction(prisma, async db => {
+        const updated = await db.apiUsageBill.updateMany({ where: { id: bill.id, paymentId: null },
+          data: { paidAt: receipt.createdAt, paymentId: payment.id, refundedMinor: payment.amount_refunded } });
+        if (!updated.count && (await db.apiUsageBill.findUniqueOrThrow({ where: { id: bill.id } })).paymentId !== payment.id) {
+          throw Error('METERED_PAYMENT_CONFLICT');
+        }
+        await recordReceipt(db, receipt, 'metered_payment', bill.userId);
+      });
+      return res.json({ received: true });
+    }
+    if (receipt.type === 'refund.processed') {
+      const paymentId = body.payload?.refund?.entity?.payment_id;
+      const bill = safeId(paymentId, 'pay_') && await prisma.apiUsageBill.findUnique({ where: { paymentId } });
+      if (bill) {
+        const payment = await fetchRazorpayPayment(paymentId);
+        if (payment.currency !== 'INR' || payment.amount !== bill.amountMinor) throw Error('METERED_REFUND_MISMATCH');
+        await runDatabaseTransaction(prisma, async db => {
+          await db.apiUsageBill.updateMany({ where: { id: bill.id, refundedMinor: { lt: payment.amount_refunded } },
+            data: { refundedMinor: payment.amount_refunded } });
+          await recordReceipt(db, receipt, 'metered_refund', bill.userId);
+        });
+        return res.json({ received: true });
+      }
+    }
     let subId: unknown;
     let attempt: BillingCheckoutAttempt | null = null;
     if (subscriptionEvents.has(receipt.type)) {

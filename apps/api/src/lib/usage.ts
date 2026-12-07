@@ -1,6 +1,7 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { normalizeRecordedBillingPlan, TRIAL_DAYS } from './plans';
 import { DatabaseLockBusy, runDatabaseTransaction } from './database-transaction';
+import { meteredPeriod } from './metered-api';
 
 const utcMonth = (at: Date) => ({
   month: at.getUTCMonth() + 1,
@@ -96,6 +97,12 @@ export const getUserQuotaUsage = async (prisma: PrismaClient, userId: number, at
     await lockAccountUsage(transaction, userId);
     const user = await transaction.user.findUnique({ where: { id: userId } });
     if (!user) return { used: 0, reserved: 0, period: null };
+    if (user.planType === 'api_metered') {
+      const period = { ...meteredPeriod(at), source: 'api_metered' as const };
+      const bill = await transaction.apiUsageBill.findUnique({ where: { userId_periodStart: { userId, periodStart: period.periodStart } } });
+      const reserved = await transaction.usageReservation.count({ where: { userId, status: 'reserved', meteredUnitMinor: { not: null } } });
+      return { used: bill?.units ?? 0, reserved, period };
+    }
     const period = getUsagePeriodBounds(user, at);
     const completed = await transaction.billingUsagePeriod.aggregate({
       where: { periodStart: period.periodStart, periodEnd: period.periodEnd, apiKey: { userId } },
@@ -167,7 +174,7 @@ export const incrementUsageInTransaction = async (
   transaction: Prisma.TransactionClient,
   apiKeyId: number,
   at: Date,
-  billingPeriod: { periodStart: Date; periodEnd: Date },
+  billingPeriod: { periodStart: Date; periodEnd: Date } | null,
 ) => {
   const period = utcMonth(at);
   const date = utcDay(at);
@@ -181,6 +188,7 @@ export const incrementUsageInTransaction = async (
     update: { count: { increment: 1 } },
     create: { apiKeyId, date, count: 1 },
   });
+  if (!billingPeriod) return;
   await transaction.billingUsagePeriod.upsert({
     where: {
       apiKeyId_periodStart_periodEnd: {

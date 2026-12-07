@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import MerchantAuthenticator from './MerchantAuthenticator';
 import FeedbackMessage, { LoadFailure, useFeedback } from '@/app/components/FeedbackMessage';
 import { getApiErrorMessage, requestJson, userError, WebsiteError, timedFetch as fetch, copyText } from '@/app/lib/user-feedback';
 import { useEffect, useMemo, useState } from 'react';
@@ -73,6 +74,7 @@ export default function SettingsPage() {
   const [apiKey, setApiKey] = useState('');
   const [storefrontApiKey, setStorefrontApiKey] = useState('');
   const [storefrontKeyExists, setStorefrontKeyExists] = useState(false);
+  const [keyFactor, setKeyFactor] = useState('');
   const [usage, setUsage] = useState<UsageData | null>(null);
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
@@ -260,22 +262,24 @@ export default function SettingsPage() {
     router.replace('/auth/login?next=/settings');
   };
 
-  const handleRotateApiKey = async () => {
+  const manageApiKey = async (action: 'rotate' | 'revoke') => {
     if (!apiKey) return;
-    const response = await fetch(dashboardApiPath('analytics/api-key/rotate'), {
-      method: 'POST',
+    if (storefrontKeyExists && !window.confirm('This disables the current server key and its API access tokens. Continue?')) return;
+    const response = await fetch(dashboardApiPath('analytics/api-key/' + action), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mfaCode: keyFactor }),
     }).catch(() => null);
 
-    const payload = (await response?.json().catch(() => null)) as { apiKey?: string } | null;
+    const payload = (await response?.json().catch(() => null)) as { apiKey?: string; error?: string } | null;
     const nextApiKey = payload?.apiKey?.trim() || '';
-    if (!response?.ok || !nextApiKey) {
-      setToast('Unable to rotate the API key right now.', 'error');
+    if (!response?.ok || (action === 'rotate' && !nextApiKey)) {
+      setToast(getApiErrorMessage(payload, 'Unable to update the server key right now.', response?.status), 'error');
       return;
     }
 
+    setKeyFactor('');
     setStorefrontApiKey(nextApiKey);
-    setStorefrontKeyExists(true);
-    setToast(storefrontKeyExists ? 'Storefront key rotated. Update your installed widget.' : 'Storefront key created. Copy it now.');
+    setStorefrontKeyExists(action === 'rotate');
+    setToast(action === 'revoke' ? 'Server key revoked.' : 'Copy the new key into your server’s secret settings.');
   };
 
   const handleSaveStoreConnection = async () => {
@@ -659,6 +663,7 @@ export default function SettingsPage() {
           </div>
         </div>
 
+        <MerchantAuthenticator email={profile.email} />
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr] gap-6 mb-8">
           <div className={cardClass}>
             <div className="flex items-center gap-3 mb-4">
@@ -879,11 +884,15 @@ export default function SettingsPage() {
               </p>
             </div>
             <div className={`${panelClass} mt-4`}>
-              <p className={`text-sm mb-2 ${mutedTextClass}`}>Domain-bound storefront key</p>
+              <p id="server-key" className={`text-sm mb-2 ${mutedTextClass}`}>Server API key</p>
               <p className={`font-mono text-sm break-all ${strongTextClass}`}>
                 {storefrontApiKey || (storefrontKeyExists ? 'Active storefront key hidden' : 'No storefront key created')}
               </p>
               <p className={`text-xs mt-2 ${mutedTextClass}`}>Dashboard sign-ins do not rotate this key. New key secrets are shown only once.</p>
+              <label className="mt-3 block text-sm">Authenticator or recovery code (if enabled)
+                <input className="mt-1 block rounded border bg-transparent p-2" autoComplete="one-time-code" spellCheck={false}
+                  maxLength={48} value={keyFactor} onChange={e => setKeyFactor(e.target.value)} />
+              </label>
             </div>
             <div className="flex flex-wrap gap-3 mt-4">
               <button
@@ -897,12 +906,14 @@ export default function SettingsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => void runAction(handleRotateApiKey)} disabled={actionBusy}
+                onClick={() => void runAction(() => manageApiKey('rotate'))} disabled={actionBusy}
                 className={`inline-flex items-center gap-2 rounded-md border border-[#77a08b] px-4 py-2 text-sm hover:bg-white/[0.05] transition-colors ${strongTextClass}`}
               >
                 <KeyRound className="w-4 h-4" />
                 {storefrontKeyExists ? 'Rotate Key' : 'Create Key'}
               </button>
+              {storefrontKeyExists && <button type="button" disabled={actionBusy} onClick={() => void runAction(() => manageApiKey('revoke'))}
+                className="rounded border px-4 py-2 text-sm">Revoke key</button>}
               <Link href="/dashboard" className="inline-flex items-center gap-2 rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]">
                 <Store className="w-4 h-4" />
                 Back to Dashboard

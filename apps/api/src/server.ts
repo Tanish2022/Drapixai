@@ -1,4 +1,5 @@
 import { isTryOnIntakeEnabled } from './lib/tryon-intake';
+import { issueMonthlyApiBills } from './lib/metered-api';
 import { stockFashnHeaders, stockWorkerReady, STOCK_UPPER_CACHE, STOCK_UPPER_PROFILE } from './lib/stock-fashn-receipt';
 import 'dotenv/config';
 import crypto from 'crypto';
@@ -515,6 +516,9 @@ app.use((error: Error & { status?: number; statusCode?: number; type?: string },
 
   res.status(status).json({ error: code });
 });
+
+// Catch up after downtime. Each nonempty India calendar month is issued once.
+cron.schedule('* * * * *', withMaintenanceLease('monthly-api-bills', () => issueMonthlyApiBills(prisma)));
 
 cron.schedule('0 0 * * *', withMaintenanceLease('trial-expiry', () => prisma.$executeRaw`
   UPDATE "User" SET "planType" = 'expired',

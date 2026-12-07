@@ -1,9 +1,11 @@
 import { Router } from 'express';
+import { getAccountAccessContext } from '../lib/metered-api';
 import { prisma } from '../lib/prisma';
+import { consumeMerchantFactor } from '../lib/merchant-mfa';
 import { createRateLimitMiddleware } from '../lib/rate-limit';
 import { issueApiKeyForUser, issueDashboardPreviewToken, resolveActiveApiKey } from '../lib/api-key-auth';
 import { requireDashboardProxy } from '../lib/dashboard-proxy-auth';
-import { getPlanAccessContext, getPlanName } from '../lib/plans';
+import { getPlanName } from '../lib/plans';
 import { getTryOnConfidenceBadge, normalizeWarnings } from '../lib/tryon-quality';
 import { getUserDailyUsage, getUserQuotaUsage } from '../lib/usage';
 
@@ -17,6 +19,10 @@ const resolveAnalyticsKey = async (authorizationHeader: string | undefined, res:
   const activeKey = await resolveActiveApiKey(prisma, authorizationHeader);
   if (!activeKey) {
     res.status(401).json({ error: 'INVALID_API_KEY' });
+    return null;
+  }
+  if (activeKey.kind !== 'dashboard') {
+    res.status(403).json({ error: 'DASHBOARD_CREDENTIAL_REQUIRED' });
     return null;
   }
   return activeKey;
@@ -104,7 +110,7 @@ router.get('/summary', async (req, res) => {
     timingJson: result.timingJson as Record<string, unknown> | null,
   }) === 'Excellent').length;
 
-  const plan = getPlanAccessContext({
+  const plan = getAccountAccessContext({
     planType: user?.planType,
     subscriptionStatus: user?.subscriptionStatus,
     subscriptionProvider: user?.subscriptionProvider,
@@ -252,11 +258,22 @@ router.post('/sdk-preview-token', async (req, res) => {
   });
 });
 
-router.post('/api-key/rotate', async (req, res) => {
+router.post(['/api-key/rotate', '/api-key/revoke'], async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const validKey = await resolveAnalyticsKey(req.headers.authorization, res);
   if (!validKey) return;
 
+  const owner = await prisma.user.findUniqueOrThrow({ where: { id: validKey.userId } });
+  if (!await consumeMerchantFactor(prisma, owner, req.body?.mfaCode)) {
+    return res.status(403).json({ error: 'MFA_REQUIRED_OR_INVALID' });
+  }
+  if (req.path === '/api-key/revoke') {
+    await prisma.apiKey.updateMany({ where: { userId: owner.id, kind: 'manual', isActive: true },
+      data: { isActive: false, revokedAt: new Date() } });
+    return res.json({ ok: true });
+  }
   const nextApiKey = await issueApiKeyForUser(prisma, validKey.userId, {
+    expectedAuthVersion: owner.authVersion,
     kind: 'manual',
     label: 'Manual storefront',
     domainWhitelist: validKey.domainWhitelist,

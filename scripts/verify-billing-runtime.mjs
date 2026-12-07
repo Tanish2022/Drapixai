@@ -54,6 +54,7 @@ try {
  fixture('billing-http-database-tests',httpEnv);
  fixture('razorpay-http-database-tests',httpEnv);
  fixture('admin-customer-lookup-tests',httpEnv);
+ fixture('merchant-mfa-database-tests',httpEnv);
  report.passed=true;
 }catch(error){report.failure=clean(error.message);process.exitCode=1;}
 finally {

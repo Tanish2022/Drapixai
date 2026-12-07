@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import express from 'express';
+import { verifyMeteredHttp } from './metered-api-http-tests';
 import { PrismaClient } from '@prisma/client';
 import { CURRENT_TERMS, recordAccountTermsAcceptance } from '../lib/account-terms';
 import { issueApiKeyForUser } from '../lib/api-key-auth';
@@ -120,6 +121,7 @@ async function main() {
     app.use('/billing/webhooks/razorpay', express.raw({ type: 'application/json', limit: '128kb', inflate: false }), razorpayWebhookRouter);
     app.use(express.json());
     app.use('/billing', billing);
+    app.use('/v1', (await import('../routes/v1')).default);
     server = await new Promise<http.Server>((resolve, reject) => {
       const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
       listener.once('error', reject);
@@ -127,6 +129,7 @@ async function main() {
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
     const origin = 'http://127.0.0.1:' + address.port;
+    await verifyMeteredHttp(db, origin, originalFetch);
     const user = await db.user.create({ data: { email: 'razorpay-fixture@example.invalid', passwordHash: 'synthetic',
       planType: 'none', emailVerifiedAt: new Date() } });
     await db.$transaction(tx => recordAccountTermsAcceptance(tx, user.id, { accepted: true,
@@ -234,7 +237,27 @@ async function main() {
     assert.equal((await checked(resumeWithFreshKey())).reused,true);
     assert.equal(creates,2);
     console.log('PASS A fresh checkout key can recover an expired link only after its old mandate is confirmed closed');
+    // The merchant can cancel after paying but before the first payment webhook arrives.
+    subscription.customer_id = 'cust_Replacement';
+    Object.assign(invoice, {id: 'inv_Replacement', payment_id: 'pay_Replacement', subscription_id: subscription.id});
+    Object.assign(payment, {id: invoice.payment_id, invoice_id: invoice.id});
+    await checked(originalFetch(origin + '/billing/razorpay/cancel', {
+      method: 'POST', headers: otherHeaders, body: JSON.stringify({confirm: true}),
+    }));
+    const replacementUser = () => db.user.findUniqueOrThrow({where: {id: outsider.id}});
+    await checked(webhook('subscription.cancelled'));
+    assert.equal(getPlanAccessContext(await replacementUser()).active, false);
     receiptAvailable = true;
+    const captureEvent = crypto.randomUUID();
+    await checked(webhook('payment.captured', captureEvent));
+    await checked(webhook('payment.captured', captureEvent));
+    const prepaid = await replacementUser();
+    assert.equal(prepaid.planType, 'trial');
+    assert.equal(prepaid.subscriptionStatus, 'non_renewing');
+    assert.equal(prepaid.trialExpiresAt?.getTime(), subscription.start_at * 1000);
+    assert.equal(getPlanAccessContext(prepaid).active, true);
+    assert.equal(getPlanAccessContext({...prepaid, at: new Date(subscription.start_at * 1000)}).active, false);
+    console.log('PASS A delayed captured trial invoice restores only the prepaid period after cancellation, including on replay');
 
     // A separate subscription retains its historical INR 100 agreement. Reconcile
     // its monthly invoice against that agreement, even after the public catalog changes.

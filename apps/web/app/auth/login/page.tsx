@@ -22,13 +22,19 @@ function getSafeNextPath() {
 export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [status, setStatus] = useState('');
   const [invalid, setInvalid] = useState<string>();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [nextPath, setNextPath] = useState('/onboarding');
 
-  useEffect(() => setNextPath(getSafeNextPath()), []);
+  useEffect(() => {
+    setNextPath(getSafeNextPath());
+    if (new URLSearchParams(window.location.search).get('factor') === 'required') {
+      setStatus('Two-factor authentication is enabled. Use your password and an authenticator or recovery code.');
+    }
+  }, []);
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -40,7 +46,7 @@ export default function LoginPage() {
       const data = await requestJson('/api/dashboard/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'login', email, password }),
+        body: JSON.stringify({ mode: 'login', email, password, ...(mfaCode ? { mfaCode } : {}) }),
       }, { context: 'login', fallback: 'Check your email and password, then try signing in again.' });
       if (data.ok !== true) throw new Error('INVALID_SESSION_RESPONSE');
 
@@ -92,6 +98,11 @@ export default function LoginPage() {
                 </span>
               </label>
 
+              <label className="block text-sm font-bold">
+                Authenticator or recovery code (if enabled)
+                <input autoComplete="one-time-code" spellCheck={false} maxLength={48} value={mfaCode}
+                  onChange={event => setMfaCode(event.target.value)} className="mt-2 h-12 w-full border border-black/15 bg-white px-4" />
+              </label>
               <div className="flex items-center justify-end text-sm">
                 <Link href="/auth/forgot-password" className="font-bold text-[#183f32] hover:text-[#31725b]">Forgot password?</Link>
               </div>

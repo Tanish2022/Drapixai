@@ -10,13 +10,15 @@ DRAPIXAI_STRIPE_PRICE_STARTER=replace-with-stripe-test-starter-price-id
 DRAPIXAI_STRIPE_PRICE_GROWTH=replace-with-stripe-test-growth-price-id
 # Razorpay Subscriptions test checkout. See docs/billing-security-runbook.md.
 DRAPIXAI_RAZORPAY_BILLING_ENABLED=0
+# Enable after applying the monthly API bill migration and runtime grants.
+DRAPIXAI_METERED_API_ENABLED=0
 # When enabled, inject DRAPIXAI_RAZORPAY_KEY_SECRET and DRAPIXAI_RAZORPAY_WEBHOOK_SECRET via the secret provider.
 # Set the test key ID, account ID and agreed number of monthly billing cycles.
 # DRAPIXAI_RAZORPAY_KEY_ID=
 # DRAPIXAI_RAZORPAY_ACCOUNT_ID=
 # DRAPIXAI_RAZORPAY_TOTAL_COUNT=
 # Set a Test Mode monthly plan ID for each offer to display. The API checks its price against the catalog.
-# Starter: INR 2,999 / USD 39. Growth: INR 14,999 / USD 199.
+# Starter: INR 2,999 / USD 39. Growth: INR 5,999 / USD 79.
 # DRAPIXAI_RAZORPAY_PLAN_STARTER_INR=
 # DRAPIXAI_RAZORPAY_PLAN_GROWTH_INR=
 # DRAPIXAI_RAZORPAY_PLAN_STARTER_USD=
@@ -35,3 +37,8 @@ DRAPIXAI_AWS_USE_WORKLOAD_IDENTITY=1
 DRAPIXAI_SDK_GENERATION_SOURCE=cache
 DRAPIXAI_GARMENT_CACHE_VERSION=fashn-v15-stock-upper-v1-1024x1365
 DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256=93a662649c68b7346e192621d653a0ef3e1df6e94a66ee77ffde4af0394d8fe5
+# Merchant authenticator enrollment requires 32 random bytes encoded as 64 hex characters.
+# Supply through the private API secret store and back it up independently of PostgreSQL.
+# When rotating, retain the old key as DRAPIXAI_MERCHANT_MFA_PREVIOUS_KEY until all
+# affected merchants' seeds have been re-encrypted or those merchants have re-enrolled.
+# DRAPIXAI_MERCHANT_MFA_KEY=
