@@ -11,7 +11,7 @@ export const verifyEmbeddedBrowser = async () => {
     const elements:any=Object.fromEntries(['status','connect','continue'].map(id=>[id,{hidden:id!=='status',textContent:'',disabled:false,focused:false,handler:undefined as any,addEventListener(_type:string,handler:any){this.handler=handler;},focus(){this.focused=true;}}]));
     const requests:Array<{path:string;options:any}>=[];
     let tokens=0;
-    const context={document:{getElementById:(id:string)=>elements[id]},shopify:{idToken:async()=>`synthetic-id-${++tokens}`},URL,
+    const context={AbortSignal,document:{getElementById:(id:string)=>elements[id]},shopify:{idToken:async()=>`synthetic-id-${++tokens}`},URL,
       fetch:async(path:string,options:any)=>{
         requests.push({path,options});
         if (path === '/shopify/embedded/status') return {ok:true,json:async()=>connected?{connected:true,workspaceUrl}:{connected:false}};

@@ -1,3 +1,7 @@
+import { isTryOnIntakeEnabled } from '../lib/tryon-intake';
+import { ENABLE_LOWER_BODY, LOWER_BODY_ALLOWED_CATEGORIES } from '../lib/garment-access';
+import { normalizePublicDomain } from '../lib/remote-fetch';
+import { createPublicKey, publicEncrypt, randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import { getAccountAccessContext } from '../lib/metered-api';
 import { prisma } from '../lib/prisma';
@@ -7,6 +11,7 @@ import { issueApiKeyForUser, issueDashboardPreviewToken, resolveActiveApiKey } f
 import { requireDashboardProxy } from '../lib/dashboard-proxy-auth';
 import { getPlanName } from '../lib/plans';
 import { getTryOnConfidenceBadge, normalizeWarnings } from '../lib/tryon-quality';
+import { getCatalogCounts } from '../lib/catalog-counts';
 import { getUserDailyUsage, getUserQuotaUsage } from '../lib/usage';
 
 const router = Router();
@@ -28,72 +33,51 @@ const resolveAnalyticsKey = async (authorizationHeader: string | undefined, res:
   return activeKey;
 };
 
+router.get('/identity', async (req, res) => {
+  const key = await resolveAnalyticsKey(req.headers.authorization, res);
+  if (!key) return;
+  const identity = await prisma.user.findUnique({
+    where: { id: key.userId }, select: { companyName: true, email: true },
+  });
+  if (!identity) return res.status(401).json({ error: 'INVALID_API_KEY' });
+  return res.set('Cache-Control', 'no-store').json(identity);
+});
+
 router.get('/summary', async (req, res) => {
   const validKey = await resolveAnalyticsKey(req.headers.authorization, res);
   if (!validKey) return;
   if (validKey.kind !== 'dashboard') return res.status(403).json({ error: 'DASHBOARD_CREDENTIAL_REQUIRED' });
   
-  const user = await prisma.user.findUnique({ where: { id: validKey.userId } });
   const now = new Date();
-  const { used: rendersUsed, reserved: quotaReserved } = await getUserQuotaUsage(prisma, validKey.userId, now);
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  start.setUTCDate(start.getUTCDate() - 13);
-  const daily = await getUserDailyUsage(prisma, validKey.userId, start);
-  const recentRenders = await prisma.render.findMany({
-    where: { apiKey: { userId: validKey.userId } },
-    orderBy: { createdAt: 'desc' },
-    take: 8,
-  });
-  const recentTryOnResults = await prisma.tryOnResult.findMany({
-    where: { userId: validKey.userId },
-    orderBy: { createdAt: 'desc' },
-    take: 50,
-  });
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 13));
+  // Start the repeatable-read quota snapshot with the independent reporting reads.
   const [
-    uploadedGarmentCount,
-    cacheReadyGarmentCount,
-    discoveredProductCount,
-    suggestedMatchCount,
-    confirmedMatchCount,
-    approvedTryOnResultCount,
+    { used: rendersUsed, reserved: quotaReserved },
+    user, daily, recentRenders, recentTryOnResults,
+    { uploadedGarmentCount, cacheReadyGarmentCount, discoveredProductCount,
+      suggestedMatchCount, confirmedMatchCount, approvedTryOnResultCount },
   ] = await Promise.all([
-    prisma.garment.count({
-      where: {
-        userId: validKey.userId,
-        OR: [
-          { originalUrl: { not: null } },
-          { cacheKey: { not: null } },
-          { thumbnailUrl: { not: null } },
-        ],
+    getUserQuotaUsage(prisma, validKey.userId, now),
+    prisma.user.findUnique({
+      where: { id: validKey.userId },
+      select: {
+        planType: true, subscriptionStatus: true, subscriptionProvider: true,
+        subscriptionCurrentPeriodEndsAt: true, trialExpiresAt: true, customerId: true,
+        email: true, companyName: true, selectedPlan: true,
+        subscriptionPlan: true, storeVerifiedAt: true, catalogSyncSource: true,
+        catalogFeedUrl: true, catalogLastSyncedAt: true, catalogLastSyncStatus: true,
       },
     }),
-    prisma.garment.count({
-      where: {
-        userId: validKey.userId,
-        status: 'ready',
-        cacheKey: { not: null },
-      },
+    getUserDailyUsage(prisma, validKey.userId, start),
+    prisma.render.findMany({
+      where: { apiKey: { userId: validKey.userId } }, orderBy: { createdAt: 'desc' }, take: 8,
+      select: { id: true, status: true, productId: true, error: true, outputUrl: true, createdAt: true },
     }),
-    prisma.catalogProduct.count({ where: { userId: validKey.userId } }),
-    prisma.garmentMatch.count({
-      where: {
-        userId: validKey.userId,
-        suggestedProductId: { not: null },
-      },
+    prisma.tryOnResult.findMany({
+      where: { userId: validKey.userId }, orderBy: { createdAt: 'desc' }, take: 50,
+      select: { warnings: true, latencyMs: true, qualityScore: true, timingJson: true },
     }),
-    prisma.garmentMatch.count({
-      where: {
-        userId: validKey.userId,
-        status: 'confirmed',
-        confirmedProductId: { not: null },
-      },
-    }),
-    prisma.tryOnResult.count({
-      where: {
-        userId: validKey.userId,
-        status: 'approved',
-      },
-    }),
+    getCatalogCounts(prisma, validKey.userId),
   ]);
 
   const warningFreeTryOnCount = recentTryOnResults.filter((result) => normalizeWarnings(result.warnings).length === 0).length;
@@ -125,6 +109,8 @@ router.get('/summary', async (req, res) => {
     rendersUsed,
     quotaReserved,
     quota: plan.quota,
+    productPreparationEnabled: isTryOnIntakeEnabled(),
+    enabledBottoms: ENABLE_LOWER_BODY ? Array.from(LOWER_BODY_ALLOWED_CATEGORIES) : [],
     quotaRemaining: Math.max(0, plan.quota - rendersUsed - quotaReserved),
     customerId: user?.customerId ?? null,
     email: user?.email || null,
@@ -173,25 +159,27 @@ router.get('/summary', async (req, res) => {
 });
 
 router.post('/domain', async (req, res) => {
-  const { domain } = req.body || {};
-  if (!domain) return res.status(400).json({ error: 'DOMAIN_REQUIRED' });
+  let domain: string;
+  try {
+    if (typeof req.body?.domain !== 'string' || req.body.domain.length > 253) throw new Error();
+    domain = normalizePublicDomain(req.body.domain);
+    if (!domain || domain === '*') throw new Error();
+  } catch {
+    return res.status(400).json({ error: 'INVALID_DOMAIN' });
+  }
   const validKey = await resolveAnalyticsKey(req.headers.authorization, res);
   if (!validKey) return;
+  if (validKey.domainWhitelist === domain) return res.json({ success: true, domain });
+  if (validKey.domainWhitelist !== '*') return res.status(403).json({ error: 'Domain already set', domain: validKey.domainWhitelist });
 
-  if (validKey.domainWhitelist !== '*' && validKey.domainWhitelist !== domain) {
-    return res.status(403).json({ error: 'Domain already set', domain: validKey.domainWhitelist });
-  }
-
-  const updated = await prisma.apiKey.update({
-    where: { id: validKey.id },
-    data: { domainWhitelist: domain.toLowerCase() }
-  });
-  await prisma.apiKey.updateMany({
-    where: { userId: validKey.userId, kind: 'manual', isActive: true },
-    data: { domainWhitelist: updated.domainWhitelist },
-  });
-
-  res.json({ success: true, domain: updated.domainWhitelist });
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: validKey.userId }, data: {
+      storeVerifiedAt: null, storeVerificationToken: 'drapix_' + randomBytes(18).toString('base64url'),
+    } }),
+    prisma.apiKey.update({ where: { id: validKey.id, domainWhitelist: '*', isActive: true }, data: { domainWhitelist: domain } }),
+    prisma.apiKey.updateMany({ where: { userId: validKey.userId, kind: 'manual', isActive: true }, data: { domainWhitelist: domain } }),
+  ]);
+  res.json({ success: true, domain });
 });
 
 router.get('/emails', async (req, res) => {
@@ -264,10 +252,23 @@ router.post(['/api-key/rotate', '/api-key/revoke'], async (req, res) => {
   if (!validKey) return;
 
   const owner = await prisma.user.findUniqueOrThrow({ where: { id: validKey.userId } });
+  let recipient;
+  if (!/^\/api-key\/revoke\/?$/i.test(req.path)) {
+    const pem = req.body?.publicKey;
+    try {
+      if (typeof pem !== 'string' || pem.length > 2048 || !/^-----BEGIN PUBLIC KEY-----[\r\n]+[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\s*$/.test(pem)) throw new Error();
+      recipient = createPublicKey(pem);
+      if (recipient.asymmetricKeyType !== 'rsa' || ![3072, 4096].includes(recipient.asymmetricKeyDetails?.modulusLength || 0)) throw new Error();
+      // Verify OAEP support before consuming a factor or replacing the active key.
+      publicEncrypt({ key: recipient, oaepHash: 'sha256' }, Buffer.alloc(64));
+    } catch {
+      return res.status(400).json({ error: 'VALID_RSA_PUBLIC_KEY_REQUIRED' });
+    }
+  }
   if (!await consumeMerchantFactor(prisma, owner, req.body?.mfaCode)) {
     return res.status(403).json({ error: 'MFA_REQUIRED_OR_INVALID' });
   }
-  if (req.path === '/api-key/revoke') {
+  if (!recipient) {
     await prisma.apiKey.updateMany({ where: { userId: owner.id, kind: 'manual', isActive: true },
       data: { isActive: false, revokedAt: new Date() } });
     return res.json({ ok: true });
@@ -278,7 +279,8 @@ router.post(['/api-key/rotate', '/api-key/revoke'], async (req, res) => {
     label: 'Manual storefront',
     domainWhitelist: validKey.domainWhitelist,
   });
-  res.json({ ok: true, apiKey: nextApiKey, kind: 'manual' });
+  const encryptedKey = publicEncrypt({ key: recipient, oaepHash: 'sha256' }, Buffer.from(nextApiKey)).toString('base64');
+  res.json({ ok: true, encryptedKey, kind: 'manual' });
 });
 
 export default router;

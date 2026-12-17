@@ -1,3 +1,8 @@
+import catalog from './product-catalog';
+import { ENABLE_LOWER_BODY, LOWER_BODY_ALLOWED_CATEGORIES } from './garment-access';
+
+const { model } = catalog;
+
 export type CatalogSyncInputItem = {
   productId?: string;
   parentProductId?: string;
@@ -32,24 +37,41 @@ const normalizeHaystack = (value: unknown) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-const CATEGORY_RULES: Array<CatalogCategoryMatch & { aliases: string[] }> = [
-  { key: 'jeans', label: 'Jeans', supportLevel: 'future_lower_beta', aliases: ['jeans', 'denim jeans', 'denim pants'] },
-  { key: 'pants', label: 'Pants', supportLevel: 'future_lower_beta', aliases: ['pants', 'chinos', 'slacks'] },
-  { key: 'trousers', label: 'Trousers', supportLevel: 'future_lower_beta', aliases: ['trousers', 'trouser', 'formal trousers', 'dress pants'] },
-  { key: 'shorts', label: 'Shorts', supportLevel: 'future_lower_beta', aliases: ['shorts', 'denim shorts'] },
-  { key: 'skirt', label: 'Skirt', supportLevel: 'future_lower_beta', aliases: ['skirt', 'mini skirt', 'pencil skirt'] },
-  { key: 'leggings', label: 'Leggings', supportLevel: 'future_lower_beta', aliases: ['leggings', 'tights', 'yoga pants'] },
-  { key: 'joggers', label: 'Joggers', supportLevel: 'future_lower_beta', aliases: ['joggers', 'sweatpants', 'track pants'] },
-  { key: 'shirt', label: 'Shirt', supportLevel: 'launch_ready', aliases: ['oxford shirt', 'button down', 'button up', 'shirt', 'flannel'] },
-  { key: 'tshirt', label: 'T-Shirt', supportLevel: 'launch_ready', aliases: ['t shirt', 'tshirt', 'tee shirt', 'graphic tee', 'tee'] },
-  { key: 'polo', label: 'Polo', supportLevel: 'launch_ready', aliases: ['polo shirt', 'polo'] },
-  { key: 'blouse', label: 'Blouse', supportLevel: 'launch_ready', aliases: ['blouse'] },
-  { key: 'top', label: 'Top', supportLevel: 'launch_ready', aliases: ['crop top', 'sleeveless top', 'tank top', 'camisole', 'cami', 'tank', 'top', 'tops'] },
-  { key: 'short_kurti', label: 'Short Kurti', supportLevel: 'beta', aliases: ['short kurti', 'kurti top', 'kurti'] },
-  { key: 'hoodie', label: 'Hoodie', supportLevel: 'beta', aliases: ['zip hoodie', 'hooded sweatshirt', 'hoodie'] },
-  { key: 'sweatshirt', label: 'Sweatshirt', supportLevel: 'beta', aliases: ['crewneck sweatshirt', 'sweat shirt', 'sweatshirt', 'sweater'] },
-  { key: 'outerwear', label: 'Outerwear', supportLevel: 'unsupported', aliases: ['blazer', 'jacket', 'coat', 'cardigan', 'outerwear', 'overshirt', 'vest'] },
-  { key: 'long_kurta', label: 'Long Kurta', supportLevel: 'unsupported', aliases: ['anarkali', 'kurta dress', 'long kurta'] },
+// Keep recognition synonyms here. Eligibility and visible names come from the same
+// groups as the merchant's product picker.
+const aliases: Record<string, string[]> = {
+  jeans: ['jeans', 'denim jeans', 'denim pants'],
+  pants: ['pants', 'chinos', 'slacks'],
+  trousers: ['trousers', 'trouser', 'formal trousers', 'dress pants'],
+  shorts: ['shorts', 'denim shorts'],
+  skirt: ['skirt', 'mini skirt', 'pencil skirt'],
+  leggings: ['leggings', 'tights', 'yoga pants'],
+  joggers: ['joggers', 'sweatpants', 'track pants'],
+  shirt: ['oxford shirt', 'button down', 'button up', 'shirt', 'flannel'],
+  tshirt: ['t shirt', 'tshirt', 'tee shirt', 'graphic tee', 'tee'],
+  polo: ['polo shirt', 'polo'],
+  blouse: ['blouse'],
+  top: ['crop top', 'sleeveless top', 'tank top', 'camisole', 'cami', 'tank', 'top', 'tops'],
+  short_kurti: ['short kurti', 'kurti top', 'kurti'],
+  hoodie: ['zip hoodie', 'hooded sweatshirt', 'hoodie'],
+  sweatshirt: ['crewneck sweatshirt', 'sweat shirt', 'sweatshirt', 'sweater'],
+  outerwear: ['blazer', 'jacket', 'coat', 'cardigan', 'outerwear', 'overshirt', 'vest'],
+  long_kurta: ['anarkali', 'kurta dress', 'long kurta'],
+  sari: ['sari', 'saree', 'saris', 'sarees'],
+  complex_layers: ['complex layered outfits', 'multi layer', 'multi layered', 'layered outfit'],
+};
+
+function rules(group: Record<string, string>, supportLevel: CatalogCategoryMatch['supportLevel']) {
+  return Object.entries(group).map(([key, label]) => ({
+    key, label, supportLevel, aliases: [...(aliases[key] || []), label],
+  }));
+}
+
+const CATEGORY_RULES = [
+  ...rules(model.excluded, 'unsupported'),
+  ...rules(model.bottoms.categories, 'future_lower_beta'),
+  ...rules(model.tops.ready, 'launch_ready'),
+  ...rules(model.tops.beta, 'beta'),
 ];
 
 const UPPER_BODY_KEYWORDS = [
@@ -107,29 +129,28 @@ const NON_UPPER_BODY_KEYWORDS = [
   'socks'
 ];
 
-const ENABLE_LOWER_BODY = (process.env.DRAPIXAI_ENABLE_LOWER_BODY || '0') === '1';
-const LOWER_BODY_ALLOWED_CATEGORIES = new Set(
-  (process.env.DRAPIXAI_LOWER_BODY_ALLOWED_CATEGORIES || 'jeans,pants,trousers,shorts,skirt,leggings,joggers')
-    .split(',')
-    .map((item) => item.trim().toLowerCase())
-    .filter(Boolean)
-);
-
 const isLowerBodyRuleAllowed = (rule: CatalogCategoryMatch) =>
   rule.supportLevel !== 'future_lower_beta' || (ENABLE_LOWER_BODY && LOWER_BODY_ALLOWED_CATEGORIES.has(rule.key));
 
 export const detectCatalogCategory = (item: CatalogSyncInputItem): CatalogCategoryMatch | null => {
   const explicitGarmentType = normalizeHaystack(item.garmentType);
   const haystack = [item.garmentType, item.category, item.productName]
-    .map((value) => normalizeHaystack(value))
+    .map(value => normalizeHaystack(value).replace(/\bdress shirts?\b/g, 'shirt'))
     .filter(Boolean)
     .join(' ');
 
+  const words = ' ' + haystack + ' ';
+  // An explicit dress or one-piece must not become a shirt through a name
+  // like "shirt dress". Keep the trouser synonym "dress pants" intact.
+  if (/\b(?:dress(?:es)?|gowns?|jumpsuits?|rompers?|one pieces?)\b/.test(words.replace(/\bdress pants\b/g, 'pants'))) {
+    return { key: 'one_piece', label: 'One-piece', supportLevel: 'unsupported' };
+  }
   const candidates: Array<{ aliasLength: number; rule: CatalogCategoryMatch }> = [];
   for (const rule of CATEGORY_RULES) {
     for (const alias of rule.aliases) {
       const normalizedAlias = normalizeHaystack(alias);
-      if (normalizedAlias && haystack.includes(normalizedAlias)) {
+      if (normalizedAlias && [normalizedAlias, normalizedAlias + 's'].some(term => words.includes(' ' + term + ' '))) {
+        if (rule.supportLevel === 'unsupported') return rule;
         candidates.push({ aliasLength: normalizedAlias.length, rule });
         break;
       }

@@ -8,8 +8,7 @@ import { requiresAdminMfa } from '../lib/admin-mfa';
 import { beginMerchantMfa, confirmMerchantSetup, consumeMerchantFactor, merchantMfaConfigured } from '../lib/merchant-mfa';
 import { appendSecurityAuditInTransaction } from '../lib/audit-log';
 import { runDatabaseTransaction } from '../lib/database-transaction';
-import { parseCatalogFeed } from '../lib/catalog-feed';
-import { upsertCatalogProductsForUser } from '../lib/catalog-matching';
+import { queueFeedImport } from '../services/catalog-feed-worker';
 import { normalizePublicDomain, safeFetchText } from '../lib/remote-fetch';
 import { consumeVerificationCode, issueVerificationCode, normalizeEmail } from '../lib/verification';
 import { sendOtpEmail } from '../services/emailer';
@@ -55,15 +54,7 @@ const normalizeVerificationFailure = (error: unknown) => {
   return 'STORE_VERIFICATION_REQUEST_FAILED';
 };
 
-const normalizeCatalogSyncFailure = (error: unknown) => {
-  const message = error instanceof Error ? error.message : '';
-  if (message.startsWith('Feed request failed with status ')) return 'CATALOG_FEED_REQUEST_FAILED';
-  if (message.includes('timeout') || message.includes('aborted')) return 'CATALOG_FEED_TIMEOUT';
-  if (message.includes('redirect')) return 'CATALOG_FEED_REDIRECT_BLOCKED';
-  if (message.includes('protocol')) return 'CATALOG_FEED_PROTOCOL_BLOCKED';
-  if (message.includes('parse') || message.includes('CSV') || message.includes('JSON')) return 'CATALOG_FEED_PARSE_FAILED';
-  return 'CATALOG_SYNC_FAILED';
-};
+
 
 router.use(accountRateLimit);
 router.use(requireDashboardProxy);
@@ -356,25 +347,26 @@ router.post('/store', async (req, res) => {
   } catch (error) {
     return res.status(400).json({ error: normalizeStoreSettingsError(error) });
   }
-  const nextToken = resolved.user.storeVerificationToken || generateVerificationToken();
-  const user = await prisma.user.update({
-    where: { id: resolved.user.id },
-    data: {
-      storeVerificationToken: nextToken,
-      storeVerifiedAt: normalizedDomain !== resolved.activeKey.domainWhitelist ? null : resolved.user.storeVerifiedAt,
-      catalogSyncSource: normalizedSyncSource,
-      catalogFeedUrl: normalizedFeedUrl,
-    },
-  });
-
-  const activeKey = await prisma.apiKey.update({
-    where: { id: resolved.activeKey.id },
-    data: { domainWhitelist: normalizedDomain || '*' },
-  });
-  await prisma.apiKey.updateMany({
-    where: { userId: resolved.user.id, kind: 'manual', isActive: true },
-    data: { domainWhitelist: activeKey.domainWhitelist },
-  });
+  const domainChanged = normalizedDomain !== resolved.activeKey.domainWhitelist;
+  const nextToken = domainChanged || !resolved.user.storeVerificationToken ? generateVerificationToken() : resolved.user.storeVerificationToken;
+  const [user, activeKey] = await prisma.$transaction([
+    prisma.user.update({
+      where: { id: resolved.user.id, storeVerificationToken: resolved.user.storeVerificationToken },
+      data: {
+        storeVerificationToken: nextToken, ...(domainChanged && { storeVerifiedAt: null }),
+        catalogSyncSource: normalizedSyncSource, catalogFeedUrl: normalizedFeedUrl,
+        ...(normalizedFeedUrl !== resolved.user.catalogFeedUrl && { catalogLastSyncStatus: null }),
+      },
+    }),
+    prisma.apiKey.update({
+      where: { id: resolved.activeKey.id, isActive: true, domainWhitelist: resolved.activeKey.domainWhitelist },
+      data: { domainWhitelist: normalizedDomain || '*' },
+    }),
+    prisma.apiKey.updateMany({
+      where: { userId: resolved.user.id, kind: 'manual', isActive: true },
+      data: { domainWhitelist: normalizedDomain || '*' },
+    }),
+  ]);
 
   return res.json({
     ok: true,
@@ -433,16 +425,14 @@ router.post('/store/verify', async (req, res) => {
     });
   }
 
-  const user = await prisma.user.update({
-    where: { id: resolved.user.id },
-    data: { storeVerifiedAt: new Date() },
+  const verifiedAt = new Date();
+  const saved = await prisma.user.updateMany({
+    where: { id: resolved.user.id, storeVerificationToken: token,
+      apiKeys: { some: { id: resolved.activeKey.id, isActive: true, domainWhitelist: domain } } },
+    data: { storeVerifiedAt: verifiedAt },
   });
-
-  return res.json({
-    ok: true,
-    storeVerified: true,
-    storeVerifiedAt: user.storeVerifiedAt?.toISOString() || null,
-  });
+  if (!saved.count) return res.status(409).json({ error: 'STORE_SETTINGS_CHANGED' });
+  return res.json({ ok: true, storeVerified: true, storeVerifiedAt: verifiedAt.toISOString() });
 });
 
 router.post('/store/resync', async (req, res) => {
@@ -456,48 +446,8 @@ router.post('/store/resync', async (req, res) => {
     return res.status(400).json({ error: 'FEED_URL_REQUIRED' });
   }
 
-  try {
-    const { response, text: feedText } = await safeFetchText(feedUrl, {
-      allowedProtocols: ['https:'],
-      maxBytes: Number(process.env.DRAPIXAI_CATALOG_FEED_MAX_BYTES || 2 * 1024 * 1024),
-      timeoutMs: 10000,
-    });
-    if (!response.ok) {
-      throw new Error(`Feed request failed with status ${response.status}`);
-    }
-
-    const contentType = response.headers.get('content-type') || '';
-    const parsedItems = parseCatalogFeed(feedText, contentType, resolved.user.catalogSyncSource || 'feed_url');
-    const { discovered, skipped } = await upsertCatalogProductsForUser(
-      prisma,
-      resolved.user.id,
-      parsedItems,
-      resolved.user.catalogSyncSource || 'feed_url'
-    );
-
-    await prisma.user.update({
-      where: { id: resolved.user.id },
-      data: {
-        catalogLastSyncedAt: new Date(),
-        catalogLastSyncStatus: `SYNCED_${discovered.length}_SKIPPED_${skipped.length}`,
-      },
-    });
-
-    return res.json({
-      ok: true,
-      items: discovered,
-      skipped,
-      syncedCount: discovered.length,
-      skippedCount: skipped.length,
-    });
-  } catch (error) {
-    const failureCode = normalizeCatalogSyncFailure(error);
-    await prisma.user.update({
-      where: { id: resolved.user.id },
-      data: { catalogLastSyncStatus: `FAILED:${failureCode}` },
-    });
-    return res.status(400).json({ error: failureCode });
-  }
+  await queueFeedImport(prisma, resolved.user.id, feedUrl);
+  return res.status(202).json({ ok: true, status: 'queued' });
 });
 
 export default router;

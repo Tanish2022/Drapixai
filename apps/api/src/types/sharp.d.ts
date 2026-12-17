@@ -4,6 +4,7 @@ declare module 'sharp' {
     composite(composites: Composite[]): Sharp;
     toFile(path: string): Promise<OutputInfo>;
     toBuffer(): Promise<Buffer>;
+    webp(options?: { quality?: number }): Sharp;
     png(options?: Record<string, unknown>): Sharp;
     resize(width: number, height: number, options?: ResizeOptions): Sharp;
     rotate(angle: number, options?: RotateOptions): Sharp;

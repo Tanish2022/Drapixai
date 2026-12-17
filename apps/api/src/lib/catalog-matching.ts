@@ -323,6 +323,27 @@ export const clearConfirmedGarmentMatch = async (prisma: PrismaClient, userId: n
   });
 };
 
+// Token issuance authorizes up to 50 products. Treat ambiguous mappings as unavailable.
+export async function unavailableStorefrontProducts(prisma: PrismaClient, userId: number, productIds: string[]) {
+  const matches = await prisma.garmentMatch.findMany({
+    where: { userId, status: 'confirmed', confirmedProductId: { in: productIds } },
+    select: { confirmedProductId: true, garmentId: true },
+  });
+  if (!matches.length) return productIds;
+  const garments = await prisma.garment.findMany({
+    where: { userId, garmentId: { in: matches.map(match => match.garmentId) } },
+    select: { garmentId: true, status: true, cacheKey: true, garmentType: true },
+  });
+  const approved = new Set(garments.filter(stockSkuApproved).map(garment => garment.garmentId));
+  const eligible = new Map<string, boolean>();
+  for (const match of matches) {
+    if (match.confirmedProductId) {
+      eligible.set(match.confirmedProductId, !eligible.has(match.confirmedProductId) && approved.has(match.garmentId));
+    }
+  }
+  return productIds.filter(id => !eligible.get(id));
+}
+
 export const resolveConfirmedGarmentForProduct = async (
   prisma: PrismaClient,
   userId: number,

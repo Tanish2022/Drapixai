@@ -19,6 +19,7 @@ import { acquireTryOnSlot, dispatchTryOnSlot, observeTryOnTerminalResponse, rele
 import { aiRequestSignal } from '../lib/ai-request-signal';
 import { requireTryOnIntake } from '../lib/tryon-intake';
 import { STOCK_UPPER_CACHE, stockFashnReceipt } from '../lib/stock-fashn-receipt';
+import { recordHomeVital } from '../lib/operational-metrics';
 import { parseWebsiteAnalytics } from '../lib/website-analytics';
 
 const router = Router();
@@ -100,6 +101,11 @@ const trackWebsiteEvent = async (
     },
   });
 };
+
+router.post('/performance/home', createRateLimitMiddleware(60, 15 * 60 * 1000), (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  return res.sendStatus(recordHomeVital(req.body) ? 204 : 400);
+});
 
 router.post(
   '/events',

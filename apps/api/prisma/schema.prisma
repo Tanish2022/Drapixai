@@ -260,6 +260,8 @@ model Render {
   error     String?
   createdAt DateTime @default(now())
   apiKey    ApiKey   @relation(fields: [apiKeyId], references: [id])
+
+  @@index([apiKeyId, createdAt])
 }
 
 model TryOnResult {
@@ -576,6 +578,7 @@ model GarmentMatch {
 
   @@unique([userId, garmentId])
   @@index([userId, status])
+  @@index([userId, confirmedProductId, status])
 }
 
 model WebsiteEvent {

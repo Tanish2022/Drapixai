@@ -29,7 +29,7 @@ const quoteLabel = (value: string) => value.replace(/\\/g, '\\\\').replace(/"/g,
 const knownRouterMount = /^(\/email\/webhooks\/resend|\/auth\/terms|\/shopify\/webhooks|\/(?:auth|v1|sdk|analytics|account|billing|admin|shopify))(?=\/|$)/i;
 const routeTemplatePattern = /^\/[A-Za-z0-9_:/.\-]{0,159}$/;
 
-const metricRoutePath = (requestPath: string, routeTemplate: unknown) => {
+export const metricRoutePath = (requestPath: string, routeTemplate: unknown) => {
   if (typeof routeTemplate !== 'string' || !routeTemplatePattern.test(routeTemplate)) {
     return '/:unmatched';
   }
@@ -54,6 +54,15 @@ export const observeHttpResponse = (method: string, path: string, statusCode: nu
   if (statusCode === 429) increment('drapixai_rate_limited_total');
 };
 
+export function recordHomeVital(body: unknown): boolean {
+  if (!body || typeof body !== 'object' || Object.keys(body).length !== 3) return false;
+  const { metric, rating, consent } = body as Record<string, unknown>;
+  if (consent !== true || typeof metric !== 'string' || !['LCP','INP','CLS'].includes(metric)
+    || typeof rating !== 'string' || !['good','needs-improvement','poor'].includes(rating)) return false;
+  increment('drapixai_home_web_vitals_total', `{metric="${metric}",rating="${rating}"}`);
+  return true;
+}
+
 export const observeWebhookFailure = () => increment('drapixai_webhook_failures_total');
 export const observeTryOnIntakeRejection = () => increment('drapixai_tryon_intake_rejections_total');
 export const observeEmailSend = (outcome: 'accepted' | 'failed' | 'unknown' | 'blocked') => increment('drapixai_email_send_total', `{outcome="${outcome}"}`);
@@ -71,6 +80,8 @@ export const renderOperationalMetrics = async (
   const intakeSetting = String(process.env.DRAPIXAI_TRYON_INTAKE_ENABLED || '').trim();
   const intakeEnabled = intakeSetting === '1' || (!intakeSetting && process.env.NODE_ENV !== 'production');
   const lines = [
+    '# HELP drapixai_home_web_vitals_total Opted-in anonymous homepage speed ratings.',
+    '# TYPE drapixai_home_web_vitals_total counter',
     '# HELP drapixai_http_requests_total HTTP responses returned by the API.',
     '# TYPE drapixai_http_requests_total counter',
     '# HELP drapixai_http_series_overflow_total Requests aggregated without new labels after the HTTP series limit.',

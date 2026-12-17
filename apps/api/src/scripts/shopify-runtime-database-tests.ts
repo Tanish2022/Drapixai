@@ -133,9 +133,21 @@ async function main() {
     pass('Webhook HMAC, busy retry, stale-claim recovery, durable duplicate acknowledgement, shop binding and uninstall revocation operate through real HTTP/SQL');
     const settings=await request('/account/store',{domain:'private-store.example.invalid',syncSource:'feed_url',feedUrl:'https://private-store.example.invalid/feed.json'},auth(dashboardB));assert.equal(settings.status,200);
     assert.equal((await request('/account/store/verify',{},auth(dashboardB))).status,200);
-    const synced=await request('/account/store/resync',{userId:a.id},auth(dashboardB));assert.equal(synced.status,200);assert.equal(await prisma.catalogProduct.count({where:{userId:b.id,productId:'private-1'}}),1);assert.equal(await prisma.catalogProduct.count({where:{userId:a.id,productId:'private-1'}}),0);
+    const synced=await request('/account/store/resync',{userId:a.id},auth(dashboardB));assert.equal(synced.status,202);
+    assert.equal(await prisma.catalogProduct.count({where:{userId:b.id,productId:'private-1'}}),0);
+    const { processFeedImports } = await import('../services/catalog-feed-worker');
+    await Promise.all([processFeedImports(prisma),processFeedImports(replica)]);
+    assert.equal(await prisma.catalogProduct.count({where:{userId:b.id,productId:'private-1'}}),1);assert.equal(await prisma.catalogProduct.count({where:{userId:a.id,productId:'private-1'}}),0);
     assert.equal(await prisma.catalogProduct.count({where:{userId:b.id,productId:'private-lower'}}),0);
     assert.equal((await request('/account/store',{syncSource:'feed_url',feedUrl:'http://private-store.example.invalid/feed.json'},auth(dashboardB))).status,400);
+    const originalProof = await prisma.user.findUniqueOrThrow({ where: { id: b.id } });
+    assert.ok(originalProof.storeVerifiedAt);
+    const changedStore = await request('/account/store',{domain:'second-store.example.invalid',syncSource:'manual'},auth(dashboardB));
+    assert.equal(changedStore.status,200);
+    const changedProof = await prisma.user.findUniqueOrThrow({ where: { id: b.id } });
+    assert.equal(changedProof.storeVerifiedAt,null);
+    assert.notEqual(changedProof.storeVerificationToken,originalProof.storeVerificationToken);
+    pass('Changing the verified store rotates its proof and clears ownership before the new domain is eligible');
     pass('Private-store settings/verification/feed parser persist only authenticated tenant products, reject HTTP feed and preserve upper-body scope with synthetic remote transport');
     const versions=new Set(['synthetic-v1','synthetic-v2']),removedVersions:string[]=[];let storageDenied=true;
     (S3Client.prototype as any).send=async (command:any)=>{

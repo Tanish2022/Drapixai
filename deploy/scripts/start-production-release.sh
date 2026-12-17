@@ -56,6 +56,7 @@ if [[ "$role" == "edge" ]]; then
   require_digest_image DRAPIXAI_API_RELEASE_IMAGE
   require_digest_image DRAPIXAI_WEB_RELEASE_IMAGE
   docker compose --env-file "$api_env" -f "$repo_root/deploy/docker-compose.edge.yml" pull
+  docker compose --env-file "$api_env" -f "$repo_root/deploy/docker-compose.edge.yml" run --rm --no-deps -T api dist/scripts/check-release-accounts.js
   docker compose --env-file "$api_env" -f "$repo_root/deploy/docker-compose.edge.yml" up -d --no-build --remove-orphans
 else
   ai_env="$env_dir/ai.production.env"

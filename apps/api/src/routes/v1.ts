@@ -148,6 +148,7 @@ router.use(createRateLimitMiddleware(300, 15 * 60 * 1000));
 router.get('/openapi.json', (_req, res) => res.json(openApiV1));
 
 router.post('/tokens', serverKeyAuth, serverKeyRateLimit, async (req: any, res) => {
+  if (req.headers.origin || req.headers['sec-fetch-site']) return res.status(403).json({ error: 'SERVER_REQUEST_REQUIRED' });
   const requestedScopes = Array.isArray(req.body?.scopes) ? req.body.scopes.map(String) : ['api:tryon'];
   const productIds = Array.isArray(req.body?.product_ids)
     ? [...new Set<string>(req.body.product_ids.map((value: unknown) => String(value || '').trim()).filter(Boolean))]
@@ -309,11 +310,23 @@ router.get('/tryons/:id', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, req
 });
 
 router.get('/webhook-endpoints', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireScope('api:webhooks'), async (req: any, res) => {
+  const cursor = req.query.cursor;
+  let after;
+  if (cursor !== undefined) {
+    const found = typeof cursor === 'string' && /^(\d{1,15}):([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.exec(cursor);
+    if (!found) return res.status(400).json({ error: 'INVALID_CURSOR' });
+    const createdAt = new Date(Number(found[1]));
+    after = { OR: [{ createdAt: { lt: createdAt } }, { createdAt, id: { lt: found[2] } }] };
+  }
   const endpoints = await prisma.webhookEndpoint.findMany({
-    where: { userId: req.user.id },
-    orderBy: { createdAt: 'desc' },
+    where: { userId: req.user.id, ...after },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: 51,
+    select: { id: true, url: true, events: true, isActive: true, createdAt: true },
   });
-  res.json({ data: endpoints.map((endpoint) => ({
+  const last = endpoints[49];
+  res.json({ next_cursor: endpoints.length > 50 ? `${last.createdAt.getTime()}:${last.id}` : null,
+    data: endpoints.slice(0, 50).map((endpoint) => ({
     id: endpoint.id,
     url: endpoint.url,
     events: endpoint.events.split(','),
@@ -323,6 +336,7 @@ router.get('/webhook-endpoints', accessTokenAuth, apiKeyRateLimit, tenantRateLim
 });
 
 router.post('/webhook-endpoints', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireScope('api:webhooks'), async (req: any, res) => {
+  if (req.headers.origin || req.headers['sec-fetch-site']) return res.status(403).json({ error: 'SERVER_REQUEST_REQUIRED' });
   const url = String(req.body?.url || '').trim();
   const events = Array.isArray(req.body?.events) ? [...new Set<string>(req.body.events.map(String))] : [];
   if (!isSafeWebhookUrl(url)) return res.status(400).json({ error: 'INVALID_WEBHOOK_URL' });

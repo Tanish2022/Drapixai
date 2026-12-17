@@ -1,3 +1,5 @@
+import { ENABLE_LOWER_BODY, LOWER_BODY_ALLOWED_CATEGORIES } from '../lib/garment-access';
+import { catalogFetchSize, catalogOrder, catalogPage, readCatalogCursor } from '../lib/catalog-page';
 /**
  * SDK Routes for DrapixAI Virtual Try-On API
  */
@@ -28,7 +30,7 @@ import {
   StorefrontCredentialContext,
 } from '../lib/api-key-auth';
 import { requireDashboardProxy } from '../lib/dashboard-proxy-auth';
-import { CatalogSyncInputItem, isSupportedUpperBodyItem, normalizeCatalogItem } from '../lib/catalog-feed';
+import { CatalogSyncInputItem, detectCatalogCategory, normalizeCatalogItem } from '../lib/catalog-feed';
 import {
   buildGarmentAssetId,
   clearConfirmedGarmentMatch,
@@ -36,6 +38,7 @@ import {
   humanizeIdentifier,
   recomputeGarmentMatchesForUser,
   resolveConfirmedGarmentForProduct,
+  unavailableStorefrontProducts,
   upsertCatalogProductsForUser,
 } from '../lib/catalog-matching';
 import { getPlanAccessContext } from '../lib/plans';
@@ -173,13 +176,6 @@ const AI_URL = process.env.DRAPIXAI_AI_URL || 'http://localhost:8080';
 const ADMIN_TOKEN = process.env.DRAPIXAI_ADMIN_TOKEN || '';
 const TRYON_LATENCY_TARGET_MS = Number(process.env.DRAPIXAI_TARGET_TRYON_MS || 12000);
 const AUTO_REJECT_BAD_RESULTS = (process.env.DRAPIXAI_AUTO_REJECT_BAD_RESULTS || '1') === '1';
-const ENABLE_LOWER_BODY = (process.env.DRAPIXAI_ENABLE_LOWER_BODY || '0') === '1';
-const LOWER_BODY_ALLOWED_CATEGORIES = new Set(
-  (process.env.DRAPIXAI_LOWER_BODY_ALLOWED_CATEGORIES || 'jeans,pants,trousers,shorts,skirt,leggings,joggers')
-    .split(',')
-    .map((item) => item.trim().toLowerCase())
-    .filter(Boolean)
-);
 const EXPECTED_GARMENT_CACHE_WIDTH = Number(process.env.DRAPIXAI_GARMENT_TARGET_WIDTH || 1024);
 const EXPECTED_GARMENT_CACHE_HEIGHT = Number(process.env.DRAPIXAI_GARMENT_TARGET_HEIGHT || 1365);
 
@@ -308,15 +304,15 @@ const uploadThumbnail = async (
   garmentId: string,
   imageBytes: Buffer
 ): Promise<string> => {
-  const thumb = await sharp(imageBytes).resize(256, 256, { fit: 'contain', background: '#00000000' }).png().toBuffer();
+  const thumb = await sharp(imageBytes).resize(256, 256, { fit: 'contain', background: '#00000000' }).webp({ quality: 85 }).toBuffer();
   const storageGarmentId = sanitizePathSegment(garmentId, 'garment');
-  const key = `garments/thumbs/${userId}/${storageGarmentId}/${crypto.randomUUID()}.png`;
+  const key = `garments/thumbs/${userId}/${storageGarmentId}/${crypto.randomUUID()}.webp`;
   try {
     await s3.send(new PutObjectCommand({
       Bucket: BUCKET,
       Key: key,
       Body: thumb,
-      ContentType: 'image/png',
+      ContentType: 'image/webp',
       ...getStorageEncryptionParams(),
     }));
     return `s3://${BUCKET}/${key}`;
@@ -324,33 +320,36 @@ const uploadThumbnail = async (
     if (!STORAGE_LOCAL_FALLBACK_ALLOWED) throw error;
     const localDir = buildUploadPath('garments', userId, storageGarmentId, 'thumbs');
     fs.mkdirSync(localDir, { recursive: true });
-    const localPath = path.join(localDir, `${crypto.randomUUID()}.png`);
+    const localPath = path.join(localDir, `${crypto.randomUUID()}.webp`);
     fs.writeFileSync(localPath, thumb);
     return `local:${localPath}`;
   }
 };
 
-const listGarmentsWithMatchState = async (userId: number) => {
-  const [garments, matches, products] = await Promise.all([
-    prisma.garment.findMany({
-      where: {
-        userId,
-        OR: [
-          { originalUrl: { not: null } },
-          { cacheKey: { not: null } },
-          { thumbnailUrl: { not: null } },
-        ],
-      },
-      orderBy: { updatedAt: 'desc' },
-    }),
-    prisma.garmentMatch.findMany({ where: { userId } }),
-    prisma.catalogProduct.findMany({ where: { userId } }),
-  ]);
+const listGarmentsWithMatchState = async (userId: number, cursor: NonNullable<ReturnType<typeof readCatalogCursor>>) => {
+  const rows = await prisma.garment.findMany({
+    where: { userId, AND: [cursor], OR: [
+      { originalUrl: { not: null } }, { cacheKey: { not: null } }, { thumbnailUrl: { not: null } },
+    ] },
+    orderBy: [...catalogOrder], take: catalogFetchSize,
+    select: { id: true, garmentId: true, displayName: true, cacheKey: true, status: true,
+      productName: true, category: true, garmentType: true, sourceImageUrl: true, updatedAt: true },
+  });
+  const { items: garments, nextCursor } = catalogPage(rows);
+  const matches = await prisma.garmentMatch.findMany({
+    where: { userId, garmentId: { in: garments.map(item => item.garmentId) } },
+    select: { garmentId: true, status: true, suggestedProductId: true, confirmedProductId: true, confidence: true, matchReason: true },
+  });
+  const productIds = matches.flatMap(match => [match.suggestedProductId, match.confirmedProductId])
+    .filter((id): id is string => !!id);
+  const products = await prisma.catalogProduct.findMany({
+    where: { userId, productId: { in: productIds } }, select: { productId: true, productName: true },
+  });
 
   const matchByGarmentId = new Map(matches.map((match) => [match.garmentId, match]));
   const productById = new Map(products.map((product) => [product.productId, product]));
 
-  return garments.map((garment) => {
+  const items = garments.map((garment) => {
     const match = matchByGarmentId.get(garment.garmentId);
     const suggestedProduct = match?.suggestedProductId ? productById.get(match.suggestedProductId) : null;
     const confirmedProduct = match?.confirmedProductId ? productById.get(match.confirmedProductId) : null;
@@ -373,6 +372,7 @@ const listGarmentsWithMatchState = async (userId: number) => {
       matchReason: match?.matchReason || null,
     };
   });
+  return { items, nextCursor };
 };
 
 /**
@@ -582,11 +582,7 @@ router.post('/storefront-token', serverApiKeyMiddleware, async (req: any, res: a
       }
     }
 
-    const unavailableProducts: string[] = [];
-    for (const productId of productIds) {
-      const garment = await resolveConfirmedGarmentForProduct(prisma, user.id, productId);
-      if (!garment) unavailableProducts.push(productId);
-    }
+    const unavailableProducts = await unavailableStorefrontProducts(prisma, user.id, productIds);
     if (unavailableProducts.length > 0) {
       return res.status(409).json({
         error: 'PRODUCT_NOT_DRAPIXAI_READY',
@@ -1073,6 +1069,10 @@ router.post('/garments', authMiddleware, requireDashboardProxy, requireTryOnInta
     if (!requestedGarmentType) {
       return res.status(400).json({ error: 'UNSUPPORTED_GARMENT_TYPE' });
     }
+    const requestedRule = detectCatalogCategory({ category: requestedCategory, productName: requestedProductName });
+    if (requestedRule?.supportLevel === 'unsupported') {
+      return res.status(422).json({ error: 'GARMENT_CATEGORY_UNSUPPORTED', message: getGarmentValidationMessage('GARMENT_CATEGORY_UNSUPPORTED') });
+    }
     if (requestedGarmentType === 'lower') {
       if (!ENABLE_LOWER_BODY) {
         return res.status(403).json({ error: 'LOWER_BODY_NOT_ENABLED', message: getGarmentValidationMessage('LOWER_BODY_NOT_ENABLED') });
@@ -1358,8 +1358,9 @@ router.get('/garments/:garmentId', authMiddleware, requireDashboardProxy, async 
 router.get('/garments', authMiddleware, requireDashboardProxy, async (req: any, res: any) => {
   try {
     const user = req.user;
-    const items = await listGarmentsWithMatchState(user.id);
-    res.json({ items });
+    const cursor = readCatalogCursor(req.query.cursor);
+    if (!cursor) return res.status(400).json({ error: 'INVALID_CATALOG_CURSOR' });
+    res.json(await listGarmentsWithMatchState(user.id, cursor));
   } catch (error) {
     console.error('Garment list error:', formatLogError(error));
     res.status(500).json({ error: 'Failed to list garments' });
@@ -1373,11 +1374,15 @@ router.get('/garments', authMiddleware, requireDashboardProxy, async (req: any, 
 router.get('/catalog', authMiddleware, requireDashboardProxy, async (req: any, res: any) => {
   try {
     const user = req.user;
-    const items = await prisma.catalogProduct.findMany({
-      where: { userId: user.id },
-      orderBy: { updatedAt: 'desc' }
+    const cursor = readCatalogCursor(req.query.cursor);
+    if (!cursor) return res.status(400).json({ error: 'INVALID_CATALOG_CURSOR' });
+    const rows = await prisma.catalogProduct.findMany({
+      where: { userId: user.id, ...cursor }, orderBy: [...catalogOrder], take: catalogFetchSize,
+      select: { id: true, productId: true, productName: true, category: true, garmentType: true, imageUrl: true, status: true, updatedAt: true },
     });
+    const { items, nextCursor } = catalogPage(rows);
     res.json({
+      nextCursor,
       items: items.map((item) => ({
         productId: item.productId,
         productName: item.productName,
@@ -1403,6 +1408,10 @@ const syncCatalogHandler = async (req: any, res: any) => {
       return res.status(400).json({ error: 'PRODUCT_IDS_REQUIRED' });
     }
 
+    if (productIds.length + rawItems.length > 100) {
+      return res.status(400).json({ error: 'CATALOG_BATCH_TOO_LARGE', message: 'Submit up to 100 products per batch or use a catalog feed.' });
+    }
+
     const normalizedItems = [
       ...productIds
         .map((pid) => normalizeCatalogItem({ productId: pid, garmentType: 'upper' }))
@@ -1418,8 +1427,8 @@ const syncCatalogHandler = async (req: any, res: any) => {
 
     const { discovered, skipped } = await upsertCatalogProductsForUser(prisma, user.id, uniqueItems, 'manual_csv');
 
-    await prisma.user.update({
-      where: { id: user.id },
+    await prisma.user.updateMany({
+      where: { id: user.id, OR: [{ catalogLastSyncStatus: null }, { NOT: { catalogLastSyncStatus: { startsWith: 'FEED_QUEUED:' } } }] },
       data: {
         catalogLastSyncedAt: new Date(),
         catalogLastSyncStatus: `SYNCED_${discovered.length}_SKIPPED_${skipped.length}`,
@@ -1545,7 +1554,7 @@ router.get('/garments/:garmentId/thumbnail', authMiddleware, requireDashboardPro
     if (garment.thumbnailUrl.startsWith('local:')) {
       const buffer = readLocalUploadFile(garment.thumbnailUrl);
       if (!buffer) return res.status(404).json({ error: 'THUMBNAIL_NOT_FOUND' });
-      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Content-Type', garment.thumbnailUrl.endsWith('.webp') ? 'image/webp' : 'image/png');
       return res.send(buffer);
     }
     if (garment.thumbnailUrl.startsWith('s3://')) {
@@ -1555,7 +1564,7 @@ router.get('/garments/:garmentId/thumbnail', authMiddleware, requireDashboardPro
       const resp: any = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
       const chunks: Buffer[] = [];
       for await (const chunk of resp.Body) chunks.push(chunk);
-      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Content-Type', garment.thumbnailUrl.endsWith('.webp') ? 'image/webp' : 'image/png');
       return res.send(Buffer.concat(chunks));
     }
     return res.status(404).json({ error: 'THUMBNAIL_NOT_FOUND' });

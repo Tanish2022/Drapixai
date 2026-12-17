@@ -57,15 +57,17 @@ const run = async () => {
     });
     assertCondition(acceptance.ok, `Synthetic account acceptance failed with ${acceptance.status}`);
 
+    const recipient = crypto.generateKeyPairSync('rsa', { modulusLength: 3072 });
+    const publicKey = recipient.publicKey.export({ format: 'pem', type: 'spki' });
     const rotateResponse = await fetch(`${apiUrl}/analytics/api-key/rotate`, {
       method: 'POST',
-      headers: dashboardHeaders(firstDashboardKey),
+      headers: dashboardHeaders(firstDashboardKey), body: JSON.stringify({ publicKey }),
     });
-    const rotatePayload = await rotateResponse.json() as { apiKey?: string; kind?: string; error?: string };
+    const rotatePayload = await rotateResponse.json() as { encryptedKey?: string; kind?: string; error?: string };
     assertCondition(rotateResponse.ok, `Storefront key creation failed: ${rotatePayload.error || rotateResponse.status}`);
     assertCondition(rotatePayload.kind === 'manual', 'Storefront key endpoint returned the wrong key kind');
-    assertCondition(rotatePayload.apiKey, 'Storefront key endpoint did not return the one-time secret');
-    const storefrontKey = rotatePayload.apiKey;
+    assertCondition(rotatePayload.encryptedKey && !('apiKey' in rotatePayload), 'Expected only a sealed credential');
+    const storefrontKey = crypto.privateDecrypt({ key: recipient.privateKey, oaepHash: 'sha256' }, Buffer.from(rotatePayload.encryptedKey, 'base64')).toString();
 
     const storedStorefrontKey = await prisma.apiKey.findUnique({
       where: { keyHash: hashApiKey(storefrontKey) },

@@ -6,7 +6,7 @@ const button = document.getElementById('connect');
 const next = document.getElementById('continue');
 async function call(path, method) {
   const token = await shopify.idToken();
-  const response = await fetch(path, {method, credentials:'omit', cache:'no-store', redirect:'error', headers:{Authorization:'Bearer '+token}});
+  const response = await fetch(path, {method, credentials:'omit', signal:AbortSignal.timeout(15000), cache:'no-store', redirect:'error', headers:{Authorization:'Bearer '+token}});
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || 'UNAVAILABLE');
   return body;

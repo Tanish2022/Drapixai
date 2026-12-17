@@ -1,3 +1,4 @@
+import { processFeedImports } from './services/catalog-feed-worker';
 import { isTryOnIntakeEnabled } from './lib/tryon-intake';
 import { issueMonthlyApiBills } from './lib/metered-api';
 import { stockFashnHeaders, stockWorkerReady, STOCK_UPPER_CACHE, STOCK_UPPER_PROFILE } from './lib/stock-fashn-receipt';
@@ -5,6 +6,7 @@ import 'dotenv/config';
 import crypto from 'crypto';
 import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
+import { isStorefrontBrowserPath } from './lib/cors-origin-cache';
 import helmet from 'helmet';
 import { prisma } from './lib/prisma';
 import { createRequestRedis } from './lib/request-redis';
@@ -69,6 +71,13 @@ const requireProductionConfig = () => {
 
   const missing: string[] = [];
   const weak: string[] = [];
+  if (process.env.DEBUG || process.env.NODE_DEBUG || process.env.NODE_DEBUG_NATIVE) {
+    weak.push('Disable verbose runtime debugging in production');
+  }
+
+  if (Object.keys(process.env).some(name => /^DRAPIXAI_.*(?:_FIXTURE|DISPOSABLE_DB_APPROVAL)$/.test(name) && process.env[name])) {
+    weak.push('Remove synthetic test approvals from the production environment');
+  }
 
   const requireValue = (name: string) => {
     const value = (process.env[name] || '').trim();
@@ -278,7 +287,11 @@ const verifiedStorefrontOrigins = createVerifiedStorefrontOriginCache(prisma, {
 
 const allowAnyOrigin = allowedOrigins.includes('*');
 const trustProxy = (process.env.DRAPIXAI_TRUST_PROXY || '').trim();
-const exposeReadyDetails = process.env.NODE_ENV !== 'production' || process.env.DRAPIXAI_EXPOSE_READY_DETAILS === '1';
+function hasMonitoringCredential(header: string | undefined) {
+  const expected = Buffer.from(process.env.DRAPIXAI_METRICS_TOKEN || '');
+  const supplied = Buffer.from((header || '').replace(/^Bearer\s+/i, ''));
+  return expected.length >= 32 && supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
+}
 const aiServiceHeaders: Record<string, string> = {};
 if (process.env.DRAPIXAI_AI_SERVICE_TOKEN) {
   aiServiceHeaders['x-drapixai-service-token'] = process.env.DRAPIXAI_AI_SERVICE_TOKEN;
@@ -321,8 +334,18 @@ app.disable('x-powered-by');
 if (trustProxy) {
   app.set('trust proxy', trustProxy === '1' ? 1 : trustProxy);
 }
+// Loading the SDK is optional. Normal requests never wait for the collector.
+const traceEndpoint = process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
+const slowTracer: ReturnType<typeof import('./lib/slow-tracing').createSlowRequestTracer> | undefined =
+  traceEndpoint ? require('./lib/slow-tracing').createSlowRequestTracer(traceEndpoint) : undefined;
 app.use((req, res, next) => {
-  res.on('finish', () => observeHttpResponse(req.method, req.originalUrl.split('?')[0], res.statusCode, req.route?.path));
+  const start = slowTracer ? performance.now() : 0;
+  res.once('finish', () => {
+    const path = req.originalUrl.split('?')[0];
+    observeHttpResponse(req.method, path, res.statusCode, req.route?.path);
+    slowTracer?.observe(req.method, path, req.route?.path, res.statusCode,
+      performance.timeOrigin + start, performance.timeOrigin + performance.now());
+  });
   next();
 });
 app.use(helmet());
@@ -342,7 +365,7 @@ if (shopifyEnabled) {
   app.use('/shopify', shopifyStorefrontRoutes);
   app.use('/shopify/webhooks', express.raw({ type: 'application/json', limit: '2mb' }), shopifyWebhookRoutes);
 }
-app.use(cors({
+app.use(cors<Request>((req, options) => options(null, {
   async origin(origin, callback) {
     if (allowAnyOrigin || !origin || allowedOrigins.includes(origin)) {
       callback(null, true);
@@ -354,7 +377,7 @@ app.use(cors({
         callback(new Error('CORS_HTTPS_REQUIRED'));
         return;
       }
-      if (await verifiedStorefrontOrigins.allows(parsedOrigin.origin)) {
+      if (isStorefrontBrowserPath(req.path) && !parsedOrigin.port && parsedOrigin.origin === origin && await verifiedStorefrontOrigins.allows(parsedOrigin.origin)) {
         callback(null, true);
         return;
       }
@@ -364,8 +387,9 @@ app.use(cors({
     callback(new Error('CORS_ORIGIN_NOT_ALLOWED'));
   },
   exposedHeaders: sdkExposedHeaders,
-}));
+})));
 app.use('/events', express.json({ limit: '16kb' }));
+app.use('/performance/home', express.json({ limit: '1kb' }));
 app.use(express.json({ limit: '10mb' }));
 app.use(inputValidationMiddleware);
 
@@ -442,6 +466,8 @@ app.get('/ready', async (req, res) => {
   ]);
 
   const ready = databaseReady && redisReady && (!inferenceEnabled || aiReady);
+  const exposeReadyDetails = process.env.NODE_ENV !== 'production' ||
+    (process.env.DRAPIXAI_EXPOSE_READY_DETAILS === '1' && hasMonitoringCredential(req.headers.authorization));
   const payload = exposeReadyDetails ? {
     status: ready ? 'ready' : 'not_ready',
     checks: {
@@ -467,9 +493,7 @@ app.get('/ready', async (req, res) => {
 });
 
 app.get('/internal/metrics', async (req, res) => {
-  const expected = Buffer.from(process.env.DRAPIXAI_METRICS_TOKEN || '');
-  const supplied = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
-  if (expected.length < 32 || supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
+  if (!hasMonitoringCredential(req.headers.authorization)) {
     return res.status(404).json({ error: 'NOT_FOUND' });
   }
   try {
@@ -519,6 +543,8 @@ app.use((error: Error & { status?: number; statusCode?: number; type?: string },
 
 // Catch up after downtime. Each nonempty India calendar month is issued once.
 cron.schedule('* * * * *', withMaintenanceLease('monthly-api-bills', () => issueMonthlyApiBills(prisma)));
+
+cron.schedule('* * * * *', withMaintenanceLease('catalog-feed-imports', () => processFeedImports(prisma)));
 
 cron.schedule('0 0 * * *', withMaintenanceLease('trial-expiry', () => prisma.$executeRaw`
   UPDATE "User" SET "planType" = 'expired',

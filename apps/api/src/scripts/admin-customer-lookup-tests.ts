@@ -55,13 +55,37 @@ async function main() {
     assert.equal((await lookup(operator.customerId, adminKey)).status, 404);
     console.log('PASS The exact customer lookup requires an MFA admin session and excludes partial IDs and internal staff');
 
+    // Nonempty rows in both workspaces catch missing tenant predicates or
+    // accidental row multiplication in the dashboard's aggregate query.
+    for (const userId of [merchant.id, operator.id]) {
+      await prisma.garment.createMany({ data: [
+        { userId, garmentId: 'ready', originalHash: marker, status: 'ready', cacheKey: 'fixture' },
+        { userId, garmentId: 'photo', originalHash: marker, thumbnailUrl: 'fixture' },
+        { userId, garmentId: 'empty', originalHash: marker, status: 'ready' },
+      ] });
+      await prisma.catalogProduct.create({ data: { userId, productId: 'fixture' } });
+      await prisma.garmentMatch.createMany({ data: [
+        { userId, garmentId: 'ready', suggestedProductId: 'fixture', confirmedProductId: 'fixture', status: 'confirmed' },
+        { userId, garmentId: 'photo', suggestedProductId: 'fixture' },
+      ] });
+      await prisma.tryOnResult.createMany({ data: [
+        { userId, engine: 'fixture', status: 'approved' },
+        { userId, engine: 'fixture', status: 'rejected' },
+      ] });
+    }
     const ownerHeaders = { authorization: 'Bearer ' + merchantKey, 'x-drapixai-dashboard-proxy-token': proxyToken };
     assert.equal((await fetch(origin + '/account/profile', { headers: { 'x-drapixai-dashboard-proxy-token': proxyToken } })).status, 401);
     for (const route of ['/account/profile', '/analytics/summary']) {
       const response = await fetch(origin + route + '?customerId=' + operator.customerId, {headers: ownerHeaders});
       assert.equal(response.status, 200);
-      const body = await response.json() as { customerId: string };
+      const body = await response.json() as Record<string, unknown>;
       assert.equal(body.customerId, merchant.customerId);
+      if (route === '/analytics/summary') {
+        assert.deepEqual([
+          body.uploadedGarmentCount, body.cacheReadyGarmentCount, body.discoveredProductCount,
+          body.suggestedMatchCount, body.confirmedMatchCount, body.approvedTryOnResultCount,
+        ], [2, 1, 1, 2, 1, 1]);
+      }
     }
     for (const kind of ['manual', 'shopify'] as const) {
       const serviceKey = await issueApiKeyForUser(prisma, merchant.id, { kind });
