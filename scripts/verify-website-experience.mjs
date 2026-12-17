@@ -543,7 +543,7 @@ const run = async () => {
   overrides.set('/shopify/preparation',{body:{counts:{ready:1},failures:[]}});
   await page.getByRole('button',{name:'Refresh product status'}).click();
   await page.getByRole('link',{name:'Continue product setup'}).waitFor();
-  overrides.set('/analytics/summary',{body:{...summary, storeVerified:true, approvedTryOnResultCount:1, warningFreeTryOnCount:1, recentRenders:[{status:'complete',productId:'fixture-top'}]}});
+  overrides.set('/analytics/summary',{body:{...summary, storeVerified:true, deliveredSetupResults:[{garmentId:'fixture-image',productId:'fixture-top',reviewed:true}], approvedTryOnResultCount:1, warningFreeTryOnCount:1, recentRenders:[{status:'complete',productId:'fixture-top'}]}});
   overrides.set('/sdk/garments',{body:{items:[{garmentId:'fixture-image', confirmedProductId:'fixture-top', status:'ready', cacheKey:'fixture-cache',garmentType:'upper'}]}});
   await page.getByRole('button',{name:'Refresh product status'}).click();
   await page.getByRole('heading',{name:'Preview the try-on button'}).waitFor();

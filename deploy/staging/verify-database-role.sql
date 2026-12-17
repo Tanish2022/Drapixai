@@ -57,6 +57,8 @@ BEGIN
     'UPDATE public."DeveloperAccount" SET "approvedLimitMinor" = 1',
     'UPDATE public."DeveloperAccount" SET "mandateValidUntil" = CURRENT_TIMESTAMP',
     'DELETE FROM public."UsageReservation"',
+    'DELETE FROM public."StoreTrialClaim"',
+    'UPDATE public."StoreTrialClaim" SET "attemptId" = ''changed''',
     'DELETE FROM public."SubscriptionDraw"',
     'UPDATE public."SubscriptionCreditPack" SET "credits" = 100',
     'INSERT INTO public."WalletDeposit" DEFAULT VALUES',

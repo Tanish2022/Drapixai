@@ -76,14 +76,18 @@ async function main() {
       if(nodes.length){nodes[0].variants.nodes=[{legacyResourceId:'1001',title:'Blue',image:{url:'https://cdn.shopify.com/s/files/synthetic/blue.png'}}] as any;nodes.push(product('301','Fixture Jeans','Jeans'));}
       return new Response(JSON.stringify({data:{products:{nodes,pageInfo:{hasNextPage:catalogMode==='cursor-loop',endCursor:catalogMode==='cursor-loop'?'same-cursor':null}}}}));
     }) as typeof fetch;
-    const remote=await import('../lib/remote-fetch');let feedMode='normal';
+    const remote=await import('../lib/remote-fetch');let feedMode='normal', proofMode='normal'; let proofOwner=b.id;
     (remote as any).safeFetchText=(async (target:string,options:any)=>{
       assert.equal(options.allowedProtocols[0],'https:');assert.ok(options.maxBytes<=2*1024*1024);
       const u=new URL(target);assert.equal(u.hostname,'private-store.example.invalid');
       if(u.pathname==='/feed.json')return {response:{ok:true,headers:new Headers({'content-type':'application/json'})},text:JSON.stringify([{productId:'private-1',productName:'Private Shirt',category:'Shirt',imageUrl:'https://private-store.example.invalid/shirt.png',userId:b.id},{productId:'private-lower',productName:'Jeans',category:'Jeans'}])};
       if(feedMode==='failure')throw new Error('SYNTHETIC_REMOTE_FAILURE');
-      const user=await prisma.user.findUniqueOrThrow({where:{id:b.id}});
-      return {response:{ok:true,headers:new Headers()},text:`<meta name="drapixai-domain-verification" content="${user.storeVerificationToken}" />`};
+      const user=await prisma.user.findUniqueOrThrow({where:{id:proofOwner}});
+      const tag = `<meta content='${user.storeVerificationToken}' name="drapixai-domain-verification">`;
+      const html: Record<string,string> = { comment: `<!--${tag}-->`, body: `<body>${tag}</body>`,
+        script: `<script>${tag}</script>`, wrong: `<meta name="other" content="${user.storeVerificationToken}">` };
+      return {response:{ok:true,headers:new Headers({'content-type': proofMode==='json'?'application/json':'text/html; charset=UTF-8'})},
+        text:html[proofMode] || `<html><head>${tag}</head></html>`};
     }) as any;
     const {default:shopify}=await import('../routes/shopify');const {default:webhooks}=await import('../routes/shopify-webhooks');const {default:account}=await import('../routes/account');const {default:storefront}=await import('../routes/shopify-storefront');
     const {default:embedded}=await import('../routes/shopify-embedded');
@@ -132,7 +136,18 @@ async function main() {
     assert.equal((await prisma.apiKey.findUniqueOrThrow({where:{id:removed.storefrontApiKeyId!}})).isActive,false);
     pass('Webhook HMAC, busy retry, stale-claim recovery, durable duplicate acknowledgement, shop binding and uninstall revocation operate through real HTTP/SQL');
     const settings=await request('/account/store',{domain:'private-store.example.invalid',syncSource:'feed_url',feedUrl:'https://private-store.example.invalid/feed.json'},auth(dashboardB));assert.equal(settings.status,200);
+    for (proofMode of ['comment','script','wrong','body','json']) {
+      assert.equal((await request('/account/store/verify',{},auth(dashboardB))).status,400,proofMode);
+    }
+    proofMode='normal';
     assert.equal((await request('/account/store/verify',{},auth(dashboardB))).status,200);
+    assert.equal((await request('/account/store',{domain:'PRIVATE-STORE.example.invalid.'},auth(dashboardA))).status,200);
+    assert.equal((await request('/account/store/verify',{},auth(dashboardA))).status,400);
+    proofOwner=a.id;
+    assert.equal((await request('/account/store/verify',{},auth(dashboardA))).status,409);
+    proofOwner=b.id;
+    assert.equal((await prisma.user.findUniqueOrThrow({where:{id:a.id}})).verifiedStoreDomain,null);
+    pass('Store proof requires the correct head tag on HTML, is tenant-bound and cannot claim an already verified host');
     const synced=await request('/account/store/resync',{userId:a.id},auth(dashboardB));assert.equal(synced.status,202);
     assert.equal(await prisma.catalogProduct.count({where:{userId:b.id,productId:'private-1'}}),0);
     const { processFeedImports } = await import('../services/catalog-feed-worker');

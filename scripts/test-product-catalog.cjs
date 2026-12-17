@@ -78,6 +78,7 @@ const readyShirt = [{ garmentId: 'photo', status: 'ready', cacheKey: 'prepared',
 const reviewed = {
   selectedPlan: 'growth', quotaRemaining: 1, storeVerified: true,
   approvedTryOnResultCount: 1, warningFreeTryOnCount: 1,
+  deliveredSetupResults: [{ garmentId: 'photo', productId: 'shirt', reviewed: true }],
   recentRenders: [{ status: 'complete', productId: 'shirt' }],
 };
 for (const planAccessActive of [undefined, false, true]) {

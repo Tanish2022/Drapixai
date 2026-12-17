@@ -76,6 +76,9 @@ export const fetchShopifyShop = async (shop: string, accessToken: string) => {
   };
 };
 
+import { mayLinkStore } from '../lib/store-ownership';
+import { lockBillingAccount } from '../lib/billing-lock';
+
 export const linkShopifyInstallation = async (
   prisma: PrismaClient,
   installation: ShopifyInstallation,
@@ -99,6 +102,10 @@ export const linkShopifyInstallation = async (
   });
   if (consumed.count !== 1) throw new Error('SHOPIFY_LINK_EXPIRED');
   const allowedDomain = current.primaryDomain || current.shopDomain;
+  await lockBillingAccount(transaction, userId);
+  if (!await mayLinkStore(transaction, userId, [current.shopDomain, allowedDomain])) {
+    throw new Error('TRIAL_STORE_LOCKED');
+  }
   let apiKeyId = current.storefrontApiKeyId;
   let encryptedStorefrontKey = current.encryptedStorefrontKey;
 
@@ -142,7 +149,6 @@ export const linkShopifyInstallation = async (
     await transaction.user.update({
       where: { id: userId },
       data: {
-        storeVerifiedAt: new Date(),
         catalogSyncSource: 'shopify',
       },
     });

@@ -343,7 +343,7 @@ router.post('/oauth/google', async (req, res) => {
       return res.status(401).json({ error: 'AUTH_SYNC_TOKEN_REQUIRED' });
     }
 
-    const { email, name, issueNewKey, selectedPlan } = req.body || {};
+    const { email, name, issueNewKey, selectedPlan, googleSubject } = req.body || {};
     if (!email) return res.status(400).json({ error: 'EMAIL_REQUIRED' });
     const normalizedEmail = normalizeEmail(String(email));
     const normalizedSelectedPlan = normalizeSelectedPlan(selectedPlan);
@@ -354,10 +354,19 @@ router.post('/oauth/google', async (req, res) => {
     if (requiresAdminMfa(normalizedEmail, user?.role)) {
       return res.status(403).json({ error: 'ADMIN_PASSWORD_MFA_REQUIRED' });
     }
+    if (user?.merchantMfaEnabled) return res.status(403).json({ error: 'MERCHANT_PASSWORD_MFA_REQUIRED' });
+    if (typeof googleSubject !== 'string' || !/^[A-Za-z0-9_-]{1,255}$/.test(googleSubject)) {
+      return res.status(400).json({ error: 'GOOGLE_SUBJECT_REQUIRED' });
+    }
+    const googleSubjectHash = crypto.createHash('sha256').update('google:' + googleSubject).digest('hex');
+    if (user && user.googleSubjectHash !== googleSubjectHash) {
+      return res.status(409).json({ error: 'ORIGINAL_SIGN_IN_REQUIRED' });
+    }
     if (!user) {
       user = await prisma.user.create({
         data: {
           email: normalizedEmail,
+          googleSubjectHash,
           emailVerifiedAt: new Date(),
           passwordHash: await hashPassword(crypto.randomBytes(32).toString('base64url')),
           companyName: name || null,
@@ -378,7 +387,6 @@ router.post('/oauth/google', async (req, res) => {
     }
 
     let apiKeyValue: string | null = null;
-    if (user.merchantMfaEnabled) return res.status(403).json({ error: 'MERCHANT_PASSWORD_MFA_REQUIRED' });
     const termsRequired = !await hasCurrentAccountTerms(prisma, user.id);
     if (issueNewKey) {
       apiKeyValue = await issueApiKeyForUser(prisma, user.id, { expectedAuthVersion: user.authVersion, ...(termsRequired ? {
@@ -388,6 +396,7 @@ router.post('/oauth/google', async (req, res) => {
 
     return res.json({ ok: true, userId: user.id, apiKey: apiKeyValue, termsRequired });
   } catch (error) {
+    if ((error as {code?:string})?.code === 'P2002') return res.status(409).json({ error: 'ORIGINAL_SIGN_IN_REQUIRED' });
     console.error('OAuth sync error:', formatLogError(error));
     return writeAuthFailure(res, error, 'OAUTH_SYNC_FAILED');
   }

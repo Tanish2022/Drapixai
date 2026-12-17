@@ -147,7 +147,7 @@ export default function MerchantOnboarding() {
           <Link prefetch={false} href="/dashboard" className="py-3 text-sm font-semibold underline underline-offset-4">Open full workspace</Link>
         </div>
         <ol className="my-8 grid gap-3 sm:grid-cols-3" aria-label="Setup stages">
-          {['Add one product', 'Preview your product', 'Connect your store'].map((label, index) => (
+          {['Add one product', 'Preview your product', 'Review and install'].map((label, index) => (
             <li key={label} aria-current={setup?.stage === index ? 'step' : undefined} className={`flex items-center gap-3 border p-4 ${setup?.stage === index ? 'border-[#31725b] bg-[#eaf0e9]' : 'border-black/10 bg-white'}`}>
               <span className="flex h-7 w-7 shrink-0 items-center justify-center border border-black/15 text-sm">{setup && setup.stage > index ? <Check aria-label="Complete" className="h-4 w-4" /> : index + 1}</span><span className="text-sm font-semibold">{label}</span>
             </li>
@@ -162,12 +162,19 @@ export default function MerchantOnboarding() {
         {loadError ? <div role="alert" className="mb-6 border border-[#d6a29c] bg-[#fbefed] p-5"><p>{loadError}</p><button onClick={() => void refresh()} disabled={busy} className={`${secondary} mt-3`}>Try loading again</button></div> : null}
         <FeedbackMessage feedback={message ? { message, tone: messageTone } : null} />
         {setup && summary && !loadError ? <>
+          {!summary.storeVerified && setup.stage < 2 && (
+            <aside className="mb-5 border border-black/10 bg-white p-5">
+              <h2 className="text-lg font-semibold">Connect your store before starting a trial</h2>
+              <p className="mt-2 text-sm leading-6">Verify your homepage or connect Shopify. Shopify stores can use their myshopify.com address.</p>
+              <div className="mt-2 flex flex-wrap gap-x-5">
+                <Link prefetch={false} className="inline-flex min-h-11 items-center font-semibold underline" href="/settings#store-basics">Verify my website</Link>
+                <Link prefetch={false} className="inline-flex min-h-11 items-center font-semibold underline" href="/sdk-install">Open Shopify setup</Link>
+              </div>
+            </aside>
+          )}
           {setup.stage === 0 ? <section className="border border-black/10 bg-white p-5 sm:p-8">
             <h2 className="font-serif text-3xl">Start with one shirt or top.</h2>
-            <p className="mt-4 flex flex-wrap items-center gap-x-2 text-sm text-[#505d54]">
-              Already on Shopify?
-              <Link prefetch={false} href="/sdk-install" className="inline-flex min-h-11 items-center gap-2 font-semibold text-[#183f32] underline underline-offset-4">Open Shopify setup <ArrowRight className="h-4 w-4" /></Link>
-            </p>
+
             {prepared.length > 0 ? <form onSubmit={confirm} className="mt-6 space-y-4 border border-[#9bb6a8] bg-[#f4f6f2] p-5">
               <h3 className="text-lg font-bold">Confirm the right product and photo</h3>
               <label className="block text-sm font-semibold">Prepared photo<select required value={selectedGarment} onChange={(event) => setSelectedGarment(event.target.value)} className={field}><option value="">Choose a photo</option>{prepared.map((item) => <option key={item.garmentId} value={item.garmentId}>{item.productName || item.displayName || item.garmentId}</option>)}</select></label>
@@ -204,7 +211,7 @@ export default function MerchantOnboarding() {
             <h2 className="font-serif text-3xl">Bring try-on to your store.</h2><p className="mt-4 leading-7 text-[#5d6961]">Your private preview has completed. Finish store verification and result review before installing for shoppers.</p>
             <ul className="mt-6 space-y-3 text-sm">{[
               { label: 'Store ownership verified', done: Boolean(summary.storeVerified) },
-              { label: 'Approved results and warning-free examples recorded', done: setup.reviewed },
+              { label: 'This product and photo have an approved, warning-free preview', done: setup.reviewed },
               { label: 'Try-ons available in your plan', done: setup.hasAllowance },
             ].map((item) => <li key={item.label} className="flex items-center gap-3"><span className={`border px-2 py-1 text-xs ${item.done ? 'border-[#9bb6a8] bg-[#eaf0e9]' : 'border-black/15'}`}>{item.done ? 'Done' : 'Pending'}</span>{item.label}</li>)}</ul>
             {!summary.storeVerified ? <Link prefetch={false} href="/settings#store-basics" className={`${primary} mt-6`}>Verify my store <ArrowRight className="h-4 w-4" /></Link> : !setup.hasAllowance ? <Link prefetch={false} href="/subscription" className={`${primary} mt-6`}>Review your allowance</Link> : setup.canInstall ? <Link prefetch={false} href="/sdk-install" className={`${primary} mt-6`}>Set up store installation <ArrowRight className="h-4 w-4" /></Link> : <div className="mt-6 border border-[#9bb6a8] bg-[#eaf0e9] p-4 text-sm leading-6">Result review is still pending. The DrapixAI team must record approval before you proceed. <Link href="/help" className="font-bold underline">Get help with review</Link></div>}

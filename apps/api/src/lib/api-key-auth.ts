@@ -294,6 +294,8 @@ const resolveStorefrontToken = async (prisma: PrismaClient, credential: string) 
         id: Number(claims.apiKeyId),
         userId: Number(claims.userId),
         kind: 'shopify',
+        shopifyInstallation: { status: 'active', uninstalledAt: null, userId: Number(claims.userId) },
+        domainWhitelist: claims.allowedDomain.trim().toLowerCase(),
         isActive: true,
         revokedAt: null,
         OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],

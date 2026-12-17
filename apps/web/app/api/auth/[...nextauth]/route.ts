@@ -26,8 +26,9 @@ const handler = NextAuth({
   secret: process.env.NEXTAUTH_SECRET,
   callbacks: {
     async signIn({ user, profile, account }) {
-      const googleProfile = profile as { email?: unknown; email_verified?: unknown; hd?: unknown } | undefined;
+      const googleProfile = profile as { email?: unknown; email_verified?: unknown; hd?: unknown; sub?: unknown } | undefined;
       if (account?.provider !== 'google' || googleProfile?.email_verified !== true
+        || typeof googleProfile.sub !== 'string' || googleProfile.sub !== account.providerAccountId
         || typeof googleProfile.email !== 'string'
         || typeof user.email !== 'string'
         || googleProfile.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) return false;
@@ -44,8 +45,9 @@ const handler = NextAuth({
             'Content-Type': 'application/json',
             ...(AUTH_SYNC_TOKEN ? { 'x-drapixai-auth-sync-token': AUTH_SYNC_TOKEN } : {}),
           },
-          body: JSON.stringify({ email: user.email, name: user.name, issueNewKey: true })
+          body: JSON.stringify({ email: user.email, name: user.name, googleSubject: googleProfile.sub, issueNewKey: true })
         });
+        if (res.status === 409) return '/auth/login?google=existing';
         if (res.status === 403) {
           const failure = await res.json().catch(() => null);
           if (failure?.error === 'MERCHANT_PASSWORD_MFA_REQUIRED' || failure?.error === 'ADMIN_PASSWORD_MFA_REQUIRED') return '/auth/login?factor=required';

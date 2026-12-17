@@ -30,7 +30,7 @@ const main = async () => {
   }
   await prisma.user.update({
     where: { id: user.id },
-    data: { storeVerifiedAt: new Date() },
+    data: { storeVerifiedAt: new Date(), verifiedStoreDomain: domain },
   });
   console.log(JSON.stringify({ ok: true, email, domain }));
 };

@@ -69,6 +69,46 @@ async function main() {
     assert.equal(summaryBody.customerId, owner.customerId);
     assert.equal(summaryBody.subscriptionStatus, 'inactive');
     console.log('PASS Real signup rejects the wrong OTP, creates one verified merchant and returns its customer ID on the inactive dashboard');
+    const other = await prisma.user.create({ data: {
+      email: crypto.randomUUID() + '@example.invalid', passwordHash: 'synthetic-only', planType: 'none'
+    } });
+    const result = { garmentId:'photo-1', productId:'shirt-1', engine:'synthetic', status:'approved' };
+    await prisma.tryOnResult.createMany({data:[
+      {...result, userId:other.id, warnings:[]},
+      {...result, userId:owner.id, warnings:['detail warning']},
+      {...result, userId:owner.id, warnings:[], rejectedAt:new Date()},
+      {...result, userId:owner.id, warnings:[], status:'generated'}
+    ]});
+    const checkWorkspace = async (expected: { garmentId:string; productId:string; reviewed:boolean }[]) => {
+      const [dashboard,profile] = await Promise.all(['/analytics/summary','/account/profile'].map(async path => {
+        const response = await call(path + '?userId=' + other.id, session);
+        assert.equal(response.status,200);
+        return response.json() as Promise<{customerId:string;deliveredSetupResults?:unknown}>;
+      }));
+      assert.equal(dashboard.customerId,owner.customerId);
+      assert.equal(profile.customerId,owner.customerId);
+      assert.deepEqual(dashboard.deliveredSetupResults,expected);
+    };
+    await checkWorkspace([]);
+    const credential = await resolveActiveApiKey(prisma,session);
+    assert.ok(credential);
+    const delivered = async (warnings:string[]) => {
+      const identity = {userId:owner.id, apiKeyId:credential.id, requestId:crypto.randomUUID()};
+      const preview = await prisma.tryOnResult.create({data:{...result,...identity,warnings,approvedAt:new Date()}});
+      return prisma.usageReservation.create({data:{
+        ...identity, kind:'tryon', status:'reserved', periodStart:new Date(), periodEnd:new Date(Date.now()+86400000),
+        admittedAt:new Date(), dispatchedAt:new Date(), tryOnResultId:preview.id,
+        quota:120, deliveryDue:new Date(Date.now()+300000), deliveryProof:crypto.randomBytes(32).toString('hex')
+      }});
+    };
+    const clean = await delivered([]);
+    await checkWorkspace([]);
+    await prisma.usageReservation.update({where:{id:clean.id},data:{status:'committed',settledAt:new Date()}});
+    await checkWorkspace([{garmentId:'photo-1',productId:'shirt-1',reviewed:true}]);
+    const warned = await delivered(['new warning']);
+    await prisma.usageReservation.update({where:{id:warned.id},data:{status:'committed',settledAt:new Date()}});
+    await checkWorkspace([{garmentId:'photo-1',productId:'shirt-1',reviewed:false}]);
+    console.log('PASS Concurrent profile and summary refresh ignore foreign IDs and exclude other stores, rejected, warned and unreviewed results');
     const machine = await issueApiKeyForUser(prisma, owner.id, { kind: 'manual' });
     const setupPath = '/account/security/authenticator/';
     assert.equal((await call(setupPath + 'setup', machine, {password})).ok, false);

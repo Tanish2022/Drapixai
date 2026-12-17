@@ -54,6 +54,7 @@ type AccountProfile = {
   domain?: string | null;
   storeConnected?: boolean;
   storeVerified?: boolean;
+  connectedShopifyDomain?: string | null;
   storeVerificationToken?: string | null;
   storeVerificationMetaTag?: string | null;
   storeVerifiedAt?: string | null;
@@ -311,7 +312,7 @@ export default function SettingsPage() {
             ...current,
             domain: payload?.domain || current.domain,
             storeVerified: payload?.storeVerified ?? current.storeVerified,
-            storeVerifiedAt: payload?.storeVerifiedAt ?? current.storeVerifiedAt,
+            storeVerifiedAt: payload?.storeVerifiedAt ?? null,
             catalogSyncSource: payload?.catalogSyncSource || current.catalogSyncSource,
             catalogFeedUrl: payload?.catalogFeedUrl || current.catalogFeedUrl,
             storeVerificationMetaTag: payload?.storeVerificationMetaTag || current.storeVerificationMetaTag,
@@ -325,7 +326,7 @@ export default function SettingsPage() {
             domain: payload?.domain || current.domain,
             storeConnected: Boolean((payload?.domain || current.domain) && (payload?.storeVerified ?? current.storeVerified)),
             storeVerified: payload?.storeVerified ?? current.storeVerified,
-            storeVerifiedAt: payload?.storeVerifiedAt ?? current.storeVerifiedAt,
+            storeVerifiedAt: payload?.storeVerifiedAt ?? null,
             catalogSyncSource: payload?.catalogSyncSource || current.catalogSyncSource,
             catalogFeedUrl: payload?.catalogFeedUrl || current.catalogFeedUrl,
           }
@@ -746,7 +747,7 @@ export default function SettingsPage() {
             <div className={panelClass}>
               <p className={`text-sm mb-2 ${mutedTextClass}`}>Current progress</p>
               <p className={`font-medium ${strongTextClass}`}>
-                {profile.storeVerified ? 'Verified and connected' : profile.domain && profile.domain !== '*' ? 'Domain saved, verification pending' : 'Not connected yet'}
+                {profile.storeVerified ? 'Verified and connected' : profile.connectedShopifyDomain ? `Shopify connected · ${profile.connectedShopifyDomain}` : profile.domain && profile.domain !== '*' ? 'Domain saved, verification pending' : 'Not connected yet'}
               </p>
               <p className={`text-sm mt-2 ${mutedTextClass}`}>
                 {profile.domain && profile.domain !== '*' ? profile.domain : 'No store URL has been saved yet.'}
@@ -831,7 +832,7 @@ export default function SettingsPage() {
             <div className={`${panelClass} mt-4`}>
               <p className={`text-sm mb-2 ${mutedTextClass}`}>Verification meta tag</p>
               <p className={`text-sm mb-3 ${mutedTextClass}`}>
-                Add this to your storefront homepage only when you are ready to prove you control the live domain. It is not required to start testing garments in the dashboard.
+                Add this tag inside the &lt;head&gt; of the saved domain’s HTTPS homepage, publish it, then verify here. Use the final domain without redirects. A connected Shopify store already has its own proof.
               </p>
               <p className={`font-mono text-xs break-all ${strongTextClass}`}>{verificationMetaTag || 'Save store settings to generate the verification tag.'}</p>
               <div className="flex flex-wrap gap-3 mt-3">

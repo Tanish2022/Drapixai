@@ -172,7 +172,7 @@ test('Signup uses the full input, while invalid OTPs and overload cannot consume
 });
 test('A new merchant Google account uses the shared versioned hasher',async()=>{
   const f=authFixture(null),res=response();
-    await f.routes.get('/oauth/google')({headers:{'x-drapixai-auth-sync-token':'synthetic-google-sync'},body:{email:'google@example.test',name:'Fixture',issueNewKey:true}},res);
+    await f.routes.get('/oauth/google')({headers:{'x-drapixai-auth-sync-token':'synthetic-google-sync'},body:{email:'google@example.test',name:'Fixture',googleSubject:'fixture-subject',issueNewKey:true}},res);
   assert.equal(res.statusCode,200);assert.ok(f.current().passwordHash.startsWith('scrypt$v1$'));
 });
 

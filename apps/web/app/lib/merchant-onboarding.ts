@@ -19,6 +19,7 @@ export type SetupSummary = {
   productPreparationEnabled?: boolean;
   quotaRemaining: number;
   storeVerified?: boolean;
+  deliveredSetupResults?: { garmentId: string; productId: string; reviewed: boolean }[];
   approvedTryOnResultCount?: number;
   warningFreeTryOnCount?: number;
   recentRenders?: { status: string; productId?: string | null }[];
@@ -29,10 +30,10 @@ export function getMerchantSetup(summary: SetupSummary, garments: SetupGarment[]
   const ready = garments.filter((garment) =>
     (garment.garmentType || 'upper') === 'upper' && garment.status === 'ready' &&
     Boolean(garment.cacheKey && garment.confirmedProductId));
-  const previewed = ready.some((garment) => summary.recentRenders?.some((render) =>
-    render.status === 'complete' && render.productId === garment.confirmedProductId));
-  const reviewed = (summary.approvedTryOnResultCount || 0) > 0 &&
-    (summary.warningFreeTryOnCount || 0) > 0;
+  const previews = summary.deliveredSetupResults?.filter(result => ready.some(garment =>
+    result.productId === garment.confirmedProductId && result.garmentId === garment.garmentId)) ?? [];
+  const previewed = previews.length > 0;
+  const reviewed = previews.some(result => result.reviewed === true);
   const hasAllowance = summary.planAccessActive === true && summary.quotaRemaining > 0;
   return {
     hasAllowance,

@@ -1,6 +1,7 @@
 'use client';
 
 import { bottomsBeta, uploadCategories, readyTops } from '../lib/product-info';
+import { getMerchantSetup } from '../lib/merchant-onboarding';
 import CatalogProductSelect from './CatalogProductSelect';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -33,6 +34,8 @@ interface UsageData {
   rendersUsed: number;
   quota: number;
   quotaRemaining: number;
+  planAccessActive?: boolean;
+  deliveredSetupResults?: { garmentId: string; productId: string; reviewed: boolean }[];
   quotaReserved?: number;
   purchasedCredits?: number;
   nextCreditExpiry?: string | null;
@@ -548,11 +551,10 @@ export default function Dashboard() {
   const hasCacheReady = (usage.cacheReadyGarmentCount || 0) > 0 || garments.some((g) => Boolean(g.cacheKey) && g.status === 'ready');
   const hasSuggestedMatches = (usage.suggestedMatchCount || 0) > 0;
   const hasConfirmedMappings = (usage.confirmedMatchCount || 0) > 0;
-  const hasSdkPreviewResult = (usage.recentRenders || []).some((render) => render.status === 'complete') || usage.rendersUsed > 0;
-  const hasApprovedTryOnResult = (usage.approvedTryOnResultCount || 0) > 0;
-  const hasWarningFreeExamples = (usage.warningFreeTryOnCount || 0) > 0;
-  const readyForPreview = hasConfirmedMappings;
-  const readyForGoLive = hasVerifiedStore && hasConfirmedMappings && hasCacheReady && hasApprovedTryOnResult && hasWarningFreeExamples;
+  const setup = getMerchantSetup(usage, garments);
+  const hasSdkPreviewResult = setup.previewed;
+  const readyForPreview = setup.ready.length > 0 && setup.hasAllowance;
+  const readyForGoLive = setup.canInstall;
   const metered = usage.planType === 'api_metered';
   const isQuotaExhausted = !metered && usage.quotaRemaining <= 0;
   const isQuotaLow = !metered && !isQuotaExhausted && usage.quotaRemaining <= Math.max(50, Math.ceil(usage.quota * 0.1));
@@ -637,20 +639,14 @@ export default function Dashboard() {
     {
       label: 'Test SDK preview',
       done: hasSdkPreviewResult,
-      detail: hasSdkPreviewResult ? 'At least one preview request has run' : 'Run one internal preview before live install',
+      detail: hasSdkPreviewResult ? 'A preview completed for a matched product' : 'Run one internal preview before live install',
       href: '#plugin-demo',
     },
     {
-      label: 'Approve first results',
-      done: hasApprovedTryOnResult,
-      detail: `${usage.approvedTryOnResultCount || 0} approved try-on result(s)`,
-      href: '/admin',
-    },
-    {
-      label: 'Warning-free examples',
-      done: hasWarningFreeExamples,
-      detail: `${usage.warningFreeTryOnCount || 0} warning-free recent example(s)`,
-      href: '/admin',
+      label: 'Check product approval',
+      done: setup.reviewed,
+      detail: setup.reviewed ? 'Your product and photo have an approved, warning-free preview.' : 'Check the review status for the product you previewed.',
+      href: '/onboarding',
     },
     {
       label: 'Install live SDK',
@@ -905,7 +901,7 @@ export default function Dashboard() {
             <div className={`${panelClass} mt-4`}>
               <p className={`text-sm ${mutedTextClass}`}>Current rollout state</p>
               <p className={`text-lg font-semibold mt-1 ${strongTextClass}`}>
-                {usage.storeConnected ? 'Store verified and ready when you are' : usage.domain && usage.domain !== '*' ? 'Store URL saved, live verification can wait' : 'No live store setup yet'}
+                {usage.storeConnected ? 'Store verified and ready when you are' : usage.domain && usage.domain !== '*' ? 'Store URL saved. Verify ownership before checkout' : 'No live store setup yet'}
               </p>
               <p className={`text-sm mt-3 ${mutedTextClass}`}>
                 {usage.domain && usage.domain !== '*'

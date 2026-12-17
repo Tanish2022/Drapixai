@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 
 type OriginCachePrisma = {
   apiKey: {
-    findMany(args: Prisma.ApiKeyFindManyArgs): Promise<Array<{ domainWhitelist: string }>>;
+    findMany(args: Prisma.ApiKeyFindManyArgs): Promise<Array<{ domainWhitelist: string; user?: { verifiedStoreDomain: string | null } }>>;
   };
   shopifyInstallation: {
     findMany(args: Prisma.ShopifyInstallationFindManyArgs): Promise<Array<{ shopDomain: string; primaryDomain: string | null }>>;
@@ -43,7 +43,7 @@ export const createVerifiedStorefrontOriginCache = (
             domainWhitelist: { not: '' },
             user: { storeVerifiedAt: { not: null } },
           },
-          select: { domainWhitelist: true },
+          select: { domainWhitelist: true, user: { select: { verifiedStoreDomain: true } } },
         }),
         options.shopifyEnabled
           ? prisma.shopifyInstallation.findMany({
@@ -55,7 +55,7 @@ export const createVerifiedStorefrontOriginCache = (
       const next = new Set<string>();
       for (const key of manualKeys) {
         const host = normalizeHost(key.domainWhitelist);
-        if (host) next.add(host);
+        if (host && key.user?.verifiedStoreDomain === host) next.add(host);
       }
       for (const installation of installations) {
         const shopDomain = normalizeHost(installation.shopDomain);

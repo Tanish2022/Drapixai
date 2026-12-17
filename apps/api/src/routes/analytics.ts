@@ -1,6 +1,6 @@
 import { isTryOnIntakeEnabled } from '../lib/tryon-intake';
 import { ENABLE_LOWER_BODY, LOWER_BODY_ALLOWED_CATEGORIES } from '../lib/garment-access';
-import { normalizePublicDomain } from '../lib/remote-fetch';
+import { storeHost } from '../lib/store-ownership';
 import { createPublicKey, publicEncrypt, randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import { getAccountAccessContext } from '../lib/metered-api';
@@ -58,7 +58,7 @@ router.get('/summary', async (req, res) => {
     { used: rendersUsed, reserved: quotaReserved, purchasedCredits = 0, nextCreditExpiry },
     user, daily, recentRenders, recentTryOnResults,
     { uploadedGarmentCount, cacheReadyGarmentCount, discoveredProductCount,
-      suggestedMatchCount, confirmedMatchCount, approvedTryOnResultCount },
+      suggestedMatchCount, confirmedMatchCount, approvedTryOnResultCount, deliveredSetupResults },
   ] = await Promise.all([
     getUserQuotaUsage(prisma, validKey.userId, now),
     prisma.user.findUnique({
@@ -67,7 +67,9 @@ router.get('/summary', async (req, res) => {
         planType: true, subscriptionStatus: true, subscriptionProvider: true,
         subscriptionCurrentPeriodEndsAt: true, trialExpiresAt: true, customerId: true,
         email: true, companyName: true, selectedPlan: true,
-        subscriptionPlan: true, storeVerifiedAt: true, catalogSyncSource: true,
+        subscriptionPlan: true, storeVerifiedAt: true, verifiedStoreDomain: true, catalogSyncSource: true,
+        shopifyInstallations: { where: { status: 'active', uninstalledAt: null }, orderBy: { id: 'asc' },
+          take: 1, select: { shopDomain: true, linkedAt: true } },
         catalogFeedUrl: true, catalogLastSyncedAt: true, catalogLastSyncStatus: true,
       },
     }),
@@ -104,7 +106,10 @@ router.get('/summary', async (req, res) => {
     subscriptionCurrentPeriodEndsAt: user?.subscriptionCurrentPeriodEndsAt,
     trialExpiresAt: user?.trialExpiresAt,
   });
+  const shop = user?.shopifyInstallations[0];
   const normalizedDomain = (validKey.domainWhitelist || '').trim();
+  const customVerified = Boolean(user?.storeVerifiedAt && user.verifiedStoreDomain === normalizedDomain);
+  const verifiedAt = customVerified ? user?.storeVerifiedAt : shop?.linkedAt;
   
   res.json({
     planType: plan.normalizedPlan,
@@ -130,10 +135,12 @@ router.get('/summary', async (req, res) => {
     subscriptionCurrentPeriodEndsAt: user?.subscriptionCurrentPeriodEndsAt
       ? user.subscriptionCurrentPeriodEndsAt.toISOString()
       : null,
-    domain: normalizedDomain,
-    storeConnected: Boolean(normalizedDomain && normalizedDomain !== '*' && user?.storeVerifiedAt),
-    storeVerified: Boolean(user?.storeVerifiedAt),
-    storeVerifiedAt: user?.storeVerifiedAt ? user.storeVerifiedAt.toISOString() : null,
+    domain: customVerified ? normalizedDomain : shop?.shopDomain ?? normalizedDomain,
+    connectedShopifyDomain: shop?.shopDomain ?? null,
+    storeConnected: customVerified || Boolean(shop),
+    storeVerified: customVerified || Boolean(shop),
+    storeVerifiedAt: verifiedAt?.toISOString() ?? null,
+    deliveredSetupResults,
     catalogSyncSource: user?.catalogSyncSource || 'manual',
     catalogFeedUrl: user?.catalogFeedUrl || '',
     catalogLastSyncedAt: user?.catalogLastSyncedAt ? user.catalogLastSyncedAt.toISOString() : null,
@@ -166,7 +173,7 @@ router.post('/domain', async (req, res) => {
   let domain: string;
   try {
     if (typeof req.body?.domain !== 'string' || req.body.domain.length > 253) throw new Error();
-    domain = normalizePublicDomain(req.body.domain);
+    domain = storeHost(req.body.domain);
     if (!domain || domain === '*') throw new Error();
   } catch {
     return res.status(400).json({ error: 'INVALID_DOMAIN' });
@@ -178,7 +185,7 @@ router.post('/domain', async (req, res) => {
 
   await prisma.$transaction([
     prisma.user.update({ where: { id: validKey.userId }, data: {
-      storeVerifiedAt: null, storeVerificationToken: 'drapix_' + randomBytes(18).toString('base64url'),
+      storeVerifiedAt: null, verifiedStoreDomain: null, storeVerificationToken: 'drapix_' + randomBytes(18).toString('base64url'),
     } }),
     prisma.apiKey.update({ where: { id: validKey.id, domainWhitelist: '*', isActive: true }, data: { domainWhitelist: domain } }),
     prisma.apiKey.updateMany({ where: { userId: validKey.userId, kind: 'manual', isActive: true }, data: { domainWhitelist: domain } }),

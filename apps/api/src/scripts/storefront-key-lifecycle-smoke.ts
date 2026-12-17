@@ -78,7 +78,7 @@ const run = async () => {
 
     await prisma.user.update({
       where: { id: user.id },
-      data: { storeVerifiedAt: new Date() },
+      data: { storeVerifiedAt: new Date(), verifiedStoreDomain: 'smoke.example.com' },
     });
     const corsResponse = await fetch(`${apiUrl}/sdk/validate`, {
       method: 'OPTIONS',

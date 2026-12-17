@@ -25,6 +25,8 @@ model User {
   themePreference                 String                @default("light")
   storeVerificationToken          String?
   storeVerifiedAt                 DateTime?
+  verifiedStoreDomain             String?               @unique
+  googleSubjectHash               String?               @unique
   catalogSyncSource               String?
   catalogFeedUrl                  String?
   catalogLastSyncedAt             DateTime?
@@ -500,6 +502,17 @@ model ShopifyWebhookEvent {
 
   @@index([shopDomain, receivedAt])
   @@index([topic, receivedAt])
+}
+
+// Persist pseudonymous claims across account removal. Abandoned, provider-closed
+// unpaid attempts can be retried. A missing billing record fails closed.
+model StoreTrialClaim {
+  storeHash String
+  attemptId String
+  createdAt DateTime @default(now())
+
+  @@id([storeHash, attemptId])
+  @@index([attemptId])
 }
 
 model BillingCheckoutAttempt {

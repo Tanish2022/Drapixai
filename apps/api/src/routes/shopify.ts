@@ -186,6 +186,7 @@ router.post('/link', authMiddleware, requireDashboardProxy, async (req: any, res
       themeEditorUrl: buildShopifyThemeEditorUrl(linked.shopDomain),
     });
   } catch (error) {
+    if (error instanceof Error && error.message === 'TRIAL_STORE_LOCKED') return res.status(409).json({ error: error.message });
     console.error('Shopify link error:', formatLogError(error));
     return res.status(500).json({ error: 'SHOPIFY_LINK_FAILED' });
   }

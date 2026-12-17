@@ -5,6 +5,7 @@ import { BillingCheckoutAttempt, Prisma, User } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { appendSecurityAuditInTransaction } from '../lib/audit-log';
 import { hashBillingIdempotencyKey, normalizeBillingIdempotencyKey } from '../lib/billing';
+import { trialIdentities, trialAvailable, sameTrialStore } from '../lib/store-ownership';
 import { lockBillingAccount } from '../lib/billing-lock';
 import { runDatabaseTransaction } from '../lib/database-transaction';
 import { getPlanAccessContext, normalizeSelectedPlan, TRIAL_DAYS } from '../lib/plans';
@@ -49,7 +50,14 @@ async function claimAttempt(userId: number, keyHash: string, offer: Offer) {
   return runDatabaseTransaction(prisma, async db => {
     await lockBillingAccount(db, userId);
     const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+    const shops = await db.shopifyInstallation.findMany({
+      where: { userId, status: 'active', uninstalledAt: null },
+      select: { shopDomain: true, primaryDomain: true }
+    });
+    const identities = trialIdentities(user, shops);
+    if (!identities.length) return { error: 'STORE_VERIFICATION_REQUIRED' } as const;
     async function reuse(attempt: BillingCheckoutAttempt) {
+      if (!await sameTrialStore(db, attempt.id, identities)) return { error: 'TRIAL_STORE_LOCKED' } as const;
       const consent = await recordedTrial(db, attempt);
       if (consent.fee !== trialAmount(offer.currency) || consent.days !== TRIAL_DAYS || consent.upi !== allowsPayment(offer.currency, 'upi')) {
         return { error: 'BILLING_OFFER_CHANGED' } as const;
@@ -78,6 +86,7 @@ async function claimAttempt(userId: number, keyHash: string, offer: Offer) {
     if (pending?.status === 'created' && pending.providerSessionId && pending.expiresAt.getTime() > Date.now()
       && sameOffer(pending, offer)) return reuse(pending);
     if (pending) return { error: 'BILLING_CHECKOUT_IN_PROGRESS' } as const;
+    if (!await trialAvailable(db, identities)) return { error: 'BILLING_TRIAL_UNAVAILABLE' } as const;
     const expireBy = Math.floor(Date.now() / 1000) + checkoutSeconds;
     const attempt = await db.billingCheckoutAttempt.create({
       data: {
@@ -86,6 +95,7 @@ async function claimAttempt(userId: number, keyHash: string, offer: Offer) {
         expiresAt: new Date(expireBy * 1000), recurringStartAt: new Date((expireBy + trialSeconds) * 1000),
       }
     });
+    await db.storeTrialClaim.createMany({ data: identities.map(storeHash => ({ storeHash, attemptId: attempt.id })) });
     await appendSecurityAuditInTransaction(db, {
       actorUserId: userId, actorRole: 'brand_admin', action: 'billing.razorpay.trial_consent',
       targetType: 'billing_checkout', targetId: attempt.id,

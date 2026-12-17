@@ -33,6 +33,8 @@ export default function LoginPage() {
     const params = new URLSearchParams(window.location.search);
     if (params.get('google') === 'email') {
       setStatus('Please use email verification to sign up with this address, or sign in with your DrapixAI password.');
+    } else if (params.get('google') === 'existing') {
+      setStatus('Use the original sign-in method for this workspace. If you need a password, choose Forgot password.');
     } else if (params.has('error')) {
       setStatus('Google sign-in could not be completed. Try again or sign in with email.');
     }

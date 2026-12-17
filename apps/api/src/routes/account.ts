@@ -9,7 +9,10 @@ import { beginMerchantMfa, confirmMerchantSetup, consumeMerchantFactor, merchant
 import { appendSecurityAuditInTransaction } from '../lib/audit-log';
 import { runDatabaseTransaction } from '../lib/database-transaction';
 import { queueFeedImport } from '../services/catalog-feed-worker';
-import { normalizePublicDomain, safeFetchText } from '../lib/remote-fetch';
+import { matchesOwnershipTag, mayLinkStore, storeHost } from '../lib/store-ownership';
+import { lockBillingAccount } from '../lib/billing-lock';
+import { Prisma } from '@prisma/client';
+import { safeFetchText } from '../lib/remote-fetch';
 import { consumeVerificationCode, issueVerificationCode, normalizeEmail } from '../lib/verification';
 import { sendOtpEmail } from '../services/emailer';
 import { validatePasswordStrength } from '../lib/security';
@@ -20,7 +23,7 @@ const router = Router();
 const accountRateLimit = createRateLimitMiddleware(20, 15 * 60 * 1000);
 
 const generateVerificationToken = () => `drapix_${crypto.randomBytes(18).toString('base64url')}`;
-const normalizeDomainInput = (value: string) => normalizePublicDomain(value);
+const normalizeDomainInput = storeHost;
 const allowInsecureStoreVerification = () =>
   process.env.NODE_ENV !== 'production' && process.env.DRAPIXAI_ALLOW_INSECURE_STORE_VERIFICATION === '1';
 
@@ -124,6 +127,11 @@ router.get('/profile', async (req, res) => {
 
   const { user, activeKey } = resolved;
   if (activeKey.kind !== 'dashboard') return res.status(403).json({ error: 'DASHBOARD_CREDENTIAL_REQUIRED' });
+  const verified = Boolean(user.storeVerifiedAt && user.verifiedStoreDomain === activeKey.domainWhitelist);
+  const shop = await prisma.shopifyInstallation.findFirst({
+    where: { userId: user.id, status: 'active', uninstalledAt: null },
+    orderBy: { id: 'asc' }, select: { shopDomain: true }
+  });
   return res.json({
     customerId: user.customerId,
     email: user.email,
@@ -131,12 +139,13 @@ router.get('/profile', async (req, res) => {
     companyName: user.companyName || '',
     mobileNumber: user.mobileNumber || '',
     themePreference: user.themePreference || 'light',
-    storeConnected: Boolean(activeKey.domainWhitelist && activeKey.domainWhitelist !== '*' && user.storeVerifiedAt),
-    storeVerified: Boolean(user.storeVerifiedAt),
+    storeConnected: verified || Boolean(shop),
+    connectedShopifyDomain: shop?.shopDomain ?? null,
+    storeVerified: verified,
     domain: activeKey.domainWhitelist,
     storeVerificationToken: user.storeVerificationToken || null,
     storeVerificationMetaTag: user.storeVerificationToken ? buildVerificationMetaTag(user.storeVerificationToken) : null,
-    storeVerifiedAt: user.storeVerifiedAt?.toISOString() || null,
+    storeVerifiedAt: verified ? user.storeVerifiedAt!.toISOString() : null,
     catalogSyncSource: user.catalogSyncSource || 'manual',
     catalogFeedUrl: user.catalogFeedUrl || '',
     catalogLastSyncedAt: user.catalogLastSyncedAt?.toISOString() || null,
@@ -353,7 +362,7 @@ router.post('/store', async (req, res) => {
     prisma.user.update({
       where: { id: resolved.user.id, storeVerificationToken: resolved.user.storeVerificationToken },
       data: {
-        storeVerificationToken: nextToken, ...(domainChanged && { storeVerifiedAt: null }),
+        storeVerificationToken: nextToken, ...(domainChanged && { storeVerifiedAt: null, verifiedStoreDomain: null }),
         catalogSyncSource: normalizedSyncSource, catalogFeedUrl: normalizedFeedUrl,
         ...(normalizedFeedUrl !== resolved.user.catalogFeedUrl && { catalogLastSyncStatus: null }),
       },
@@ -373,8 +382,8 @@ router.post('/store', async (req, res) => {
     domain: activeKey.domainWhitelist,
     storeVerificationToken: user.storeVerificationToken,
     storeVerificationMetaTag: buildVerificationMetaTag(user.storeVerificationToken || nextToken),
-    storeVerified: Boolean(user.storeVerifiedAt),
-    storeVerifiedAt: user.storeVerifiedAt?.toISOString() || null,
+    storeVerified: Boolean(user.storeVerifiedAt && user.verifiedStoreDomain === activeKey.domainWhitelist),
+    storeVerifiedAt: user.verifiedStoreDomain === activeKey.domainWhitelist ? user.storeVerifiedAt?.toISOString() ?? null : null,
     catalogSyncSource: user.catalogSyncSource || 'manual',
     catalogFeedUrl: user.catalogFeedUrl || '',
   });
@@ -386,7 +395,9 @@ router.post('/store/verify', async (req, res) => {
     return res.status(401).json({ error: 'INVALID_API_KEY' });
   }
 
-  const domain = normalizeDomainInput(String(resolved.activeKey.domainWhitelist || ''));
+  let domain: string;
+  try { domain = storeHost(resolved.activeKey.domainWhitelist); }
+  catch { return res.status(400).json({ error: 'STORE_DOMAIN_NOT_CONFIGURED' }); }
   const token = resolved.user.storeVerificationToken;
   if (!domain || domain === '*' || !token) {
     return res.status(400).json({ error: 'STORE_DOMAIN_NOT_CONFIGURED' });
@@ -408,7 +419,8 @@ router.post('/store/verify', async (req, res) => {
         lastError = `Unable to fetch ${url}`;
         continue;
       }
-      if (html.includes(buildVerificationMetaTag(token)) || html.includes(`content="${token}"`)) {
+      if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'text/html'
+        && matchesOwnershipTag(html, token)) {
         matched = true;
         break;
       }
@@ -426,12 +438,24 @@ router.post('/store/verify', async (req, res) => {
   }
 
   const verifiedAt = new Date();
-  const saved = await prisma.user.updateMany({
-    where: { id: resolved.user.id, storeVerificationToken: token,
-      apiKeys: { some: { id: resolved.activeKey.id, isActive: true, domainWhitelist: domain } } },
-    data: { storeVerifiedAt: verifiedAt },
-  });
-  if (!saved.count) return res.status(409).json({ error: 'STORE_SETTINGS_CHANGED' });
+  try {
+    const failure = await runDatabaseTransaction(prisma, async db => {
+      await lockBillingAccount(db, resolved.user.id);
+      if (!await mayLinkStore(db, resolved.user.id, [domain])) return 'TRIAL_STORE_LOCKED';
+      const saved = await db.user.updateMany({
+        where: { id: resolved.user.id, storeVerificationToken: token,
+          apiKeys: { some: { id: resolved.activeKey.id, isActive: true, domainWhitelist: domain } } },
+        data: { storeVerifiedAt: verifiedAt, verifiedStoreDomain: domain },
+      });
+      return saved.count ? null : 'STORE_SETTINGS_CHANGED';
+    });
+    if (failure) return res.status(409).json({ error: failure });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return res.status(409).json({ error: 'STORE_ALREADY_LINKED' });
+    }
+    throw error;
+  }
   return res.json({ ok: true, storeVerified: true, storeVerifiedAt: verifiedAt.toISOString() });
 });
 

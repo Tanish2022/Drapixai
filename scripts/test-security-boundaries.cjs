@@ -114,10 +114,11 @@ test('Google sync requires the shared server credential', async () => {
 });
 
 test('Verified merchant OAuth remains usable', async () => {
-  const f = routeFixture({ id: 2, email: 'merchant@example.test', role: 'brand_admin', companyName: 'Fixture' });
+  const googleSubjectHash = require('node:crypto').createHash('sha256').update('google:fixture-subject').digest('hex');
+  const f = routeFixture({ id: 2, email: 'merchant@example.test', role: 'brand_admin', companyName: 'Fixture', googleSubjectHash });
   f.load('apps/api/src/routes/auth.ts');
   const res = response();
-  await f.routes.get('post:/oauth/google').at(-1)({ headers: { 'x-drapixai-auth-sync-token': f.env.DRAPIXAI_AUTH_SYNC_TOKEN }, body: { email: 'merchant@example.test', issueNewKey: true } }, res);
+  await f.routes.get('post:/oauth/google').at(-1)({ headers: { 'x-drapixai-auth-sync-token': f.env.DRAPIXAI_AUTH_SYNC_TOKEN }, body: { email: 'merchant@example.test', googleSubject:'fixture-subject', issueNewKey: true } }, res);
   assert.equal(res.statusCode, 200); assert.equal(f.issued.length, 1);
 });
 
@@ -185,7 +186,8 @@ test('Google callback rejects unverified email before syncing or issuing a key',
   });
   load('apps/web/app/api/auth/[...nextauth]/route.ts');
   assert.equal(options.providers.length, 1);
-  const attempt = (email, profile) => options.callbacks.signIn({ account:{provider:'google'}, user:{email}, profile });
+  const attempt = (email, profile) => options.callbacks.signIn({ account:{provider:'google',providerAccountId:'fixture-subject'}, user:{email}, profile:{sub:'fixture-subject',...profile} });
+  assert.equal(await attempt('merchant@gmail.com',{email:'merchant@gmail.com',email_verified:true,sub:'another'}), false);
   assert.equal(await attempt('merchant@gmail.com',{email:'merchant@gmail.com',email_verified:false}), false);
   assert.equal(await attempt('merchant@gmail.com',{email:'other@gmail.com',email_verified:true}), false);
   assert.equal(await attempt('merchant@example.test',{email:'merchant@example.test',email_verified:true}), '/auth/login?google=email');

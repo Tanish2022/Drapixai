@@ -36,6 +36,7 @@ async function main() {
         email: `p0-db-${marker}-${verified}@example.invalid`,
         passwordHash: 'synthetic-not-a-login',
         storeVerifiedAt: verified ? new Date() : null,
+        verifiedStoreDomain: verified ? 'verified.example.invalid' : null,
       } });
       userIds.push(user.id);
     }

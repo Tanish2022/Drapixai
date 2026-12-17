@@ -489,7 +489,11 @@ const enforceSdkRequestDomain = async (req: any, res: any) => {
     req.sdkDomainWhitelist = `mobile:${storefront.appId}`;
     return true;
   }
-  if (process.env.NODE_ENV === 'production' && !req.user?.storeVerifiedAt && !req.isDashboardPreview) {
+  const verifiedShopify = apiKey.kind === 'shopify' && storefront?.channel === 'web'
+    && storefront.allowedDomain === apiKey.domainWhitelist;
+  const verifiedCustom = req.user?.storeVerifiedAt && req.user.verifiedStoreDomain === apiKey.domainWhitelist
+    && (!storefront || storefront.allowedDomain === apiKey.domainWhitelist);
+  if (process.env.NODE_ENV === 'production' && !verifiedShopify && !verifiedCustom && !req.isDashboardPreview) {
     res.status(403).json({
       error: 'STOREFRONT_NOT_VERIFIED',
       message: 'Verify storefront ownership in the DrapixAI dashboard before enabling shopper try-on.'
@@ -598,7 +602,7 @@ router.post('/storefront-token', serverApiKeyMiddleware, async (req: any, res: a
     let appId: string | null = null;
     if (channel === 'web') {
       allowedDomain = String(apiKey.domainWhitelist || '').trim().toLowerCase();
-      if (!user.storeVerifiedAt || !allowedDomain || allowedDomain === '*') {
+      if (!user.storeVerifiedAt || user.verifiedStoreDomain !== allowedDomain || !allowedDomain || allowedDomain === '*') {
         return res.status(403).json({ error: 'STOREFRONT_NOT_VERIFIED' });
       }
     } else {

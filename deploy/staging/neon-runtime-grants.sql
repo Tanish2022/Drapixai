@@ -59,7 +59,7 @@ GRANT INSERT ("userId") ON TABLE public."DeveloperAccount" TO drapixai_staging_a
 -- statement --
 GRANT UPDATE ("voidedAt") ON TABLE public."SubscriptionCreditPack" TO drapixai_staging_api;
 -- statement --
-GRANT SELECT, INSERT ON TABLE public."SubscriptionDraw" TO drapixai_staging_api;
+GRANT SELECT, INSERT ON TABLE public."StoreTrialClaim", public."SubscriptionDraw" TO drapixai_staging_api;
 -- statement --
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."MerchantAuthenticator" TO drapixai_staging_api;
 -- statement --

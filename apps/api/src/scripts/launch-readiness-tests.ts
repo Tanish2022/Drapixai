@@ -832,7 +832,7 @@ assertIncludes(sdkRoute, "process.env.NODE_ENV !== 'production'", 'SDK domain au
 assertIncludes(sdkRoute, "if (process.env.NODE_ENV === 'production') return null;", 'Production SDK domain checks must require an Origin or Referer rather than trusting the API Host header');
 assertIncludes(sdkRoute, "error: 'SDK_DOMAIN_NOT_CONFIGURED'", 'SDK must fail closed when a production key has no configured storefront domain');
 assertIncludes(sdkRoute, "error: 'STOREFRONT_NOT_VERIFIED'", 'Production SDK traffic must require verified storefront ownership');
-assertIncludes(sdkRoute, "process.env.NODE_ENV === 'production' && !req.user?.storeVerifiedAt && !req.isDashboardPreview", 'Only scoped internal previews may bypass live storefront ownership checks');
+assertIncludes(sdkRoute, "process.env.NODE_ENV === 'production' && !verifiedShopify && !verifiedCustom && !req.isDashboardPreview", 'Only scoped internal previews may bypass live storefront ownership checks');
 assertNotIncludes(sdkRoute, 'const { domain } = req.body;', 'Public SDK validation must not trust a caller-supplied domain payload');
 assertNotIncludes(sdkJs, 'JSON.stringify({ domain: domain })', 'Browser SDK must let the API derive the storefront domain from the request origin');
 assertIncludes(apiServer, 'DRAPIXAI_ALLOW_SDK_DOMAIN_AUTO_BIND must be disabled in production', 'API startup must reject production domain auto-binding');

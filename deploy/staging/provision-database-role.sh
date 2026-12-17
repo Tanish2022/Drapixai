@@ -66,7 +66,7 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public."ApiUsageBill", public."UsageReserv
 GRANT SELECT ON TABLE public."DeveloperAccount", public."SubscriptionCreditPack", public."WalletDeposit" TO drapixai_staging_api;
 GRANT INSERT ("userId") ON TABLE public."DeveloperAccount" TO drapixai_staging_api;
 GRANT UPDATE ("voidedAt") ON TABLE public."SubscriptionCreditPack" TO drapixai_staging_api;
-GRANT SELECT, INSERT ON TABLE public."SubscriptionDraw" TO drapixai_staging_api;
+GRANT SELECT, INSERT ON TABLE public."StoreTrialClaim", public."SubscriptionDraw" TO drapixai_staging_api;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."MerchantAuthenticator" TO drapixai_staging_api;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, drapixai_staging_api;
 GRANT USAGE, SELECT ON SEQUENCE

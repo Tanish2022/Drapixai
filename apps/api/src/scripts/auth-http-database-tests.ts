@@ -188,7 +188,7 @@ const main = async () => {
 
     // Exercise the protected provider-sync boundary, not a live Google login.
     const oauth = await request('/auth/oauth/google', { client: 6, providerSync: true,
-      body: { email: emails[3], name: 'Synthetic Google identity', issueNewKey: true } });
+      body: { email: emails[3], googleSubject: 'synthetic-identity', name: 'Synthetic Google identity', issueNewKey: true } });
     assert.equal(oauth.status, 200); assert.equal(oauth.body.termsRequired, true);
     const google = await prisma.user.findUniqueOrThrow({ where: { email: emails[3] } });
     assert.equal(await prisma.accountTermsAcceptance.count({ where: { userId: google.id } }), 0);
@@ -197,6 +197,17 @@ const main = async () => {
     assert.equal((await request('/account/profile', { key: oauth.body.apiKey, client: 6 })).status, 200);
     assert.equal((await request('/auth/logout', { key: oauth.body.apiKey, client: 6, body: {} })).status, 200);
     assert.equal((await request('/auth/terms', { key: oauth.body.apiKey, client: 6 })).status, 401);
+    const sync = (email:string,googleSubject?:string) => request('/auth/oauth/google', {
+      client:6,providerSync:true,body:{email,googleSubject,issueNewKey:true}
+    });
+    assert.equal((await sync(emails[3])).status,400);
+    assert.equal((await sync(emails[3],'different-identity')).status,409);
+    assert.equal((await sync(a.email,'synthetic-identity')).status,409);
+    const returning = await sync(emails[3],'synthetic-identity');
+    assert.equal(returning.status,200);
+    assert.equal(returning.body.userId,google.id);
+    assert.equal(returning.body.termsRequired,false);
+    pass('Google returns to its own workspace and refuses missing subjects, a reassigned email and password-only accounts');
     pass('HTTP protected Google sync never infers acceptance; explicit authenticated acceptance promotes the same credential and logout revokes it');
 
     const statuses: number[] = [];

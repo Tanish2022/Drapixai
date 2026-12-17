@@ -175,9 +175,39 @@ async function main() {
     assert.equal(creates, 0);
     assert.equal(await db.billingCheckoutAttempt.count({where:{userId:user.id}}), 0);
     console.log('PASS Razorpay offers require a configured plan, currency, current price, cycle count and explicit consent');
+    assert.equal((await request('checkout', checkout)).status,409);
+    assert.equal(creates,0);
+    await db.user.update({where:{id:user.id},data:{verifiedStoreDomain:'checkout.brand-fixture.co.in',storeVerifiedAt:new Date()}});
     const opened = await checked(request('checkout', checkout));
     assert.equal(opened.url, subscription.short_url);
     assert.equal((await checked(request('checkout', checkout))).url, opened.url);
+    const { trialAvailable, trialIdentities, storeIdentity, mayLinkStore } = await import('../lib/store-ownership');
+    assert.equal(storeIdentity('https://BUY.Brand-Fixture.co.in./'), 'brand-fixture.co.in');
+    assert.notEqual(storeIdentity('brand-a.myshopify.com'), storeIdentity('brand-b.myshopify.com'));
+    assert.throws(()=>storeIdentity('myshopify.com'));
+    assert.throws(()=>storeIdentity('127.0.0.1'));
+    const unverified = {storeVerifiedAt:null, verifiedStoreDomain:null};
+    const shop = {shopDomain:'brand-a.myshopify.com',primaryDomain:'www.brand-fixture.co.in'};
+    await db.$transaction(async tx => {
+      assert.equal(await trialAvailable(tx,trialIdentities(unverified,[shop])),false);
+      assert.equal(await trialAvailable(tx,trialIdentities(unverified,[{...shop,primaryDomain:null}])),true);
+      assert.equal(await mayLinkStore(tx,user.id,['unrelated.io']),false);
+    });
+    const { runDatabaseTransaction } = await import('../lib/database-transaction');
+    const race = (host:string) => runDatabaseTransaction(db, async tx => {
+      const hashes = trialIdentities({verifiedStoreDomain:host,storeVerifiedAt:new Date()},[]);
+      if (!await trialAvailable(tx,hashes)) return false;
+      const account = await tx.user.create({data:{email:host+'@example.invalid',passwordHash:'synthetic',planType:'none'}});
+      const record = await tx.billingCheckoutAttempt.create({data:{
+        userId:account.id,plan:'starter',provider:'razorpay',status:'completed',
+        idempotencyKeyHash:crypto.randomBytes(32).toString('hex'),expiresAt:new Date(),
+      }});
+      await tx.storeTrialClaim.create({data:{storeHash:hashes[0],attemptId:record.id}});
+      return true;
+    });
+    assert.deepEqual((await Promise.all([race('a.parallel-test.co.uk'),race('b.parallel-test.co.uk')])).sort(),[false,true]);
+    console.log('PASS Two concurrent sibling-domain claims admit exactly one attempt');
+    console.log('PASS Trial requires verified ownership, blocks parent-domain and Shopify alias reuse and keeps independent shops separate');
     assert.equal(creates, 1);
     assert.equal(getPlanAccessContext(await account()).active, false);
     console.log('PASS Repeating Razorpay checkout creates one hosted subscription and grants no access on redirect');
@@ -207,6 +237,13 @@ async function main() {
       documentHash:CURRENT_TERMS.documentHash}, 'authenticated_account'));
     const otherKey = await issueApiKeyForUser(db, outsider.id, {kind:'dashboard'});
     const otherHeaders = {...headers, authorization:'Bearer '+otherKey};
+    await db.user.update({where:{id:outsider.id},data:{verifiedStoreDomain:'new.brand-fixture.co.in',storeVerifiedAt:new Date()}});
+    const duplicate = await originalFetch(origin+'/billing/razorpay/checkout',{method:'POST',headers:otherHeaders,body:JSON.stringify(checkout)});
+    assert.equal(duplicate.status,409);
+    assert.equal((await duplicate.json() as {error:string}).error,'BILLING_TRIAL_UNAVAILABLE');
+    assert.equal(creates,1);
+    await db.user.update({where:{id:outsider.id},data:{verifiedStoreDomain:'another-brand.myshopify.com'}});
+    console.log('PASS A second workspace using a sibling subdomain gets no second trial or provider session');
     assert.equal((await originalFetch(origin+'/billing/razorpay/trial-invoice?userId='+user.id, {headers:otherHeaders})).status,404);
     assert.equal((await originalFetch(origin+'/billing/razorpay/cancel', {method:'POST',headers:otherHeaders,
       body:JSON.stringify({confirm:true,subscriptionId})})).status,409);
@@ -263,6 +300,7 @@ async function main() {
     await checked(webhook('payment.captured', captureEvent));
     const prepaid = await replacementUser();
     assert.equal(prepaid.planType, 'trial');
+    assert.equal(await db.$transaction(tx=>mayLinkStore(tx,outsider.id,['other-shop.myshopify.com'])),false);
     assert.equal(prepaid.subscriptionStatus, 'non_renewing');
     assert.equal(prepaid.trialExpiresAt?.getTime(), subscription.start_at * 1000);
     assert.equal(getPlanAccessContext(prepaid).active, true);

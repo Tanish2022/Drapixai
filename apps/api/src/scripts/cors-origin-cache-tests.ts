@@ -11,7 +11,11 @@ const prisma = {
     async findMany() {
       manualQueries += 1;
       await new Promise((resolve) => setTimeout(resolve, 5));
-      return [{ domainWhitelist: 'store.example.com' }];
+      return [
+        { domainWhitelist: 'store.example.com', user: { verifiedStoreDomain: 'store.example.com' } },
+        { domainWhitelist: 'stale.example.com', user: { verifiedStoreDomain: 'store.example.com' } },
+        { domainWhitelist: 'legacy.example.com', user: { verifiedStoreDomain: null } },
+      ];
     },
   },
   shopifyInstallation: {
@@ -28,6 +32,8 @@ async function main() {
     cache.allows('https://store.example.com'),
     cache.allows('https://brand.myshopify.com'),
     cache.allows('https://www.brand.example'),
+    cache.allows('https://stale.example.com'),
+    cache.allows('https://legacy.example.com'),
     ...Array.from({ length: 50 }, (_, index) => cache.allows(`https://attacker-${index}.invalid`)),
   ]);
 
