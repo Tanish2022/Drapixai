@@ -1,4 +1,5 @@
 import { processFeedImports } from './services/catalog-feed-worker';
+import { releaseMissedDeliveries } from './lib/quota-reservations';
 import { isTryOnIntakeEnabled } from './lib/tryon-intake';
 import { issueMonthlyApiBills } from './lib/metered-api';
 import { stockFashnHeaders, stockWorkerReady, STOCK_UPPER_CACHE, STOCK_UPPER_PROFILE } from './lib/stock-fashn-receipt';
@@ -308,6 +309,7 @@ async function readGpuQueueDepth(): Promise<number> {
 }
 
 const sdkExposedHeaders = [
+  'x-drapixai-delivery-nonce',
   'x-drapixai-tryon-result-id',
   'x-drapixai-engine',
   ...stockFashnHeaders,
@@ -543,6 +545,7 @@ app.use((error: Error & { status?: number; statusCode?: number; type?: string },
 
 // Catch up after downtime. Each nonempty India calendar month is issued once.
 cron.schedule('* * * * *', withMaintenanceLease('monthly-api-bills', () => issueMonthlyApiBills(prisma)));
+cron.schedule('* * * * *', withMaintenanceLease('unconfirmed-deliveries', () => releaseMissedDeliveries(prisma)));
 
 cron.schedule('* * * * *', withMaintenanceLease('catalog-feed-imports', () => processFeedImports(prisma)));
 

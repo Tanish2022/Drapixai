@@ -1,3 +1,5 @@
+import { allocate, creditValue, balances } from '../lib/subscription-credits';
+import { wallet } from '../lib/developer-spend';
 import products from '../lib/product-catalog';
 import assert from 'assert';
 import crypto from 'crypto';
@@ -12,8 +14,19 @@ import { observeTryOnTerminalResponse, type TryOnLease } from '../lib/tryon-conc
 import { completePublicTryOn, PUBLIC_TRYON_ROUTE } from '../lib/public-tryon-completion';
 import {
   reserveTryOnUsage, markUsageDispatched, releaseUndispatchedUsage, releaseProvenNoResultUsage,
-  commitTryOnResultUsage, commitLegacyRenderUsage, QuotaTicket,
+  commitTryOnResultUsage as stageResult, confirmDelivery, releaseMissedDeliveries, commitLegacyRenderUsage, QuotaTicket,
 } from '../lib/quota-reservations';
+
+// Simulate both sides of a received image for the existing quota race and failure tests.
+async function commitTryOnResultUsage(...args: Parameters<typeof stageResult>) {
+  const [db, ticket, data, finalize] = args;
+  const proof = crypto.createHash('sha256').update(ticket.id).digest('hex');
+  const result = await stageResult(db, ticket, data, finalize, proof);
+  if (data.status === 'generated') {
+    assert.ok(await confirmDelivery(db, ticket.userId, ticket.apiKeyId, result.id, proof, () => true));
+  }
+  return result;
+}
 
 // Called only inside the guarded billing fixture. The caller owns cleanup of
 // these exact user IDs; no production endpoint or real inference is involved.
@@ -158,13 +171,13 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     const rollback = await reserve();
     await markUsageDispatched(prisma, rollback);
     const identifier = `quota_test_${marker.replace(/-/g, '')}`;
-    // A narrowly scoped, disposable-only trigger forces failure AFTER the result
-    // insert and first counter write, proving the entire settlement rolls back.
+    // Metadata is durable before acknowledgement. A failure in the second write
+    // must roll back every charge and leave a retryable confirmation.
     await prisma.$executeRawUnsafe(`CREATE FUNCTION "${identifier}"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."apiKeyId" = ${keys[0].id} THEN RAISE EXCEPTION 'SYNTHETIC_QUOTA_COUNTER_FAILURE'; END IF; RETURN NEW; END $$`);
     try {
       await prisma.$executeRawUnsafe(`CREATE TRIGGER "${identifier}" BEFORE INSERT OR UPDATE ON "UsageDaily" FOR EACH ROW EXECUTE FUNCTION "${identifier}"()`);
       await assert.rejects(() => commitTryOnResultUsage(prisma, rollback, data(rollback)));
-      assert.equal(await prisma.tryOnResult.count({ where: { requestId: rollback.requestId } }), 0);
+      assert.equal(await prisma.tryOnResult.count({ where: { requestId: rollback.requestId } }), 1);
       assert.equal(await getUserMonthlyUsage(prisma, user.id, nextAt), 0);
       assert.equal((await prisma.usage.aggregate({ where: { apiKey: { userId: user.id } }, _sum: { renderCount: true } }))._sum.renderCount, 1);
       assert.equal((await prisma.usageReservation.findUniqueOrThrow({ where: { id: rollback.id } })).status, 'reserved');
@@ -174,7 +187,7 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     }
     await commitTryOnResultUsage(prisma, rollback, data(rollback));
     assert.equal(await getUserMonthlyUsage(prisma, user.id, nextAt), 1);
-    console.log('PASS atomic result/counter/reservation rollback under a real database failure and successful retry');
+    console.log('PASS atomic confirmation rollback under a real database failure and successful retry');
 
     const legacy = await reserve('legacy_render');
     const render = await prisma.render.create({ data: { apiKeyId: legacy.apiKeyId, status: 'pending' } });
@@ -189,7 +202,7 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     try {
       await prisma.$executeRawUnsafe(`CREATE TRIGGER "${auditIdentifier}" BEFORE INSERT ON "SecurityAuditLog" FOR EACH ROW EXECUTE FUNCTION "${auditIdentifier}"()`);
       await assert.rejects(() => commitTryOnResultUsage(prisma, auditFailure, data(auditFailure)));
-      assert.equal(await prisma.tryOnResult.count({ where: { requestId: auditFailure.requestId } }), 0);
+      assert.equal(await prisma.tryOnResult.count({ where: { requestId: auditFailure.requestId } }), 1);
       assert.equal(await getUserMonthlyUsage(prisma, user.id, nextAt), 2);
       assert.equal((await prisma.usageReservation.findUniqueOrThrow({ where: { id: auditFailure.id } })).status, 'reserved');
     } finally {
@@ -337,6 +350,71 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     assert.equal((await prisma.apiUsageBill.findUniqueOrThrow({ where: { id: bill.id } })).issuedAt, null);
     assert.equal(await prisma.apiUsageBill.count({ where: { userId: app.id, issuedAt: { not: null } } }), 1);
     console.log('PASS monthly bill issuance catches up and runs twice with exactly one bill at the India month boundary');
+
+    const userId = app.id;
+    const unit = products.apiMetered.unitAmountMinor;
+    const fundedKey = (fundingMode: string) => prisma.apiKey.create({ data: {
+      userId, kind:'manual', fundingMode, monthlyLimitMinor:unit, serviceQuality:'standard',
+      domainWhitelist:'example.invalid', keyHash:crypto.randomBytes(32).toString('hex'),
+    } });
+    const prepaid = await fundedKey('prepaid');
+    const second = await fundedKey('prepaid');
+    const postpaid = await fundedKey('postpaid');
+    const request = (id:number, db=prisma) => reserveTryOnUsage(db,userId,id,crypto.randomUUID(),'tryon',at,true);
+    await prisma.developerAccount.create({ data: { userId, approvedLimitMinor: 2*unit } });
+    try {
+      assert.deepEqual(await request(prepaid.id), { ok:false, reason:'MFA_REQUIRED' });
+      await prisma.user.update({ where:{ id:userId },data:{ merchantMfaEnabled:true } });
+      assert.deepEqual(await request(prepaid.id), { ok:false, reason:'WALLET_INSUFFICIENT' });
+      assert.deepEqual(await request(postpaid.id), { ok:false, reason:'AUTOPAY_REQUIRED' });
+      await prisma.developerAccount.update({ where:{userId},data:{ mandateValidUntil: new Date(at.getTime()+3600000) } });
+      assert.deepEqual(await request(postpaid.id), { ok:false, reason:'PRIOR_BILL_UNPAID' });
+      await prisma.apiUsageBill.update({where:{id:old.id}, data:{paidAt:at,paymentId:crypto.randomUUID()}});
+      const authorized = await request(postpaid.id);
+      assert.ok(authorized.ok);
+      await releaseUndispatchedUsage(prisma,authorized.ticket);
+      await prisma.developerAccount.update({ where:{userId}, data:{ mandateValidUntil:null } });
+      assert.deepEqual(await request(postpaid.id),{ok:false,reason:'AUTOPAY_REQUIRED'});
+      const payment = { userId, paymentRef:crypto.randomUUID(), amountMinor:100000 };
+      await prisma.walletDeposit.create({ data: payment });
+      await assert.rejects(prisma.walletDeposit.create({ data: payment }));
+      const attempts = await Promise.all([request(prepaid.id), request(prepaid.id,replica)]);
+      assert.equal(attempts.filter(a => a.ok).length,1);
+      const admitted = attempts.find(a=>a.ok)!;
+      assert.ok(admitted.ok);
+      assert.deepEqual(await request(prepaid.id),{ok:false,reason:'KEY_BUDGET_EXCEEDED'});
+      const otherKey = await request(second.id);
+      assert.ok(otherKey.ok);
+      assert.equal((await wallet(prisma,userId)).held,unit*2);
+      await releaseUndispatchedUsage(prisma,otherKey.ticket);
+      await markUsageDispatched(prisma,admitted.ticket);
+      await commitTryOnResultUsage(prisma,admitted.ticket,data(admitted.ticket));
+      assert.deepEqual(await wallet(prisma,userId),{balance:100000-unit,available:100000-unit,held:0});
+      assert.equal((await prisma.apiUsageBill.findUniqueOrThrow({where:{id:bill.id}})).units,1);
+      console.log('PASS prepaid cross-key wallet, concurrent hard cap, unpaid period, mandate withdrawal and single-source debit');
+    } finally {
+      await prisma.walletDeposit.deleteMany({where:{userId}});
+      await prisma.developerAccount.delete({where:{userId}});
+    }
+
+    for (let miss = 1; miss <= 3; miss++) {
+      const admission = await reserveTryOnUsage(prisma, app.id, apiSuccess.apiKeyId, crypto.randomUUID(), 'tryon', new Date(), true);
+      assert.ok(admission.ok);
+      const pending = admission.ticket;
+      await markUsageDispatched(prisma, pending);
+      const proof = crypto.randomBytes(32).toString('hex');
+      const result = await stageResult(prisma, pending, data(pending), undefined, proof);
+      assert.equal(await confirmDelivery(prisma, user.id, pending.apiKeyId, result.id, proof, () => true), false);
+      assert.equal(await confirmDelivery(prisma, app.id, pending.apiKeyId, result.id, proof, () => false), false);
+      const future = new Date(Date.now() + 301000);
+      await Promise.all([releaseMissedDeliveries(prisma, future), releaseMissedDeliveries(replica, future)]);
+      assert.equal(await confirmDelivery(prisma, app.id, pending.apiKeyId, result.id, proof, () => true), false);
+      assert.equal((await prisma.apiKey.findUniqueOrThrow({ where: { id: pending.apiKeyId } })).missedDeliveries, miss);
+    }
+    assert.deepEqual(await reserveTryOnUsage(prisma, app.id, apiSuccess.apiKeyId, crypto.randomUUID(), 'tryon', new Date(), true),
+      { ok: false, reason: 'DELIVERY_CONFIRMATION_PAUSED' });
+    assert.equal((await prisma.apiUsageBill.findUniqueOrThrow({ where: { id: bill.id } })).units, 1);
+    console.log('PASS concurrent missing delivery cleanup, late and wrong-owner denial, key-only pause and zero extra billing');
     delete process.env.DRAPIXAI_METERED_API_ENABLED;
     for (const [planType, quota] of [['trial', products.trial.quota], ['growth', products.growth.quota], ['pro', 25000]] as const) {
       const isTrial = planType === 'trial';
@@ -376,6 +454,40 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
       await commitTryOnResultUsage(prisma, lastUnit.ticket, data(lastUnit.ticket));
       assert.equal(await getUserMonthlyUsage(prisma, paidUser.id, at), quota);
       assert.deepEqual(await reservePaid(), { ok: false, reason: 'QUOTA_EXCEEDED' });
+      if (planType === 'growth') {
+        assert.throws(()=>creditValue(79,'standard'));
+        assert.throws(()=>creditValue(80.2,'hd'));
+        assert.deepEqual(creditValue(81,'hd'),{deliveries:40,remainder:1});
+        assert.deepEqual(creditValue(80,'standard'),{deliveries:80,remainder:0});
+        const subscriptionId = crypto.randomUUID();
+        const userId = paidUser.id;
+        await prisma.user.update({where:{id:userId},data:{subscriptionId}});
+        const pack = (age:number) => ({ userId, subscriptionId, paymentRef:crypto.randomUUID(), credits:80,
+          purchasedAt:new Date(at.getTime()-age*86400000), expiresAt:new Date(at.getTime()+(90-age)*86400000) });
+        const firstPack=pack(89);
+        await prisma.subscriptionCreditPack.createMany({ data:[pack(90),firstPack,pack(0)] });
+        await assert.rejects(prisma.subscriptionCreditPack.create({data:firstPack}));
+        const lots=await balances(prisma,userId,subscriptionId,at);
+        assert.equal(lots.length,2);
+        assert.deepEqual(allocate(lots,'standard',at,true),[]);
+        assert.deepEqual(allocate(lots,'hd',lots[1].expiresAt,true),[{packRef:firstPack.paymentRef,credits:2}]);
+        assert.equal(allocate([{...lots[0],remaining:1}],'hd',at,false),null);
+        const pendingPack=await reservePaid();
+        assert.ok(pendingPack.ok);
+        assert.equal((await balances(replica,userId,subscriptionId,at))[0].remaining,79);
+        assert.ok(await releaseUndispatchedUsage(prisma,pendingPack.ticket));
+        const chargedPack=await reservePaid();
+        assert.ok(chargedPack.ok);
+        await markUsageDispatched(prisma,chargedPack.ticket);
+        await commitTryOnResultUsage(prisma,chargedPack.ticket,data(chargedPack.ticket));
+        assert.equal((await balances(prisma,userId,subscriptionId,at))[0].remaining,79);
+        assert.equal(await getUserMonthlyUsage(prisma,userId,at),quota);
+        await prisma.user.update({where:{id:userId},data:{subscriptionStatus:'canceled'}});
+        await prisma.user.update({where:{id:userId},data:{subscriptionStatus:'active'}});
+        assert.deepEqual(await balances(prisma,userId,subscriptionId,at),[]);
+        assert.deepEqual(await reservePaid(),{ok:false,reason:'QUOTA_EXCEEDED'});
+        console.log('PASS credits enforced after quota, earliest expiry, 90 days, release, single debit and permanent cancellation');
+      }
       if (isTrial) {
         await prisma.billingUsagePeriod.update({ where: { id: usage.id }, data: { renderCount: 175 } });
         assert.deepEqual(await reservePaid(), { ok: false, reason: 'QUOTA_EXCEEDED' });

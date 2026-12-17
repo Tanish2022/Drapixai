@@ -42,6 +42,8 @@ The server key requires `api:token:issue`. Requested scopes must also exist on t
 
 ## Standard try-on
 
+Use a private temporary file for `PRIVATE_RESPONSE_HEADERS`. Never log it. After full receipt, read the lowercase hexadecimal nonce in `x-drapixai-delivery-nonce` and the numeric `x-drapixai-tryon-result-id`. Hash the exact returned bytes with SHA-256 to lowercase hex, then SHA-256 the UTF-8 string `nonce:hexHash` to lowercase hex. Within five minutes post JSON `{"proof":"<digest>"}` with the same scoped bearer credential to `/v1/tryons/{id}/confirm`. HTTP 204 confirms settlement, including repeat acknowledgements. Retry only the proof on transient errors. Delete the temporary headers even on failure. A completed webhook records generation only. The browser SDK handles the equivalent `/sdk/delivery` exchange after successful image decoding.
+
 ```bash
 curl -X POST https://api.drapixai.com/v1/tryons \
   -H "Authorization: Bearer $DRAPIXAI_ACCESS_TOKEN" \
@@ -52,7 +54,7 @@ curl -X POST https://api.drapixai.com/v1/tryons \
   -F "quality=standard" \
   -F "shopper_consent=true" \
   -F "privacy_policy_version=2026-10-18" \
-  --output result.png
+  --dump-header "$PRIVATE_RESPONSE_HEADERS" --output result.png
 ```
 
 Successful responses contain PNG bytes and the same `x-drapixai-*` quality and latency headers returned to the storefront SDK. `x-drapixai-media-retention: transient-only` and `x-drapixai-training-use: none` make the privacy contract machine-readable. Auto-rejected results return HTTP 422 and are not suitable for shopper display.
@@ -75,7 +77,7 @@ Starter and Growth require a recurring card mandate or, for eligible INR payment
 Standard previews support approved tops. Selected bottoms require private beta access and individual approval. Dresses and other one-piece garments are in development. Beta categories requiring extra review include short kurti, hoodie, sweatshirt. Unsupported product types include outerwear, long kurta, sari, complex layered outfits.
 <!-- product-catalog:end -->
 
-One unit is consumed only when `POST /v1/tryons` produces its first successful, publishable HTTP 200 result. The following do not consume another unit:
+One unit is consumed on the first valid delivery confirmation for a successful, publishable result. The following do not consume another unit:
 
 - HTTP 422 results rejected by the quality gate
 - validation, authentication, rate-limit, or upstream generation failures
@@ -84,13 +86,19 @@ One unit is consumed only when `POST /v1/tryons` produces its first successful, 
 
 Monthly plans cover approved upper-body garments and use a hard quota aligned to the subscription billing period, with no automatic overage billing at launch. Trial access requires a recorded expiry. When quota is exhausted, try-on creation returns HTTP 429. Use `GET /v1/usage` to read current usage, quota, remaining capacity, `period_start`, and `period_end`.
 
+### Private queue and developer controls
+
+These changes need the December 17 schema and matching API and SDK versions. The optional FIFO queue is disabled by default. Where enabled, call `POST /v1/queue` with the scoped bearer credential and JSON containing `productId` and `queueNonce`. Generate 32 random bytes as 64 lowercase hexadecimal characters for each job. Keep them private. Poll with the same pair every three seconds while connected. On `ready: true`, include the same `queueNonce` in the try-on multipart form. Recheck the response for capacity contention. A stale poll loses active priority after 20 seconds. The original position is recoverable for five minutes from the most recent successful heartbeat. A wait estimate uses configured service time and capacity. A ready response is advisory. The final Redis acquisition decides admission.
+
+For a funded Standard developer key, `GET /v1/usage` returns the key’s funding mode, quality, monthly limit, committed spend, in-flight holds and remaining budget in INR minor units. The dashboard endpoints under `/analytics/developer-keys` require a dashboard session through the authenticated proxy. Use `create`, `limit` or `revoke` with a fresh authenticator or recovery code. The server requires an RSA public key for creation. The account shares prepaid funds and a postpaid credit ceiling. Postpaid admission checks the current mandate and prior bills. No client may grant itself a deposit, mandate, approved limit or purchased credit pack.
+
 ### Monthly billing for third-party apps
 
-An eligible verified account opts in under **Subscription**. API keys belonging to that account share one bill. Each first publishable result adds the published unit price to the month in which the result settles. Failed and quality-rejected requests cost ₹0. Calls authenticated through the storefront cannot spend on this plan.
+The historical monthly sandbox uses **Subscription** to opt in. Postpaid API keys belonging to that account share one bill. Prepaid usage never enters that invoice. Each first publishable result adds the published unit price to the month in which the result settles. Failed and quality-rejected requests cost ₹0. Calls authenticated through the storefront cannot spend on this plan.
 
 The billing period starts at midnight on the 1st in Asia/Kolkata. The merchant dashboard shows current usage, the running INR total and issued bills with the customer ID and a unique bill number. Zero usage generates no bill. A bill can be paid individually in a configured Razorpay sandbox. There is no recurring debit. Use the [monthly calculator](https://drapixai.com/pricing#calculator) to estimate a bill.
 
-For metered accounts, `GET /v1/usage` returns `billing_mode: "monthly_metered"`, `currency: "INR"`, the current rate in paise as `unit_amount_minor`, and `accrued_amount_minor`. The `quota` and `remaining` fields are null. Duplicate requests use the existing 24-hour idempotency policy below.
+For the legacy monthly billing fixture, `GET /v1/usage` returns `billing_mode: "monthly_metered"`, `currency: "INR"`, the current rate in paise as `unit_amount_minor`, and `accrued_amount_minor`. The `quota` and `remaining` fields are null. Duplicate requests use the existing 24-hour idempotency policy below.
 
 ## Idempotency
 

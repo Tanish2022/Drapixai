@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shirt preview · Example store</title>
+<main>
+  <h1>Green cotton shirt</h1>
+  <p>Preview the look on your photo. Check the size chart before ordering.</p>
+  <div id="drapixai-container"></div>
+  <p id="fallback" hidden>Preview unavailable. You can still shop for this shirt.</p>
+</main>
+<script src="https://drapixai.com/sdk.js"></script>
+<script type="module">
+  import { mountTryOn } from './try-on.js';
+  mountTryOn({ productId:'shirt-42', appId:'com.example.store', apiOrigin:'https://api.drapixai.com' })
+    .catch(() => { document.querySelector('#fallback').hidden = false; });
+</script>
+</html>

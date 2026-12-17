@@ -11,6 +11,10 @@ import { PUBLIC_API_BASE_URL } from '@/app/lib/public-env';
 export const metadata: Metadata = DISCOVERY_PAGES['/docs'];
 
 const curlSnippet = `# Run this exchange on your backend. Never expose SERVER_API_KEY to a browser or app.
+set -euo pipefail
+umask 077
+HEADERS=$(mktemp)
+trap 'rm -f "$HEADERS"' EXIT
 REQUEST_ID=$(uuidgen) # Keep this value when retrying the same try-on.
 TOKEN=$(curl --max-time 15 -fsS -X POST '${PUBLIC_API_BASE_URL}/v1/tokens' \\
   -H 'Authorization: Bearer SERVER_API_KEY' \\
@@ -24,7 +28,19 @@ curl --max-time 120 -fsS -X POST '${PUBLIC_API_BASE_URL}/v1/tryons' \\
   -F 'person_image=@./person.jpg' \\
   -F 'garment_type=upper' \\
   -F 'quality=standard' \\
-  --output tryon-result.png`;
+  -F 'shopper_consent=true' \\
+  -F 'privacy_policy_version=2026-10-18' \\
+  -D "$HEADERS" --output tryon-result.png
+
+# Test client only. Confirm after receiving the entire file.
+ID=$(awk 'tolower($1)=="x-drapixai-tryon-result-id:"{print $2}' "$HEADERS" | tr -d '\\r')
+NONCE=$(awk 'tolower($1)=="x-drapixai-delivery-nonce:"{print $2}' "$HEADERS" | tr -d '\\r')
+[[ "$ID" =~ ^[1-9][0-9]*$ && "$NONCE" =~ ^[0-9a-f]{64}$ ]] || exit 1
+HASH=$(sha256sum tryon-result.png | cut -d' ' -f1)
+PROOF=$(printf '%s:%s' "$NONCE" "$HASH" | sha256sum | cut -d' ' -f1)
+curl --max-time 15 -fsS -X POST "${PUBLIC_API_BASE_URL}/v1/tryons/$ID/confirm" \\
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \\
+  --data "$(jq -nc --arg proof "$PROOF" '{proof:$proof}')"`;
 
 const steps = [
   {
@@ -173,7 +189,7 @@ export default function DocsPage() {
           <div className="border-b border-white/15 px-5 py-4">
             <h2 id="api-example" className="scroll-mt-24 font-semibold">Versioned REST API smoke test</h2>
             <p className="mt-2 text-sm leading-6 text-[#d3ddd5]">Get permission to use the photo first. Save one request ID for each try-on. If the connection drops, retry the same request with that ID so the API can recognize it.</p>
-            <p className="mt-1 text-sm text-[#9fac9f]">Uses a short-lived token, product scope, and an idempotency key.</p>
+            <p className="mt-1 text-sm text-[#9fac9f]">Confirm delivery within five minutes. If the confirmation fails, retry just that step. Keep headers and photos private and delete test copies after review.</p>
           </div>
           <pre className="overflow-x-auto p-5 text-sm leading-7 text-[#d3ddd5]"><code>{curlSnippet}</code></pre>
         </div>

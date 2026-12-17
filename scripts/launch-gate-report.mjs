@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { prepareComposeEnvFiles } from "./lib/temporary-compose-env.mjs";
 import { npmInvocation } from "./lib/npm-invocation.mjs";
+import { validateRollout } from "./lib/rollout-evidence.mjs";
 import { validatePublicQuality } from "./lib/launch-quality.mjs";
 
 const usage = "Usage: node scripts/launch-gate-report.mjs [--scope=status|repository|all] [--evidence=path]";
@@ -77,7 +78,7 @@ const isStrictDescendant = (parent, candidate) => {
   return relative.length > 0 && !relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative);
 };
 
-const validateEvidenceArtifact = (reference, expectedSha256, checkQuality, commit) => {
+const validateEvidenceArtifact = (reference, expectedSha256, passGate, commit) => {
   if (typeof reference !== "string" || !reference.trim()) {
     return { error: "evidence artifact path is missing" };
   }
@@ -107,7 +108,12 @@ const validateEvidenceArtifact = (reference, expectedSha256, checkQuality, commi
   if (sha256 !== expectedSha256.trim().toLowerCase()) {
     return { error: "evidence artifact sha256 does not match" };
   }
-  if (checkQuality) {
+  try {
+    validateRollout(passGate, bytes, commit);
+  } catch {
+    return { error: "required rollout measurements are missing or below threshold" };
+  }
+  if (passGate === "quality-matrix") {
     try {
       validatePublicQuality(root, bytes, commit);
     } catch {
@@ -134,7 +140,7 @@ function applyRecordedEvidence(gates, suppliedEvidence, commit) {
     const latestAllowedTime = Date.now() + 5 * 60 * 1000;
     const validReviewTime = !Number.isNaN(verifiedAtMs) && verifiedAtMs <= latestAllowedTime;
     const artifact = validateEvidenceArtifact(record.evidence, record.sha256,
-      gate.id === "quality-matrix" && record.status === "PASS", commit);
+      record.status === "PASS" ? gate.id : null, commit);
     if (!hasReviewer || !validReviewTime || artifact.error) {
       console.log(`PENDING ${gate.id} has incomplete evidence metadata${artifact.error ? `: ${artifact.error}` : ""}`);
       continue;

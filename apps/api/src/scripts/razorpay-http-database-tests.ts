@@ -126,6 +126,7 @@ async function main() {
     app.use(express.json());
     app.use('/billing', billing);
     app.use('/v1', (await import('../routes/v1')).default);
+    app.use('/sdk', (await import('../routes/sdk')).default);
     server = await new Promise<http.Server>((resolve, reject) => {
       const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
       listener.once('error', reject);

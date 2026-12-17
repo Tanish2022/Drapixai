@@ -7,7 +7,10 @@ import { getAccountAccessContext } from '../lib/metered-api';
 import { prisma } from '../lib/prisma';
 import { consumeMerchantFactor } from '../lib/merchant-mfa';
 import { createRateLimitMiddleware } from '../lib/rate-limit';
-import { issueApiKeyForUser, issueDashboardPreviewToken, resolveActiveApiKey } from '../lib/api-key-auth';
+import { runDatabaseTransaction } from '../lib/database-transaction';
+import { lockAccountUsage } from '../lib/usage';
+import { wallet, validLimit, postpaidBlocked } from '../lib/developer-spend';
+import { generateApiKey, hashApiKey, getApiEnvironment, issueApiKeyForUser, issueDashboardPreviewToken, resolveActiveApiKey } from '../lib/api-key-auth';
 import { requireDashboardProxy } from '../lib/dashboard-proxy-auth';
 import { getPlanName } from '../lib/plans';
 import { getTryOnConfidenceBadge, normalizeWarnings } from '../lib/tryon-quality';
@@ -52,7 +55,7 @@ router.get('/summary', async (req, res) => {
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 13));
   // Start the repeatable-read quota snapshot with the independent reporting reads.
   const [
-    { used: rendersUsed, reserved: quotaReserved },
+    { used: rendersUsed, reserved: quotaReserved, purchasedCredits = 0, nextCreditExpiry },
     user, daily, recentRenders, recentTryOnResults,
     { uploadedGarmentCount, cacheReadyGarmentCount, discoveredProductCount,
       suggestedMatchCount, confirmedMatchCount, approvedTryOnResultCount },
@@ -111,7 +114,8 @@ router.get('/summary', async (req, res) => {
     quota: plan.quota,
     productPreparationEnabled: isTryOnIntakeEnabled(),
     enabledBottoms: ENABLE_LOWER_BODY ? Array.from(LOWER_BODY_ALLOWED_CATEGORIES) : [],
-    quotaRemaining: Math.max(0, plan.quota - rendersUsed - quotaReserved),
+    purchasedCredits, nextCreditExpiry,
+    quotaRemaining: Math.max(0, plan.quota - rendersUsed - quotaReserved) + purchasedCredits,
     customerId: user?.customerId ?? null,
     email: user?.email || null,
     companyName: user?.companyName || null,
@@ -200,7 +204,7 @@ router.get('/api-key/status', async (req, res) => {
   if (!validKey) return;
 
   const storefrontKey = await prisma.apiKey.findFirst({
-    where: { userId: validKey.userId, kind: 'manual', isActive: true },
+    where: { userId: validKey.userId, kind: 'manual', fundingMode: null, isActive: true },
     orderBy: { createdAt: 'desc' },
     select: {
       id: true,
@@ -246,14 +250,43 @@ router.post('/sdk-preview-token', async (req, res) => {
   });
 });
 
-router.post(['/api-key/rotate', '/api-key/revoke'], async (req, res) => {
+// A funded key is separate from the storefront key. Never rotate all of an
+// account's developer keys when replacing a storefront credential.
+router.get('/developer-keys', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const auth = await resolveAnalyticsKey(req.headers.authorization, res);
+  if (!auth) return;
+  const userId = auth.userId;
+  const snapshot = await runDatabaseTransaction(prisma, async tx => {
+    await lockAccountUsage(tx, userId);
+    const keys = await tx.apiKey.findMany({ where: { userId, kind: 'manual', fundingMode: { not: null }, isActive: true },
+      select: { id: true, monthlyLimitMinor: true, serviceQuality: true, fundingMode: true, deliveryPausedAt: true } });
+    return { currency: 'INR', keys, wallet: await wallet(tx, userId) };
+  });
+  return res.json(snapshot);
+});
+
+router.post(['/api-key/rotate', '/api-key/revoke', '/developer-keys/create', '/developer-keys/limit', '/developer-keys/revoke'], async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const validKey = await resolveAnalyticsKey(req.headers.authorization, res);
   if (!validKey) return;
 
   const owner = await prisma.user.findUniqueOrThrow({ where: { id: validKey.userId } });
+  const action = req.path.toLowerCase().replace(/\/$/, '');
+  const developer = action.startsWith('/developer-keys/');
+  const creating = action.endsWith('/create');
+  if (developer && (owner.planType !== 'api_metered' || !owner.merchantMfaEnabled)) {
+    return res.status(403).json({ error: 'METERED_ACCOUNT_AND_MFA_REQUIRED' });
+  }
+  const { monthlyLimitMinor, fundingMode, quality, keyId } = req.body ?? {};
+  if (developer && ((!creating && !Number.isSafeInteger(keyId)) ||
+      (!action.endsWith('/revoke') && !validLimit(monthlyLimitMinor)) ||
+      (creating && (!['prepaid','postpaid'].includes(fundingMode) || quality !== 'standard')))) {
+    return res.status(400).json({ error: 'INVALID_KEY_TERMS' });
+  }
   let recipient;
-  if (!/^\/api-key\/revoke\/?$/i.test(req.path)) {
+  if (creating || action.endsWith('/rotate')) {
+    if (!owner.merchantMfaEnabled && getApiEnvironment() === 'live') return res.status(403).json({ error: 'MFA_REQUIRED' });
     const pem = req.body?.publicKey;
     try {
       if (typeof pem !== 'string' || pem.length > 2048 || !/^-----BEGIN PUBLIC KEY-----[\r\n]+[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\s*$/.test(pem)) throw new Error();
@@ -268,8 +301,44 @@ router.post(['/api-key/rotate', '/api-key/revoke'], async (req, res) => {
   if (!await consumeMerchantFactor(prisma, owner, req.body?.mfaCode)) {
     return res.status(403).json({ error: 'MFA_REQUIRED_OR_INVALID' });
   }
+  if (developer) {
+    const userId = owner.id;
+    const change = await runDatabaseTransaction(prisma, async tx => {
+      await lockAccountUsage(tx, userId);
+      const active = await tx.user.findFirst({ where: {
+        id: userId, authVersion: owner.authVersion, merchantMfaEnabled: true, planType: 'api_metered',
+      } });
+      if (!active) return { error: 'ACCOUNT_CHANGED' };
+      if (!creating) {
+        const updated = await tx.apiKey.updateMany({
+          where: { id: keyId, userId, kind: 'manual', fundingMode: { not: null }, isActive: true },
+          data: action.endsWith('/revoke') ? { isActive: false, revokedAt: new Date() } : { monthlyLimitMinor },
+        });
+        return updated.count ? { ok: true } : { error: 'KEY_NOT_FOUND' };
+      }
+      if (await tx.apiKey.count({ where: { userId, kind: 'manual', isActive: true } }) >= 10) return { error: 'KEY_LIMIT' };
+      if (fundingMode === 'postpaid') {
+        const blocked = await postpaidBlocked(tx, userId, new Date());
+        if (blocked) return { error: blocked };
+      }
+      // Staging may insert only userId. No UPDATE privilege on the mandate or credit ceiling.
+      if (!await tx.developerAccount.findUnique({ where:{ userId } })) {
+        await tx.$executeRaw`INSERT INTO "DeveloperAccount" ("userId") VALUES (${userId}) ON CONFLICT ("userId") DO NOTHING`;
+      }
+      const secret = generateApiKey();
+      const encryptedKey = publicEncrypt({ key: recipient!, oaepHash: 'sha256' }, Buffer.from(secret)).toString('base64');
+      const key = await tx.apiKey.create({ data: { userId, keyHash: hashApiKey(secret), kind: 'manual',
+        domainWhitelist: 'server.invalid', scopes: 'api:token:issue,api:tryon,api:usage', serviceQuality: quality, fundingMode, monthlyLimitMinor },
+        select: { id: true } });
+      return { id: key.id, encryptedKey };
+    });
+    return res.status('error' in change ? 409 : 200).json(change);
+  }
+  if (recipient && owner.planType === 'api_metered') {
+    return res.status(409).json({ error: 'USE_FUNDED_KEY' });
+  }
   if (!recipient) {
-    await prisma.apiKey.updateMany({ where: { userId: owner.id, kind: 'manual', isActive: true },
+    await prisma.apiKey.updateMany({ where: { userId: owner.id, kind: 'manual', fundingMode: null, isActive: true },
       data: { isActive: false, revokedAt: new Date() } });
     return res.json({ ok: true });
   }

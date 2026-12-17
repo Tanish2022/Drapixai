@@ -1,6 +1,7 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { normalizeRecordedBillingPlan, TRIAL_DAYS } from './plans';
 import { DatabaseLockBusy, runDatabaseTransaction } from './database-transaction';
+import { balances } from './subscription-credits';
 import { meteredPeriod } from './metered-api';
 
 const utcMonth = (at: Date) => ({
@@ -93,12 +94,13 @@ export const getUserMonthlyUsage = async (prisma: PrismaClient, userId: number, 
 };
 
 export const getUserQuotaUsage = async (prisma: PrismaClient, userId: number, at = new Date()) => {
-  // Read completed usage and outstanding reservations from the same snapshot.
+  // Read settled usage and outstanding reservations from the same snapshot.
   // Reporting can wait for the pool without competing for the quota writer lock.
   return prisma.$transaction(async (transaction) => {
     const user = await transaction.user.findUnique({
       where: { id: userId },
       select: { createdAt: true, planType: true, subscriptionProvider: true,
+        subscriptionId:true, subscriptionStatus:true,
         subscriptionCurrentPeriodStartsAt: true, subscriptionCurrentPeriodEndsAt: true, trialExpiresAt: true },
     });
     if (!user) return { used: 0, reserved: 0, period: null };
@@ -114,9 +116,14 @@ export const getUserQuotaUsage = async (prisma: PrismaClient, userId: number, at
       _sum: { renderCount: true },
     });
     const reserved = await transaction.usageReservation.count({
-      where: { userId, periodStart: period.periodStart, periodEnd: period.periodEnd, status: 'reserved' },
+      where: { userId, periodStart: period.periodStart, periodEnd: period.periodEnd, status: 'reserved', draws:{none:{}} },
     });
-    return { used: completed._sum.renderCount || 0, reserved, period };
+    const packs = user.subscriptionId && ['active','non_renewing'].includes(user.subscriptionStatus ?? '') &&
+      ['starter','growth','enterprise'].includes(user.planType) && user.subscriptionCurrentPeriodEndsAt && user.subscriptionCurrentPeriodEndsAt > at
+      ? await balances(transaction, userId, user.subscriptionId, at) : [];
+    return { used: completed._sum.renderCount || 0, reserved, period,
+      purchasedCredits: packs.reduce((n,p) => n + p.remaining, 0),
+      nextCreditExpiry: packs.find(p => p.remaining > 0)?.expiresAt ?? null };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 10_000, timeout: 5_000 });
 };
 

@@ -6,14 +6,28 @@ const { chromium } = require(require.resolve('playwright', {
   paths: [process.env.DRAPIXAI_BROWSER_MODULES || __dirname],
 }));
 
+const { createHash, randomBytes } = require('node:crypto');
 const budget = 500;
+const sha = data => createHash('sha256').update(data).digest('hex');
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jC1kAAAAASUVORK5CYII=', 'base64');
 
 async function main() {
   let mode = 'ok';
+  const proofs = [];
+  const nonce = randomBytes(32).toString('hex');
   let uploads = 0;
   let redirects = 0;
   const server = http.createServer((req, res) => {
+    if (req.url === '/sdk/delivery') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => {
+        proofs.push({ body: JSON.parse(body), auth: req.headers.authorization });
+        res.writeHead(proofs.length === 1 ? 503 : 204);
+        res.end();
+      });
+      return;
+    }
     req.resume();
     if (req.url === '/') return res.end('<!doctype html><title>SDK test</title><main id="drapixai-container"></main>');
     if (req.url === '/redirect-target') { redirects++; return res.end(); }
@@ -32,9 +46,9 @@ async function main() {
       if (mode === 'oversized-error') { res.write(' '.repeat(65537)); return res.end('{}'); }
       return res.end('{');
     }
-    res.writeHead(200, { 'Content-Type': 'image/png', 'x-drapixai-quality-score': '0.95' });
+    res.writeHead(200, { 'Content-Type': 'image/png', 'x-drapixai-quality-score': '0.95', 'x-drapixai-tryon-result-id': '42', 'x-drapixai-delivery-nonce': nonce });
     if (mode === 'image-stall') return void res.write(png.subarray(0, 8));
-    res.end(png);
+    res.end(mode === 'invalid-image' ? Buffer.from('corrupt') : png);
   });
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -103,11 +117,21 @@ async function main() {
     await generate.click();
     await waitStatus('Failed to fetch');
     assert.equal(redirects, 0);
+    mode = 'invalid-image';
+    await generate.click();
+    await waitStatus(/decod|SDK_INVALID_IMAGE_RESPONSE/i);
+    assert.equal(proofs.length, 0);
+    const priorUploads = uploads;
     mode = 'ok';
     await generate.click();
     await waitStatus('Your DrapixAI try-on is ready.');
     assert.equal(await page.evaluate(() => window.DrapixAI.lastResultMetadata.qualityScore), 0.95);
 
+    for (let i = 0; i < 40 && proofs.length < 2; i++) await delay(100);
+    const expected = { auth: 'Bearer synthetic-short-lived-token', body: { resultId: 42, proof: sha(nonce + ':' + sha(png)) } };
+    assert.deepEqual(proofs, [expected, expected]);
+    assert.equal(uploads, priorUploads + 1);
+    console.log('PASS invalid image unbilled, decoded receipt retried without uploading twice');
     const close = page.getByRole('button', { name: 'Close DrapixAI try-on' });
     await close.click();
     await open();

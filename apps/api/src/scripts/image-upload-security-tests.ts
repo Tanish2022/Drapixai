@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import sharp from 'sharp';
-import { isAllowedImageFileContent, removeLocalStoredFile } from '../lib/security';
+import { isAllowedImageFileContent, removeUploadedFile, removeLocalStoredFile } from '../lib/security';
 
 const asUpload = (filePath: string, mimetype: string): Express.Multer.File => ({
   fieldname: 'image',
@@ -28,6 +28,14 @@ async function main() {
       create: { width: 16, height: 16, channels: 3, background: '#1f7a55' },
     }).png().toFile(imagePath);
 
+    const memory = { ...asUpload(imagePath,'image/png'), path: '', buffer: fs.readFileSync(imagePath) };
+    assert.equal(await isAllowedImageFileContent(memory), true);
+    assert.equal(await isAllowedImageFileContent(memory, {maxPixels: 100}), false);
+    assert.equal(await isAllowedImageFileContent({...memory,mimetype:'image/jpeg'}),false);
+    removeUploadedFile(memory);
+    assert.ok(memory.buffer.every(byte => byte === 0));
+    assert.equal(await isAllowedImageFileContent(memory), false);
+    console.log('PASS in-memory shopper file type, pixel cap and buffer wipe');
     assert.equal(await isAllowedImageFileContent(asUpload(imagePath, 'image/png')), true);
     assert.equal(await isAllowedImageFileContent(asUpload(imagePath, 'image/jpeg')), false, 'MIME/header mismatch must fail');
     assert.equal(

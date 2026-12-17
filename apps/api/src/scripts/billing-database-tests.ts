@@ -15,6 +15,9 @@ const cleanupFixtures = async (prisma: PrismaClient, userIds: number[]) => {
   if (apiKeyIds.length > 0) {
     await prisma.$transaction([
       prisma.usageReservation.deleteMany({ where: { userId: { in: userIds } } }),
+      prisma.subscriptionCreditPack.deleteMany({ where: { userId: { in: userIds } } }),
+      prisma.walletDeposit.deleteMany({ where: { userId: { in: userIds } } }),
+      prisma.developerAccount.deleteMany({ where: { userId: { in: userIds } } }),
       prisma.apiUsageBill.deleteMany({ where: { userId: { in: userIds } } }),
       prisma.tryOnResult.deleteMany({ where: { userId: { in: userIds } } }),
       prisma.render.deleteMany({ where: { apiKeyId: { in: apiKeyIds } } }),

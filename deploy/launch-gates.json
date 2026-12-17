@@ -71,7 +71,7 @@
       "id": "gate-runner-cli",
       "label": "Help and invalid gate-runner options cannot start verification processes",
       "runner": "node",
-      "args": ["--test", "scripts/launch-gate-report-cli.test.mjs"]
+      "args": ["--test", "scripts/launch-gate-report-cli.test.mjs", "scripts/rollout-evidence.test.mjs"]
     },
     {
       "id": "node-runtime",

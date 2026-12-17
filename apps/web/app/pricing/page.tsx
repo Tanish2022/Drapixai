@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Check, Mail } from 'lucide-react';
 import MarketingFooter from '../components/MarketingFooter';
 import MarketingNav from '../components/MarketingNav';
+import QualityComparison from './QualityComparison';
 import MonthlyEstimate from './MonthlyEstimate';
 
 const exampleTryOns = 100;
@@ -49,6 +50,7 @@ export default function PricingPage() {
               </div>
             </div>
 
+            <QualityComparison>
             <div className="mt-8 grid gap-5 md:grid-cols-2">
               {monthlyPlans.map((plan) => (
                 <article key={plan.key} className="flex flex-col border border-black/12 bg-white">
@@ -76,6 +78,7 @@ export default function PricingPage() {
               Choosing a plan sets a preference only. No payment or trial starts at signup.{' '}
               <Link href="/auth/register" className="font-semibold text-[#183f32] underline underline-offset-4">Create a workspace without choosing a plan</Link>
             </p>
+            </QualityComparison>
             <MonthlyEstimate />
             <article id="pay-as-you-go-api" className="mt-6 border border-black/15 bg-white p-6 sm:p-8">
               <h3 className="text-2xl font-bold">{planCatalog.apiMetered.name}</h3>

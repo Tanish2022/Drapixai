@@ -52,7 +52,7 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, drapixai_staging_api;
 -- Explicit reviewed release tables, never all present or future tables.
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   public."User", public."ApiKey", public."ApiIdempotencyRecord",
-  public."Usage", public."UsageDaily", public."BillingUsagePeriod", public."UsageReservation",
+  public."Usage", public."UsageDaily", public."BillingUsagePeriod",
   public."EmailLog", public."Render", public."TryOnResult", public."TryOnFeedback",
   public."Garment", public."CatalogProduct", public."ShopifyInstallation",
   public."ShopifyTokenLease", public."ShopifySyncRun", public."ShopifyWebhookEvent",
@@ -62,7 +62,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
 TO drapixai_staging_api;
 GRANT SELECT, INSERT, DELETE ON TABLE public."EmailDeliveryEvent" TO drapixai_staging_api;
 GRANT SELECT, INSERT, UPDATE ON TABLE public."EmailRecipientSuppression" TO drapixai_staging_api;
-GRANT SELECT, INSERT, UPDATE ON TABLE public."ApiUsageBill" TO drapixai_staging_api;
+GRANT SELECT, INSERT, UPDATE ON TABLE public."ApiUsageBill", public."UsageReservation" TO drapixai_staging_api;
+GRANT SELECT ON TABLE public."DeveloperAccount", public."SubscriptionCreditPack", public."WalletDeposit" TO drapixai_staging_api;
+GRANT INSERT ("userId") ON TABLE public."DeveloperAccount" TO drapixai_staging_api;
+GRANT UPDATE ("voidedAt") ON TABLE public."SubscriptionCreditPack" TO drapixai_staging_api;
+GRANT SELECT, INSERT ON TABLE public."SubscriptionDraw" TO drapixai_staging_api;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."MerchantAuthenticator" TO drapixai_staging_api;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, drapixai_staging_api;
 GRANT USAGE, SELECT ON SEQUENCE

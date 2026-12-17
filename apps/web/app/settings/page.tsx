@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import DeveloperKeys from './DeveloperKeys';
 import MerchantAuthenticator from './MerchantAuthenticator';
 import FeedbackMessage, { LoadFailure, useFeedback } from '@/app/components/FeedbackMessage';
 import { getApiErrorMessage, requestJson, userError, WebsiteError, timedFetch as fetch, copyText } from '@/app/lib/user-feedback';
@@ -29,6 +30,7 @@ type UsageData = {
   email?: string | null;
   companyName?: string | null;
   planName: string;
+  planType?: string;
   selectedPlanName?: string | null;
   subscriptionStatus?: string | null;
   quotaRemaining: number;
@@ -887,14 +889,14 @@ export default function SettingsPage() {
                 <Copy className="w-4 h-4" />
                 Copy encrypted key
               </button>
-              <button
+              {usage.planType !== 'api_metered' && <button
                 type="button"
                 onClick={() => void runAction(() => manageApiKey('rotate'))} disabled={actionBusy || !wrappingPublicKey.trim().startsWith('-----BEGIN PUBLIC KEY-----')}
                 className={`inline-flex items-center gap-2 rounded-md border border-[#77a08b] px-4 py-2 text-sm hover:bg-white/[0.05] transition-colors ${strongTextClass}`}
               >
                 <KeyRound className="w-4 h-4" />
                 {storefrontKeyExists ? 'Rotate Key' : 'Create Key'}
-              </button>
+              </button>}
               {storefrontKeyExists && <button type="button" disabled={actionBusy} onClick={() => void runAction(() => manageApiKey('revoke'))}
                 className="rounded border px-4 py-2 text-sm">Revoke key</button>}
               <Link prefetch={false} href="/dashboard" className="inline-flex items-center gap-2 rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]">
@@ -905,6 +907,8 @@ export default function SettingsPage() {
                 Full Help
               </Link>
             </div>
+            {usage.planType === 'api_metered' && <DeveloperKeys publicKey={wrappingPublicKey} factor={keyFactor}
+              onChange={value => { setKeyFactor(''); if (value) setEncryptedKey(value); }} />}
           </div>
 
           <div className={cardClass}>

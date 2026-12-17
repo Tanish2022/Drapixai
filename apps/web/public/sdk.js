@@ -574,12 +574,113 @@
         var activeResultUrl = '';
         var activeController = null;
         var isClosed = false;
+        var resultExpiry;
+        var deliveryController;
+        var resultDeadline = 0;
+
+        function clearResult() {
+          clearTimeout(resultExpiry);
+          if (deliveryController) deliveryController.abort();
+          if (activeResultUrl) URL.revokeObjectURL(activeResultUrl);
+          activeResultUrl = '';
+          resultDeadline = 0;
+          result.removeAttribute('src');
+          resultShell.style.display = 'none';
+        }
+
+        function expireResult() {
+          if (!resultDeadline || Date.now() < resultDeadline) return;
+          clearResult();
+          status.textContent = 'Your preview expired. You can start another try-on.';
+        }
+
+        // Keep the file in the input while waiting. Poll only with a random job
+        // nonce and a short-lived product token. Never persist either in storage.
+        async function waitForPlace(id, photo, consent, signal) {
+          var nonce = Array.from(crypto.getRandomValues(new Uint8Array(32)),
+            function (n) { return n.toString(16).padStart(2, '0'); }).join('');
+          var lastContact = Date.now();
+          var credential, renewAt = 0;
+          while (!signal.aborted && Date.now() - lastContact < 300000) {
+            if (!consent.checked || personInput.files[0] !== photo) throw Error('Consent withdrawn.');
+            var state;
+            try {
+              if (Date.now() >= renewAt) {
+                credential = await resolveCredential(id, AbortSignal.any([signal, AbortSignal.timeout(8000)]));
+                renewAt = Date.now() + 180000;
+              }
+              var response = await fetch(config.baseUrl + '/sdk/queue', {
+                method: 'POST', headers: buildAuthorizationHeaders(credential, true), cache: 'no-store',
+                body: JSON.stringify({ productId: id, queueNonce: nonce }), credentials: 'omit',
+                redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(8000)])
+              });
+              if (!response.ok) throw Error('Queue unavailable. Please try later.');
+              state = await readResponseJson(response);
+            } catch (error) {
+              if (signal.aborted || !['TypeError','TimeoutError'].includes(error.name)) throw error;
+              status.textContent = 'Connection lost. Reconnecting for up to five minutes…';
+              await new Promise(function (resolve) { setTimeout(resolve, 3000); });
+              continue;
+            }
+            lastContact = Date.now();
+            if (state.ready === true) {
+              status.textContent = 'Preparing your preview…';
+              return nonce;
+            }
+            var estimate = Math.max(1, Number(state.estimateSeconds));
+            status.textContent = 'Queue position ' + state.position + '. Estimated wait about ' + estimate + ' seconds.';
+            await new Promise(function (resolve) { setTimeout(resolve, 3000); });
+          }
+          throw Error('Your place expired. Please start again.');
+        }
+
+        async function confirmPreview(received, signal, id) {
+          // Older private servers return no challenge. Never upload the image a second time.
+          if (!received.nonce) return;
+          if (!/^[0-9a-f]{64}$/.test(received.nonce) || !received.metadata.resultId) throw Error('Missing delivery reference');
+          async function sha256(bytes) {
+            return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+              function (value) { return value.toString(16).padStart(2, '0'); }).join('');
+          }
+          var hash = await sha256(await received.blob.arrayBuffer());
+          var proof = await sha256(new TextEncoder().encode(received.nonce + ':' + hash));
+          var body = JSON.stringify({ resultId: Number(received.metadata.resultId), proof: proof });
+          var until = Date.now() + 295000;
+          var delay = 1000;
+          var renewed = false;
+          while (!signal.aborted && Date.now() < until) {
+            try {
+              var response = await fetch(config.baseUrl + '/sdk/delivery', {
+                method: 'POST', headers: buildAuthorizationHeaders(received.credential, true), body: body,
+                redirect: 'error', cache: 'no-store', credentials: 'omit',
+                signal: AbortSignal.any([signal, AbortSignal.timeout(8000)])
+              });
+              if (response.ok) return;
+              if (!renewed && response.status === 401 && config.tokenProvider) {
+                renewed = true;
+                received.credential = await resolveCredential(id, AbortSignal.any([signal, AbortSignal.timeout(8000)]));
+                continue;
+              }
+              if (response.status < 500 && response.status !== 429) break;
+            } catch (_) { if (signal.aborted) return; }
+            await new Promise(function (resolve) { setTimeout(resolve, delay); });
+            delay = Math.min(15000, delay * 2);
+          }
+          if (!signal.aborted) throw Error('Delivery unconfirmed');
+        }
+        window.addEventListener('pagehide', closeModal);
+        document.addEventListener('visibilitychange', expireResult);
 
         function closeModal() {
           if (isClosed) {
             return;
           }
           isClosed = true;
+          window.removeEventListener('pagehide', closeModal);
+          document.removeEventListener('visibilitychange', expireResult);
+          personInput.value = '';
+          preview.removeAttribute('src');
+          clearResult();
           if (activeController) {
             activeController.abort();
           }
@@ -614,6 +715,8 @@
         });
 
         function updatePreview(file) {
+          if (activeController) activeController.abort();
+          clearResult();
           modal.querySelector('#drapix-consent').checked = false;
           if (activePreviewUrl) {
             URL.revokeObjectURL(activePreviewUrl);
@@ -627,6 +730,8 @@
         }
 
         function resetState() {
+          if (activeController) activeController.abort();
+          clearResult();
           if (activePreviewUrl) {
             URL.revokeObjectURL(activePreviewUrl);
             activePreviewUrl = '';
@@ -809,6 +914,11 @@
           try {
             var selectedPhoto = personInput.files[0];
             var form = new FormData();
+            if (validation.body && validation.body.queueEnabled) {
+              var queueNonce = await waitForPlace(productId || config.productId, selectedPhoto, consent, controller.signal);
+              controller.signal.throwIfAborted();
+              form.append('queueNonce', queueNonce);
+            }
             form.append('person_image', selectedPhoto);
             form.append('productId', productId || config.productId);
             form.append('quality', config.quality);
@@ -845,23 +955,25 @@
               if (SUPPORTED_IMAGE_TYPES.indexOf(contentType) === -1) throw new Error('SDK_INVALID_IMAGE_RESPONSE');
               var blob = await readResponseBlob(response, 64 * 1024 * 1024, contentType);
               if (!blob.size) throw new Error('SDK_INVALID_IMAGE_RESPONSE');
-              return { blob: blob, metadata: readTryOnMetadata(response) };
+              return { blob: blob, metadata: readTryOnMetadata(response),
+                nonce: response.headers.get('x-drapixai-delivery-nonce'), credential: credential };
             });
             if (isClosed) return;
             var metadata = previewResult.metadata;
             if (!metadata.latencyMs) {
               metadata.latencyMs = Date.now() - startedAt;
             }
-            if (activeResultUrl) {
-              URL.revokeObjectURL(activeResultUrl);
-            }
-            window.DrapixAI.lastResultMetadata = metadata;
-            if (typeof options.onResult === 'function') {
-              options.onResult(metadata);
-            }
-            if (isClosed) return;
+            clearResult();
             activeResultUrl = URL.createObjectURL(previewResult.blob);
             result.src = activeResultUrl;
+            try { await result.decode(); } catch (_) {
+              clearResult();
+              throw Error('SDK_INVALID_IMAGE_RESPONSE');
+            }
+            if (isClosed || selectedPhoto !== personInput.files[0] || !consent.checked || controller.signal.aborted) {
+              clearResult();
+              return;
+            }
             var resultMeta = modal.querySelector('#drapix-result-meta');
             if (resultMeta) {
               var latencyText = metadata.latencyMs ? ' - ' + (metadata.latencyMs / 1000).toFixed(1) + 's' : '';
@@ -871,6 +983,19 @@
             resultShell.style.display = 'block';
             progressBar.style.width = '100%';
             status.textContent = 'Your DrapixAI try-on is ready.';
+            var expiryText = new Date(Date.now() + 1800000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            if (resultMeta) resultMeta.textContent += ' This preview expires at ' + expiryText + ' or when closed.';
+            resultDeadline = Date.now() + 1800000;
+            resultExpiry = setTimeout(expireResult, 1800000);
+            deliveryController = new AbortController();
+            var delivered = deliveryController.signal;
+            window.DrapixAI.lastResultMetadata = metadata;
+            void confirmPreview(previewResult, delivered, productId || config.productId).catch(function () {
+              if (!delivered.aborted && typeof options.onError === 'function') {
+                options.onError({ message: 'DELIVERY_UNCONFIRMED', productId: productId || config.productId });
+              }
+            });
+            if (typeof options.onResult === 'function') options.onResult(metadata);
           } catch (error) {
             if (isClosed) {
               return;

@@ -776,7 +776,7 @@ assertIncludes(apiKeyAuth, 'prisma.apiKey.findUnique', 'Modern API-key authentic
 assertIncludes(apiKeyAuth, 'DRAPIXAI_ALLOW_LEGACY_API_KEYS', 'Legacy bcrypt API-key lookup must have an explicit migration gate');
 assertIncludes(apiKeyAuth, "process.env.NODE_ENV !== 'production'", 'Legacy API-key lookup must default off in production');
 assertIncludes(apiKeyAuth, "keyHash: { startsWith: '$2' }", 'Legacy fallback must inspect only bcrypt-backed keys');
-assertIncludes(apiKeyAuth, 'where: { userId, kind, isActive: true }', 'API-key rotation must deactivate only the requested key kind');
+assertIncludes(apiKeyAuth, 'where: { userId, kind, isActive: true, fundingMode: null }', 'Storefront rotation must leave all funded keys and other key kinds active');
 assertIncludes(apiKeyAuth, "const STOREFRONT_TOKEN_PREFIX = 'dpxst_'", 'Shopify storefronts must use recognizable short-lived credentials');
 assertIncludes(apiKeyAuth, "expiresIn: '5m'", 'Shopify storefront credentials must expire after five minutes');
 assertIncludes(apiKeyAuth, "algorithms: ['HS256']", 'Storefront token verification must pin its signing algorithm');
@@ -860,7 +860,8 @@ assertIncludes(analyticsRoute, 'router.use(requireDashboardProxy);', 'Analytics 
 assertIncludes(analyticsRoute, "router.post('/sdk-preview-token'", 'Dashboard proxy must issue scoped SDK preview credentials');
 assertIncludes(analyticsRoute, 'issueDashboardPreviewToken', 'Dashboard preview endpoint must use centralized signed token issuance');
 assertIncludes(analyticsRoute, 'getUserDailyUsage, getUserQuotaUsage', 'Dashboard analytics must aggregate completed usage and durable holds across the brand account');
-assertIncludes(sdkRoute, 'getUserMonthlyUsage', 'SDK reporting must aggregate completed account usage');
+assertIncludes(sdkRoute, 'getUserQuotaUsage(prisma, user.id, now)', 'SDK reporting must include account usage and pending holds');
+assertIncludes(sdkRoute, 'storage: multer.memoryStorage()', 'Shopper photos must stay out of the garment upload directory');
 assertIncludes(sdkRoute, 'reserveTryOnUsage', 'SDK inference must reserve account quota before dispatch');
 assertIncludes(sdkRoute, 'commitTryOnResultUsage', 'SDK result creation and usage settlement must be atomic');
 assertNotIncludes(sdkRoute, 'incrementApiKeyUsage(', 'SDK routes must not bypass durable quota reservations');
@@ -2080,7 +2081,7 @@ assertIncludes(monitoringAlerts, 'DrapixAIWebhookDeliveryFailures', 'Monitoring 
 assertIncludes(monitoringAlerts, 'DrapixAITryOnIntakePaused', 'Monitoring must page when emergency intake is paused');
 assertIncludes(operationalMetrics, 'drapixai_tryon_intake_enabled', 'Operational metrics must expose the intake state');
 assertIncludes(tryOnIntake, "process.env.NODE_ENV !== 'production'", 'Production try-on intake must fail closed without explicit configuration');
-assertIncludes(sdkRoute, "authMiddleware, requireTryOnIntake, upload.fields", 'SDK intake must reject requests before parsing private shopper uploads');
+assertIncludes(sdkRoute, "authMiddleware, requireTryOnIntake, limitShopperBuffers, shopperUpload.fields", 'SDK intake must reject requests before parsing private shopper uploads');
 assertIncludes(sdkRoute, "requireDashboardProxy, requireTryOnIntake, upload.single('cloth_image')", 'Garment preparation intake must reject requests before parsing uploads');
 assertIncludes(sdkRoute, "requireDashboardProxy, requireTryOnIntake, upload.array('cloth_images', 20)", 'Bulk garment preparation must respect emergency intake containment');
 assertIncludes(publicApiRoute, "requireScope('api:tryon'), requireTryOnIntake", 'Public API try-on must share the emergency intake gate');

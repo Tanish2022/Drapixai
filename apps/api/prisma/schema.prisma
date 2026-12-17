@@ -8,6 +8,8 @@ datasource db {
 }
 
 model User {
+  creditPacks SubscriptionCreditPack[]
+  developerAccount DeveloperAccount?
   id                              Int                   @id @default(autoincrement())
   customerId                      String                @unique @default(dbgenerated("('DPX-'::text || upper(substr(encode(sha256(uuid_send(gen_random_uuid())), 'hex'::text), 1, 16)))"))
   email                           String                @unique
@@ -90,6 +92,11 @@ model AccountTermsAcceptance {
 }
 
 model ApiKey {
+  fundingMode         String?
+  monthlyLimitMinor   Int?
+  serviceQuality      String?
+  missedDeliveries    Int                  @default(0)
+  deliveryPausedAt    DateTime?
   id                  Int                  @id @default(autoincrement())
   userId              Int
   keyHash             String               @unique
@@ -170,7 +177,53 @@ model BillingUsagePeriod {
   @@index([periodStart, periodEnd])
 }
 
+model DeveloperAccount {
+  userId       Int @id
+  user         User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  mandateValidUntil DateTime?
+  approvedLimitMinor Int @default(0)
+  deposits WalletDeposit[]
+}
+
+model WalletDeposit {
+  paymentRef String @id
+  userId Int
+  account DeveloperAccount @relation(fields: [userId], references: [userId], onDelete: Restrict)
+  amountMinor Int
+  createdAt DateTime @default(now())
+  @@index([userId])
+}
+
+model SubscriptionCreditPack {
+  paymentRef String @id
+  userId Int
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  subscriptionId String
+  credits Int
+  purchasedAt DateTime
+  expiresAt DateTime
+  voidedAt DateTime?
+  draws SubscriptionDraw[]
+  @@index([userId, subscriptionId, expiresAt])
+}
+
+model SubscriptionDraw {
+  packRef String
+  pack SubscriptionCreditPack @relation(fields: [packRef], references: [paymentRef], onDelete: Restrict)
+  reservationId String
+  reservation UsageReservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  credits Int
+  @@id([packRef, reservationId])
+  @@index([reservationId])
+}
+
 model UsageReservation {
+  draws SubscriptionDraw[]
+  prepaidUnitMinor Int?
+  @@index([apiKeyId, status, settledAt])
+  deliveryProof  String?
+  deliveryDue    DateTime?
+  @@index([deliveryDue, status])
   id             String   @id @default(uuid())
   requestId      String   @unique
   userId         Int

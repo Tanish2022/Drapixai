@@ -26,16 +26,63 @@ local function refresh(key)
   if last[2] == 'inf' then redis.call('PERSIST', key)
   else redis.call('PEXPIRE', key, math.max(1, tonumber(last[2])-now+5000)) end
 end`;
+// Only opaque job references go into Redis. The photo stays on the device
+// until admission. A missing heartbeat yields to connected shoppers without
+// changing the original order during the five minute reconnect window.
+const QUEUE = 'drapixai:tryon-concurrency:queue';
+const QUEUE_FUNCTIONS = `
+local queue = {}
+local function rank(key, job, tenant, touch, maxTotal, maxTenant)
+  local entries = redis.call('GET', key)
+  local pos, mine, active = 0, 0, 0
+  for _,entry in ipairs(entries and cjson.decode(entries) or {}) do
+    if now-entry.seen < 300000 then
+      if entry.tenant==tenant then mine=mine+1 end
+      if entry.id==job and touch then entry.seen=now end
+      if now-entry.seen < 20000 then
+        active=active+1
+        if entry.id==job then pos=active end
+      end
+      table.insert(queue,entry)
+    end
+  end
+  if touch and pos==0 then
+    if #queue>=maxTotal or mine>=maxTenant then return -1 end
+    table.insert(queue,{id=job,tenant=tenant,seen=now})
+    pos=active+1
+  end
+  return pos
+end
+local function save(key)
+  if #queue==0 then redis.call('DEL',key)
+  else redis.call('SET',key,cjson.encode(queue),'PX',300000) end
+end`;
+const POLL_SCRIPT = `
+if redis.call('GET',KEYS[3])~=ARGV[5] then return {-2,0} end
+${NOW}
+${QUEUE_FUNCTIONS}
+local pos=rank(KEYS[4],ARGV[1],ARGV[2],true,tonumber(ARGV[3]),tonumber(ARGV[4]))
+save(KEYS[4])
+local busy=redis.call('ZCOUNT',KEYS[1],'('..now,'+inf')
+return {pos,busy}`;
 const ACQUIRE_SCRIPT = `
 if redis.call('GET', KEYS[3]) ~= ARGV[5] then return 3 end
 ${NOW}
 ${TTL}
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
 redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
+${QUEUE_FUNCTIONS}
+if ARGV[6] ~= '' and rank(KEYS[4],ARGV[6],ARGV[7],false,0,0) ~= 1 then return 2 end
 if redis.call('ZCARD', KEYS[2]) >= tonumber(ARGV[3]) then return 1 end
 if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then return 2 end
 redis.call('ZADD', KEYS[1], now+tonumber(ARGV[1]), ARGV[4])
 redis.call('ZADD', KEYS[2], now+tonumber(ARGV[1]), ARGV[4])
+if ARGV[6] ~= '' then
+  for i,entry in ipairs(queue) do
+    if entry.id==ARGV[6] then table.remove(queue,i); break end
+  end
+  save(KEYS[4])
+end
 refresh(KEYS[1]); refresh(KEYS[2]); return 0`;
 const RENEW_SCRIPT = `
 if redis.call('GET', KEYS[3]) ~= ARGV[3] then return 0 end
@@ -83,10 +130,34 @@ const positiveInteger = (value: string | undefined, fallback: number) => {
 };
 const stopHeartbeat = (lease: TryOnLease) => { heartbeats.get(lease.token)?.stop(); heartbeats.delete(lease.token); };
 
-export const acquireTryOnSlot = async (tenantId: number, requestSignal?: AbortSignal): Promise<AcquireResult> => {
+export const queueEnabled = () => process.env.DRAPIXAI_FIFO_QUEUE === '1';
+export function queueReference(user: number, key: number, product: unknown, nonce: unknown) {
+  if (typeof product !== 'string' || !product || product.length > 160 ||
+      typeof nonce !== 'string' || !/^[a-f0-9]{64}$/.test(nonce)) return undefined;
+  return crypto.createHash('sha256').update(JSON.stringify([user,key,product,nonce])).digest('hex');
+}
+
+export async function pollQueue(tenantId: number, ref: string) {
+  if (!queueEnabled() || !/^[a-f0-9]{64}$/.test(ref)) throw Error('QUEUE_DISABLED');
+  const total = Math.min(500,positiveInteger(process.env.DRAPIXAI_QUEUE_TOTAL,100));
+  const tenant = Math.min(total,positiveInteger(process.env.DRAPIXAI_QUEUE_PER_MERCHANT,10));
+  const capacity = positiveInteger(process.env.DRAPIXAI_MAX_CONCURRENT_TRYONS,3);
+  const [position, busy] = await redis.run(async client => client.eval(POLL_SCRIPT, {
+    keys: [ADMISSION_KEYS.global,QUEUE,ADMISSION_KEYS.guard,QUEUE],
+    arguments: [ref,String(tenantId),String(total),String(tenant),await currentGuard(client)],
+  })) as number[];
+  if (position === -2) throw Error('TRYON_ADMISSION_NOT_ACKNOWLEDGED');
+  if (position < 1) return null;
+  const duration = positiveInteger(process.env.DRAPIXAI_TARGET_TRYON_MS,12000);
+  return { position, ready: position===1 && busy < capacity,
+    estimateSeconds: Math.ceil(Math.floor((position-1+busy)/capacity)*duration/1000) };
+}
+
+export const acquireTryOnSlot = async (tenantId: number, requestSignal?: AbortSignal, ref?: string): Promise<AcquireResult> => {
+  if (queueEnabled() && (!ref || !/^[a-f0-9]{64}$/.test(ref))) return { ok:false, reason:'GLOBAL_CAPACITY_BUSY' };
   if (!Number.isSafeInteger(tenantId) || tenantId < 0) return { ok: false, reason: 'CONCURRENCY_CONTROL_UNAVAILABLE' };
   const globalLimit = positiveInteger(process.env.DRAPIXAI_MAX_CONCURRENT_TRYONS, 3);
-  const tenantLimit = Math.min(positiveInteger(process.env.DRAPIXAI_TENANT_MAX_CONCURRENT_TRYONS, 1), globalLimit);
+  const tenantLimit = queueEnabled() ? globalLimit : Math.min(positiveInteger(process.env.DRAPIXAI_TENANT_MAX_CONCURRENT_TRYONS, 1), globalLimit);
   const leaseMs = positiveInteger(process.env.DRAPIXAI_TRYON_SLOT_LEASE_MS, 120_000);
   const reservationMs = positiveInteger(process.env.DRAPIXAI_TRYON_RESERVATION_MAX_MS, 420_000);
   if (reservationMs > 3_600_000 || requestSignal?.aborted) return { ok: false, reason: 'CONCURRENCY_CONTROL_UNAVAILABLE' };
@@ -97,7 +168,7 @@ export const acquireTryOnSlot = async (tenantId: number, requestSignal?: AbortSi
   try {
     const result = await redis.run(async client => {
       const guard = await currentGuard(client);
-      const code = await client.eval(ACQUIRE_SCRIPT, { keys: [globalKey, tenantKey, ADMISSION_KEYS.guard], arguments: [String(leaseMs), String(globalLimit), String(tenantLimit), token, guard] });
+      const code = await client.eval(ACQUIRE_SCRIPT, { keys: [globalKey, tenantKey, ADMISSION_KEYS.guard,QUEUE], arguments: [String(leaseMs), String(globalLimit), String(tenantLimit), token, guard, queueEnabled() ? ref! : '', String(tenantId)] });
       return { code, guard };
     });
     if (result.code === 1) return { ok: false, reason: 'TENANT_CONCURRENCY_LIMIT' };

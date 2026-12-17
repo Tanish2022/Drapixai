@@ -40,7 +40,7 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, drapixai_staging_api;
 -- merely because this provisioning policy is rerun after a migration.
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   public."User", public."ApiKey", public."ApiIdempotencyRecord",
-  public."Usage", public."UsageDaily", public."BillingUsagePeriod", public."UsageReservation",
+  public."Usage", public."UsageDaily", public."BillingUsagePeriod",
   public."EmailLog", public."Render", public."TryOnResult", public."TryOnFeedback",
   public."Garment", public."CatalogProduct", public."ShopifyInstallation",
   public."ShopifyTokenLease", public."ShopifySyncRun", public."ShopifyWebhookEvent",
@@ -51,7 +51,15 @@ TO drapixai_staging_api;
 -- statement --
 GRANT SELECT, INSERT, DELETE ON TABLE public."EmailDeliveryEvent" TO drapixai_staging_api;
 -- statement --
-GRANT SELECT, INSERT, UPDATE ON TABLE public."ApiUsageBill" TO drapixai_staging_api;
+GRANT SELECT, INSERT, UPDATE ON TABLE public."ApiUsageBill", public."UsageReservation" TO drapixai_staging_api;
+-- statement --
+GRANT SELECT ON TABLE public."DeveloperAccount", public."SubscriptionCreditPack", public."WalletDeposit" TO drapixai_staging_api;
+-- statement --
+GRANT INSERT ("userId") ON TABLE public."DeveloperAccount" TO drapixai_staging_api;
+-- statement --
+GRANT UPDATE ("voidedAt") ON TABLE public."SubscriptionCreditPack" TO drapixai_staging_api;
+-- statement --
+GRANT SELECT, INSERT ON TABLE public."SubscriptionDraw" TO drapixai_staging_api;
 -- statement --
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."MerchantAuthenticator" TO drapixai_staging_api;
 -- statement --

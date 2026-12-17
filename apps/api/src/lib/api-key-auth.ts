@@ -122,7 +122,7 @@ export const issueApiKeyForUser = async (
   }
   if (options.deactivateExisting !== false) {
     operations.push(prisma.apiKey.updateMany({
-      where: { userId, kind, isActive: true },
+      where: { userId, kind, isActive: true, fundingMode: null },
       data: { isActive: false, revokedAt: new Date() },
     }));
   }

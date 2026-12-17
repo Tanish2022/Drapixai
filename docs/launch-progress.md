@@ -6,9 +6,11 @@
 
 ## Start here before repeating a test
 
+Use the [current implementation and remaining work](launch-remaining.md) for the December 17 changes. The evidence below records the earlier baseline and remains useful for regression comparison.
+
 Run `npm run launch:status` using a supported Node runtime. It reads the existing release record and checks the commit, reviewer metadata, file locations and hashes. It skips the 72 repository checks, starts no services, writes no reports and grants no approval. A successful status command means the inventory ran. Use the full release report for a launch decision.
 
-At review, HEAD was `9ef9a1f` with 164 pre-existing uncommitted entries. The local release record matched HEAD but had **22 pending approvals**. Preserve the working copy, review its diff and separate intended work before freezing a candidate. No prior receipt should be copied to a different build as a fresh approval.
+The initial audit found 164 changes at `9ef9a1f`. Those changes were organized in local history through `b9cc281`. Keep prior receipts attached to their original builds. A new release needs fresh evidence.
 
 ### What we can reuse
 
@@ -28,7 +30,7 @@ Receipt paths below are relative to the private, ignored `runtime/launch-evidenc
 
 1. **Merchant journey on CPU staging.** Verify the current candidate and staging identity before writing. Use an approved synthetic merchant and controlled store. Check domain ownership, reject a second merchant claiming that store, save the first product and verify a second tenant cannot read it. Confirm onboarding, customer ID, recovery and installation after refresh. Use sandbox billing. Keep rendering disabled until the handoff.
 2. **Privacy, access and recovery.** Verify guest and minor eligibility, encryption, deletion within 60 seconds of expiry, first-failure alerts to both administrators, isolation, backup restore and emergency controls. Complete the independent security and rights reviews.
-3. **Queue and billing.** The current [SDK route](../apps/api/src/routes/sdk.ts) commits usage before sending the result. Add confirmed-delivery settlement for subscriptions and metered calls. Test retries, missing acknowledgements, the five-minute reconnect window, strict arrival order, queue limits and recovery. Implement trial eligibility and renewal notices, quality-specific subscriptions, top-ups, founder offers, currency controls and developer prepaid/postpaid limits. Test with payments off.
+3. **Queue and billing.** The [SDK route](../apps/api/src/routes/sdk.ts) now holds quota until confirmation. Follow the [integration checklist](launch-remaining.md) for rollout, provider reconciliation and recovery. Keep live payments off.
 4. **Model handoff.** Verify exact package hashes, route binding, refusal of disabled combinations and rollback. Run the quality panels below. Benchmark quality, speed, capacity and full-quota margins before setting prices. Test the three-store burst and 48-hour load requirements before public registration.
 5. **Pilot and public decision.** Follow the [controlled rollout](public-launch-readiness-checklist.md#12-controlled-rollout). Require five completed pilots and three willing to pay before paid enrollment, then 20 pilot brands and the renewal test before public registration. Require all technical, commercial and security approvals.
 

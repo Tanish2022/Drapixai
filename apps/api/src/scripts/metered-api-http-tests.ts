@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
-import { issueApiKeyForUser, issuePublicApiToken } from '../lib/api-key-auth';
+import { issueApiKeyForUser, issuePublicApiToken, issueGenericStorefrontToken } from '../lib/api-key-auth';
 import { CURRENT_TERMS, recordAccountTermsAcceptance } from '../lib/account-terms';
 import { completePublicTryOn, PUBLIC_TRYON_ROUTE } from '../lib/public-tryon-completion';
-import { reserveTryOnUsage, markUsageDispatched, commitTryOnResultUsage } from '../lib/quota-reservations';
+import { reserveTryOnUsage, markUsageDispatched, commitTryOnResultUsage, deliveryDigest } from '../lib/quota-reservations';
 import { issueMonthlyApiBills, meteredRate } from '../lib/metered-api';
 
 // Called only by the disposable, loopback Razorpay fixture.
@@ -48,9 +48,17 @@ export async function verifyMeteredHttp(db: PrismaClient, origin: string, localF
   const admitted = await reserveTryOnUsage(db, merchant.id, manual.id, crypto.randomUUID(), 'tryon', new Date(), true);
   assert.ok(admitted.ok);
   await markUsageDispatched(db, admitted.ticket);
-  await commitTryOnResultUsage(db, admitted.ticket, { requestId: admitted.ticket.requestId, userId: merchant.id,
+  const proof = crypto.randomBytes(32).toString('hex');
+  const delivery = await commitTryOnResultUsage(db, admitted.ticket, { requestId: admitted.ticket.requestId, userId: merchant.id,
     apiKeyId: manual.id, productId: 'fixture-top', engine: 'fixture', status: 'generated' },
-    (tx, result) => completePublicTryOn(tx, receipt, result));
+    (tx, result) => completePublicTryOn(tx, receipt, result), proof);
+  const confirm = (proof: string) => localFetch(origin + '/v1/tryons/' + delivery.id + '/confirm', {
+    method: 'POST', headers: { ...appHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ proof }),
+  });
+  assert.equal((await confirm('0'.repeat(64))).status, 404);
+  assert.equal((await usage()).accrued_amount_minor, 0);
+  const confirmations = await Promise.all([confirm(proof), confirm(proof)]);
+  assert.deepEqual(confirmations.map(response => response.status), [204, 204]);
   const duplicate = await localFetch(origin + '/v1/tryons', { method: 'POST', headers: appHeaders });
   assert.equal(duplicate.status, 409);
   assert.equal((await duplicate.json() as any).error.code, 'IDEMPOTENT_RESPONSE_NOT_RETAINED');
@@ -62,6 +70,32 @@ export async function verifyMeteredHttp(db: PrismaClient, origin: string, localF
   assert.equal(current.current.amountMinor, meteredRate);
   assert.equal(current.bills.length, 0);
   console.log('PASS dashboard opt-in without subscription; REST validation failure is free and same-key HTTP replay leaves the bill at INR 8');
+
+  const shop = await db.user.create({ data: { email:'receipt-shop@example.invalid', passwordHash:'fixture',
+    emailVerifiedAt:new Date(), planType:'starter', subscriptionStatus:'active', subscriptionProvider:'stripe',
+    subscriptionCurrentPeriodEndsAt:new Date(Date.now()+86400000) } });
+  await db.$transaction(tx => recordAccountTermsAcceptance(tx, shop.id,
+    { accepted:true, version:CURRENT_TERMS.version, documentHash:CURRENT_TERMS.documentHash },'authenticated_account'));
+  await issueApiKeyForUser(db,shop.id,{kind:'manual',domainWhitelist:'shop.example.invalid'});
+  const sdkKey = await db.apiKey.findFirstOrThrow({where:{userId:shop.id,kind:'manual'}});
+  const shopper = (product:string) => issueGenericStorefrontToken({userId:shop.id, apiKeyId:sdkKey.id,
+    channel:'mobile',appId:'com.example.store',productIds:[product]});
+  const sdkHold = await reserveTryOnUsage(db,shop.id,sdkKey.id,crypto.randomUUID());
+  assert.ok(sdkHold.ok);
+  await markUsageDispatched(db,sdkHold.ticket);
+  const challenge = crypto.randomBytes(32).toString('hex');
+  const digest = crypto.createHash('sha256').update('synthetic preview').digest('hex');
+  const sdkResult = await commitTryOnResultUsage(db,sdkHold.ticket,{userId:shop.id,apiKeyId:sdkKey.id,
+    requestId:sdkHold.ticket.requestId,engine:'fixture',productId:'tee',status:'generated'},undefined,deliveryDigest(challenge,digest));
+  const sendProof = (product:string,appId:string) => localFetch(origin+'/sdk/delivery',{method:'POST',
+    headers:{authorization:'Bearer '+shopper(product),'x-drapixai-app-id':appId,'content-type':'application/json'},
+    body:JSON.stringify({resultId:sdkResult.id,proof:deliveryDigest(challenge,digest)})});
+  assert.equal((await sendProof('tee','other.app')).status,403);
+  assert.equal((await sendProof('dress','com.example.store')).status,404);
+  assert.equal(await db.billingUsagePeriod.count({where:{apiKeyId:sdkKey.id}}),0);
+  for (let i=0;i<2;i++) assert.equal((await sendProof('tee','com.example.store')).status,204);
+  assert.equal((await db.billingUsagePeriod.findFirstOrThrow({where:{apiKeyId:sdkKey.id}})).renderCount,1);
+  console.log('PASS mobile receipt rejects other apps and products, accepts refreshed product token and charges once');
 
   const old = await db.apiUsageBill.create({ data: { userId: merchant.id, periodStart: new Date('2025-10-31T18:30Z'),
     periodEnd: new Date('2025-11-30T18:30Z'), units: 4, amountMinor: 3200 } });

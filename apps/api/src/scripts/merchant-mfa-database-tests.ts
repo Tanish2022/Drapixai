@@ -127,6 +127,20 @@ async function main() {
     assert.equal((await manage('revoke',dashboard,setup.recoveryCodes[1])).status,200);
     assert.equal(await resolvePublicApiToken(prisma,token),null);
     console.log('PASS One recovery code authorizes only one concurrent rotation; revocation also invalidates outstanding API tokens');
+    await prisma.user.update({ where: { id: owner.id }, data: { planType: 'api_metered' } });
+    const funded = (action: string, index: number, body: object) => call('/analytics/developer-keys/'+action,
+      dashboard, { publicKey, mfaCode: setup.recoveryCodes[index], ...body });
+    const terms = { fundingMode: 'prepaid', quality: 'standard', monthlyLimitMinor: 1600 };
+    assert.equal((await funded('create', 3, { ...terms, quality:'hd' })).status, 400);
+    const created = await funded('create', 3, terms);
+    assert.equal(created.status, 200);
+    const info = await created.json() as {id:number;encryptedKey:string};
+    assert.ok(info.encryptedKey && !('apiKey' in info));
+    assert.equal((await funded('limit', 4, { keyId: info.id, monthlyLimitMinor: 0 })).status, 200);
+    assert.equal((await prisma.apiKey.findUniqueOrThrow({ where: { id: info.id } })).monthlyLimitMinor, 0);
+    assert.equal((await funded('revoke', 5, { keyId: info.id })).status, 200);
+    await prisma.developerAccount.delete({ where: { userId: owner.id } });
+    console.log('PASS MFA-protected funded key creation, sealed handoff, budget change and revocation');
     assert.equal((await call(setupPath+'disable',dashboard,{password,code:setup.recoveryCodes[0]})).status,403);
     assert.equal((await call(setupPath+'disable',dashboard,{password,code:setup.recoveryCodes[2]})).status,200);
     assert.equal(await resolveActiveApiKey(prisma,dashboard),null);

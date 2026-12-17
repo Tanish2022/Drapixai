@@ -21,9 +21,11 @@ import {
   createWebhookSecret,
   encryptWebhookSecret,
 } from '../services/webhooks';
+import { spend } from '../lib/developer-spend';
 import { PUBLIC_TRYON_ROUTE, PublicTryOnReceipt, publicTryOnReceiptOwner } from '../lib/public-tryon-completion';
 import { formatLogError } from '../lib/security';
 import { requireTryOnIntake } from '../lib/tryon-intake';
+import { confirmDelivery } from '../lib/quota-reservations';
 import openApiV1 from '../openapi/v1';
 
 const router = Router();
@@ -205,6 +207,13 @@ router.get('/usage', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireS
   const plan = getPlanAccessContext(req.user);
   if (plan.normalizedPlan === 'api_metered') {
     const { periodStart, periodEnd } = meteredPeriod();
+    if (req.apiKey.fundingMode) {
+      const { spent, held } = await spend(prisma, req.user.id, req.apiKey.id, new Date());
+      return res.json({ environment: getApiEnvironment(), billing_mode: req.apiKey.fundingMode,
+        quality: req.apiKey.serviceQuality, currency: 'INR', period_start: periodStart, period_end: periodEnd,
+        budget_minor: req.apiKey.monthlyLimitMinor, spent_minor: spent, reserved_minor: held,
+        remaining_budget_minor: Math.max(0, req.apiKey.monthlyLimitMinor - spent - held) });
+    }
     const bill = await prisma.apiUsageBill.findUnique({ where: { userId_periodStart: { userId: req.user.id, periodStart } } });
     const pending = await prisma.usageReservation.count({ where: { userId: req.user.id, meteredUnitMinor: { not: null }, status: 'reserved' } });
     return res.json({ environment: getApiEnvironment(), billing_mode: 'monthly_metered', active: meteredEnabled(),
@@ -212,7 +221,7 @@ router.get('/usage', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireS
       approved_tryons: bill?.units ?? 0, reserved_tryons: pending, quota: null, remaining: null,
       currency: 'INR', unit_amount_minor: meteredRate, accrued_amount_minor: bill?.amountMinor ?? 0 });
   }
-  const { used, reserved, period: usagePeriod } = await getUserQuotaUsage(prisma, req.user.id);
+  const { used, reserved, purchasedCredits = 0, nextCreditExpiry, period: usagePeriod } = await getUserQuotaUsage(prisma, req.user.id);
   res.json({
     environment: getApiEnvironment(),
     period: usagePeriod
@@ -223,9 +232,15 @@ router.get('/usage', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireS
     approved_tryons: used,
     reserved_tryons: reserved,
     quota: plan.quota,
-    remaining: Math.max(0, plan.quota - used - reserved),
+    purchased_credits: purchasedCredits, next_credit_expiry: nextCreditExpiry,
+    remaining: Math.max(0, plan.quota - used - reserved) + purchasedCredits,
     active: plan.active,
   });
+});
+
+router.post('/queue', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireScope('api:tryon'), requireTryOnIntake, (req, res, next) => {
+  req.url = '/queue';
+  sdkRoutes(req, res, next);
 });
 
 router.post('/tryons', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireScope('api:tryon'), requireTryOnIntake, async (req: any, res: any, next) => {
@@ -289,6 +304,13 @@ router.post('/tryons', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requir
 
   req.url = '/tryon';
   sdkRoutes(req, res, next);
+});
+
+router.post('/tryons/:id/confirm', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireScope('api:tryon'), async (req: any, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ok = /^[1-9]\d{0,9}$/.test(req.params.id) && await confirmDelivery(prisma, req.user.id, req.apiKey.id,
+    Number(req.params.id), req.body?.proof, product => isStorefrontProductAllowed(req.publicApiContext, product));
+  return ok ? res.status(204).end() : res.status(404).json({ error: 'DELIVERY_NOT_FOUND' });
 });
 
 router.get('/tryons/:id', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireScope('api:tryon'), async (req: any, res) => {

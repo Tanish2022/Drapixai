@@ -34,6 +34,8 @@ interface UsageData {
   quota: number;
   quotaRemaining: number;
   quotaReserved?: number;
+  purchasedCredits?: number;
+  nextCreditExpiry?: string | null;
   trialDaysLeft: number;
   domain?: string;
   storeConnected?: boolean;
@@ -946,6 +948,11 @@ export default function Dashboard() {
             {metered ? <Link prefetch={false} className="underline" href="/subscription#metered-api">View monthly API usage and bills</Link> : <>
             <p className={`text-sm ${mutedTextClass}`}>Quota Remaining</p>
             <p className={`text-2xl font-bold ${isQuotaExhausted ? (themePreference === 'light' ? 'text-rose-700' : 'text-rose-300') : strongTextClass}`}>{usage.quotaRemaining}</p>
+            {!!usage.purchasedCredits && <p className="mt-2 text-sm">
+              Includes {usage.purchasedCredits} purchased credits. One Standard delivery uses one credit.
+              {usage.nextCreditExpiry && ' Next expiry on ' + new Date(usage.nextCreditExpiry).toLocaleDateString() + '.'}
+              {' '}The earliest expiry is used first.
+            </p>}
             {(usage.quotaReserved || 0) > 0 && <p className={`mt-2 text-xs ${mutedTextClass}`}>{usage.quotaReserved} try-on(s) are in progress or awaiting confirmation. They are not yet counted as completed usage. Contact support if they remain pending.</p>}
             <p className={`text-xs mt-2 ${isQuotaExhausted ? (themePreference === 'light' ? 'text-rose-700' : 'text-rose-300') : isQuotaLow ? (themePreference === 'light' ? 'text-amber-700' : 'text-amber-300') : mutedTextClass}`}>
               {isQuotaExhausted ? 'Upgrade required before more try-ons can run' : isQuotaLow ? 'Plan is close to its limit' : 'Current period remaining'}

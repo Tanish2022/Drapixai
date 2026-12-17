@@ -71,23 +71,29 @@ export const isAllowedImageFileContent = async (
   file: Express.Multer.File,
   limits: { maxPixels?: number; maxDimension?: number } = {},
 ) => {
-  if (!file?.path || !fs.existsSync(file.path)) return false;
-  const fd = fs.openSync(file.path, 'r');
-  try {
-    const header = Buffer.alloc(16);
-    const bytesRead = fs.readSync(fd, header, 0, header.length, 0);
-    const detected = detectImageMimeType(header.subarray(0, bytesRead));
-    if (!detected || detected !== normalizeImageMimeType(file.mimetype)) return false;
-  } finally {
-    fs.closeSync(fd);
+  if (!file) return false;
+  const source = file.path || file.buffer;
+  if (!source) return false;
+  let header: Buffer;
+  if (typeof source === 'string') {
+    if (!fs.existsSync(source)) return false;
+    const fd = fs.openSync(source, 'r');
+    try {
+      header = Buffer.alloc(16);
+      header = header.subarray(0, fs.readSync(fd, header, 0, header.length, 0));
+    } finally { fs.closeSync(fd); }
+  } else {
+    header = source.subarray(0, 16);
   }
+  const detected = detectImageMimeType(header);
+  if (!detected || detected !== normalizeImageMimeType(file.mimetype)) return false;
 
   const configuredMaxPixels = Number(process.env.DRAPIXAI_MAX_IMAGE_PIXELS || 40_000_000);
   const configuredMaxDimension = Number(process.env.DRAPIXAI_MAX_IMAGE_DIMENSION || 10_000);
   const maxPixels = Math.max(1, Math.floor(limits.maxPixels ?? configuredMaxPixels));
   const maxDimension = Math.max(1, Math.floor(limits.maxDimension ?? configuredMaxDimension));
   try {
-    const metadata = await sharp(file.path, {
+    const metadata = await sharp(source, {
       animated: false,
       failOn: 'error',
       limitInputPixels: maxPixels,
@@ -116,6 +122,7 @@ const isPathInside = (root: string, target: string) => {
 };
 
 export const removeUploadedFile = (file: Express.Multer.File | undefined | null) => {
+  if (file?.buffer) file.buffer.fill(0);
   if (!file?.path) return;
   const root = getResolvedUploadRoot();
   const localPath = path.resolve(file.path);

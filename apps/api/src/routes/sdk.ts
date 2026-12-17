@@ -8,7 +8,7 @@ import { Router } from 'express';
 import { aiFetch, aiTransportFailure } from '../lib/ai-client';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import { acquireTryOnSlot } from '../lib/tryon-concurrency';
+import { acquireTryOnSlot, queueEnabled, queueReference, pollQueue } from '../lib/tryon-concurrency';
 import { dispatchTryOnWithUsage } from '../lib/tryon-dispatch';
 import { aiRequestSignal } from '../lib/ai-request-signal';
 import { requireTryOnIntake } from '../lib/tryon-intake';
@@ -60,10 +60,10 @@ import {
   sanitizeUpstreamError,
   formatLogError,
 } from '../lib/security';
-import { getUserMonthlyUsage, getUserQuotaUsage } from '../lib/usage';
+import { getUserQuotaUsage } from '../lib/usage';
 import {
   QuotaTicket, reserveTryOnUsage, releaseUndispatchedUsage,
-  releaseProvenNoResultUsage, commitTryOnResultUsage,
+  releaseProvenNoResultUsage, commitTryOnResultUsage, deliveryDigest, confirmDelivery,
 } from '../lib/quota-reservations';
 import { hasPermission, ownsTenantResource } from '../lib/authorization';
 import { appendSecurityAudit, appendSecurityAuditInTransaction } from '../lib/audit-log';
@@ -551,6 +551,32 @@ const enforceStorefrontProductScope = (req: any, res: any, productId: unknown) =
 };
 router.use(createRateLimitMiddleware(600, 15 * 60 * 1000));
 
+router.post('/queue', authMiddleware, requireTryOnIntake, async (req: any, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!queueEnabled()) return res.status(404).json({ error: 'QUEUE_OFF' });
+  if (!requireShopperCredential(req, res) || !await enforceSdkRequestDomain(req, res) ||
+      !enforceStorefrontProductScope(req, res, req.body?.productId)) return;
+  const metered = req.storefrontContext?.channel === 'api' && req.user.planType === 'api_metered' && meteredEnabled();
+  if (req.apiKey.deliveryPausedAt || (!metered && !getUserPlanContext(req.user).active)) {
+    return res.status(403).json({ error: 'TRYON_UNAVAILABLE' });
+  }
+  const ref = queueReference(req.user.id, req.apiKey.id, req.body?.productId, req.body?.queueNonce);
+  if (!ref) return res.status(400).json({ error: 'INVALID_QUEUE_REQUEST' });
+  try {
+    const state = await pollQueue(req.user.id, ref);
+    if (!state) return res.status(429).json({ error: 'QUEUE_FULL' });
+    return res.json(state);
+  } catch { return res.status(503).json({ error: 'QUEUE_UNAVAILABLE' }); }
+});
+
+router.post('/delivery', authMiddleware, async (req: any, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!requireShopperCredential(req, res) || !await enforceSdkRequestDomain(req, res)) return;
+  const ok = await confirmDelivery(prisma, req.user.id, req.apiKey.id, req.body?.resultId,
+    req.body?.proof, product => isStorefrontProductAllowed(req.storefrontContext, product));
+  return ok ? res.status(204).end() : res.status(404).json({ error: 'DELIVERY_NOT_FOUND' });
+});
+
 /**
  * POST /sdk/storefront-token
  * Server-to-server token exchange. Permanent keys must never be exposed to shoppers.
@@ -616,6 +642,7 @@ router.post('/validate', authMiddleware, async (req: any, res: any) => {
     if (!requireShopperCredential(req, res)) return;
     if (!(await enforceSdkRequestDomain(req, res))) return;
     if (!enforceStorefrontProductScope(req, res, req.body?.productId)) return;
+    if (apiKey.deliveryPausedAt) return res.status(403).json({ valid:false, error:'DELIVERY_CONFIRMATION_PAUSED' });
     const finalWhitelist = req.sdkDomainWhitelist as string;
 
     // Check subscription status
@@ -633,15 +660,17 @@ router.post('/validate', authMiddleware, async (req: any, res: any) => {
 
     // Get usage stats
     const now = new Date();
-    const { used: rendersUsed, reserved: quotaReserved } = await getUserQuotaUsage(prisma, user.id, now);
+    const { used: rendersUsed, reserved: quotaReserved, purchasedCredits = 0, nextCreditExpiry } = await getUserQuotaUsage(prisma, user.id, now);
 
     res.json({ 
       valid: true,
+      queueEnabled: queueEnabled(),
       plan: plan.normalizedPlan,
       planName: plan.planName,
       rendersUsed,
       quotaReserved,
-      quotaRemaining: Math.max(0, plan.quota - rendersUsed - quotaReserved),
+      purchasedCredits, nextCreditExpiry,
+      quotaRemaining: Math.max(0, plan.quota - rendersUsed - quotaReserved) + purchasedCredits,
       quota: plan.quota,
       domain: finalWhitelist,
       selectedPlan: user.selectedPlan || null,
@@ -662,10 +691,30 @@ router.post('/render', authMiddleware, legacyRenderGone);
  * POST /sdk/tryon
  * Direct binary try-on (person + cloth) via AI service
  */
-router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
+// Shopper files never use the garment uploader's disk destination. Bound the
+// number of multipart bodies per process before Multer buffers a single byte.
+let shopperUploads = 0;
+const limitShopperBuffers = (_req: any, res: any, next: any) => {
+  if (shopperUploads >= 4) return res.status(429).set('Retry-After','3').json({ error: 'UPLOAD_BUSY' });
+  shopperUploads++;
+  let held = true;
+  const release = () => { if (held) { held = false; shopperUploads--; } };
+  res.once('finish', release);
+  res.once('close', release);
+  next();
+};
+const shopperUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: Number.isSafeInteger(MAX_UPLOAD_BYTES) && MAX_UPLOAD_BYTES > 0
+    ? Math.min(MAX_UPLOAD_BYTES, 10 * 1024 * 1024) : 10 * 1024 * 1024,
+    files: 2, fieldSize: 8192, fields: 20, parts: 23 },
+  fileFilter: (_req, file, callback) => callback(null, isAllowedImageUpload(file)),
+});
+router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, shopperUpload.fields([
   { name: 'person_image', maxCount: 1 },
   { name: 'cloth_image', maxCount: 1 }
 ]), async (req: any, res: any) => {
+  res.setHeader('Cache-Control','private, no-store');
   if (rejectInvalidMultipartFields(req, res)) return;
   let usageTicket: QuotaTicket | null = null;
   try {
@@ -743,10 +792,8 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
           : 'Please upgrade your plan to continue using DrapixAI'
       });
     }
-    if (!metered && await getUserMonthlyUsage(prisma, user.id, now) >= plan.quota) {
-      cleanupTryOnUploadFiles();
-      return res.status(429).json({ error: 'TRY_ON_LIMIT_EXCEEDED' });
-    }
+    // The locked quota transaction chooses monthly units or an eligible top-up.
+    // A preliminary monthly-only check would incorrectly deny purchased credits.
 
     const garmentType = normalizeGarmentType(req.body.garment_type || 'upper');
     if (!garmentType) {
@@ -778,7 +825,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
     });
 
     try {
-      const personBytes = fs.readFileSync(personFile.path);
+      const personBytes = personFile.buffer;
       const garment = requestedProductId
         ? await resolveConfirmedGarmentForProduct(prisma, user.id, requestedProductId)
         : await prisma.garment.findUnique({ where: { userId_garmentId: { userId: user.id, garmentId } } });
@@ -820,10 +867,12 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
         cloth_cache_key: garment.cacheKey,
       };
 
+      personBytes.fill(0);
       const admission = await reserveTryOnUsage(prisma, user.id, apiKey.id, requestId, 'tryon', now, publicApi);
       if (!admission.ok) return res.status(admission.reason === 'QUOTA_EXCEEDED' ? 429 : 403).json({ error: admission.reason });
       usageTicket = admission.ticket;
-      const slot = await acquireTryOnSlot(user.id, aiRequestSignal(req, res));
+      const slot = await acquireTryOnSlot(user.id, aiRequestSignal(req, res),
+        queueReference(user.id, apiKey.id, requestedProductId, req.body?.queueNonce));
       if (!slot.ok) {
         const unavailable = slot.reason === 'CONCURRENCY_CONTROL_UNAVAILABLE';
         res.setHeader('Retry-After', '2');
@@ -921,6 +970,8 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
         ? 'rejected'
         : 'generated';
 
+      const nonce = crypto.randomBytes(32).toString('hex');
+      const proof = deliveryDigest(nonce, crypto.createHash('sha256').update(buffer).digest('hex'));
       const tryOnResult = await commitTryOnResultUsage(prisma, usageTicket, {
           userId: user.id,
           apiKeyId: apiKey.id,
@@ -956,7 +1007,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
           },
         });
         if (publicReceipt) await completePublicTryOn(transaction, publicReceipt, result);
-      });
+      }, proof);
 
       if (resultStatus === 'rejected') {
         return res.status(422).json({
@@ -974,6 +1025,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
       res.setHeader('Content-Type', contentType);
       res.set(modelReceipt);
       res.setHeader('x-drapixai-tryon-result-id', String(tryOnResult.id));
+      res.setHeader('x-drapixai-delivery-nonce', nonce);
       if (engine) res.setHeader('x-drapixai-engine', engine);
       if (qualityScore) res.setHeader('x-drapixai-quality-score', qualityScore);
       if (candidateCount) res.setHeader('x-drapixai-candidate-count', candidateCount);
@@ -1004,6 +1056,8 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, upload.fields([
       ? aiTransportFailure(new Error('AI_WORK_OUTCOME_UNCONFIRMED')) : undefined);
     if (failure) return res.status(failure.status).json(failure.body);
     res.status(500).json({ error: 'Try-on failed' });
+  } finally {
+    for (const file of Object.values(req.files ?? {}).flat() as Express.Multer.File[]) file.buffer?.fill(0);
   }
 });
 

@@ -374,6 +374,11 @@ const run = async () => {
   await delay(2800);assert.ok(await page.locator('[role="alert"]:not(#__next-route-announcer__)').isVisible());
   pass('Login distinguishes invalid credentials from outage; identifies fields and retains the error message');
   await go('/pricing#monthly-plans');
+  await monthly.getByRole('button',{name:'HD',exact:true}).click();
+  await monthly.getByText('HD subscriptions are not open yet').waitFor();
+  assert.equal(await monthly.getByRole('link',{name:'Continue with '+growth.name}).count(),0);
+  await monthly.getByRole('button',{name:'View Standard plans'}).click();
+  pass('HD comparison cannot enroll an unapproved plan and Standard selection recovers');
   await monthly.getByRole('link',{name:'Continue with '+growth.name}).click();
   await preference.waitFor();
   assert.equal(await preference.inputValue(),'growth');
