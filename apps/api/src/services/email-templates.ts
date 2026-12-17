@@ -170,19 +170,22 @@ export const buildGarmentDecisionEmail = (
   return { subject, text, html };
 };
 
-export const buildTrialReminderEmail = (daysLeft: number): EmailContent => {
-  const isLastDay = daysLeft <= 1;
-  const upgradeUrl = process.env.BILLING_UPGRADE_URL || `${getPublicBaseUrl()}/pricing`;
-  const subject = isLastDay ? 'Your DrapixAI trial ends today' : 'Your DrapixAI trial is ending soon';
-  const timeText = isLastDay ? 'today' : `in ${daysLeft} days`;
-  const text = `Your DrapixAI trial ends ${timeText}. Review your products and choose a plan to keep storefront try-on active.\n\nReview plans: ${upgradeUrl}`;
+export type TestRenewal = { plan: string; currency: string; amountMinor: number };
+export const buildTrialReminderEmail = (endsAt: Date, renewal?: TestRenewal): EmailContent => {
+  const date = endsAt.toUTCString();
+  const subject = renewal ? 'Your DrapixAI test subscription is due to renew' : 'Your DrapixAI trial is ending soon';
+  const details = renewal
+    ? `Test mode only. Scheduled AutoPay for ${renewal.plan} (Standard) is ${renewal.currency} ${(renewal.amountMinor/100).toFixed(2)} per month starting ${date}. No real payment will be taken in test mode.`
+    : 'Review your subscription status and renewal settings in your workspace.';
+  const url = `${getPublicBaseUrl()}/subscription`;
+  const text = `Your DrapixAI trial ends ${date}. ${details}\n\nReview your subscription at ${url}`;
   const html = renderShell({
-    preheader: `Your DrapixAI trial ends ${timeText}.`,
+    preheader: `Your DrapixAI trial ends ${date}.`,
     eyebrow: 'Trial reminder',
-    title: `Your trial ends ${timeText}.`,
-    body: '<p style="margin:0;">Review your mapped products, approved garment caches, and current usage before choosing the capacity your storefront needs.</p>',
-    action: { label: 'Review plans and usage', url: upgradeUrl },
-    note: 'This reminder relates to your active DrapixAI workspace and is not a marketing campaign email.',
+    title: 'Your trial is ending soon',
+    body: `<p style="margin:0;">Your trial ends ${escapeHtml(date)}. ${escapeHtml(details)}</p>`,
+    action: { label: 'Review subscription', url },
+    note: 'This reminder relates to your active DrapixAI workspace.',
   });
   return { subject, text, html };
 };

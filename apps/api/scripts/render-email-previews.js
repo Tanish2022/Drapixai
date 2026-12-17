@@ -28,7 +28,7 @@ const previews = {
   'transactional-otp.html': buildOtpEmail('123456', 'signup').html,
   'transactional-welcome.html': buildWelcomeEmail('Example Fashion Brand').html,
   'transactional-garment-review.html': buildGarmentDecisionEmail('SKU SH-1042', 'rejected', 'Collar edge needs another cache review.').html,
-  'transactional-trial-reminder.html': buildTrialReminderEmail(3).html,
+  'transactional-trial-reminder.html': buildTrialReminderEmail(new Date('2027-01-01T12:00:00Z')).html,
   'outreach-pilot.html': buildMessage({
     brand_name: 'Example Fashion Brand',
     contact_name: 'Asha',

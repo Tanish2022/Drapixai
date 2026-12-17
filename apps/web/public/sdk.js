@@ -511,7 +511,7 @@
           '      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;">',
           '        <label style="font-size:12px;color:', escapeHtml(theme.mutedText), ';display:flex;gap:10px;align-items:flex-start;max-width:390px;">',
           '          <input id="drapix-consent" type="checkbox" style="accent-color:', escapeHtml(theme.primary), ';margin-top:2px;" />',
-          '          <span>I have permission to use this photo and consent to temporary processing to generate this try-on preview. This does not opt me into analytics or marketing. <a href="', escapeHtml(config.privacyUrl), '" target="_blank" rel="noopener noreferrer" style="color:', escapeHtml(theme.primary), ';font-weight:700;text-decoration:underline;">Privacy Policy</a></span>',
+          '          <span>I am 18 or older, have permission to use this adult’s photo and consent to temporary processing to generate this try-on preview. This does not opt me into analytics or marketing. <a href="', escapeHtml(config.privacyUrl), '" target="_blank" rel="noopener noreferrer" style="color:', escapeHtml(theme.primary), ';font-weight:700;text-decoration:underline;">Privacy Policy</a></span>',
           '        </label>',
           '        <div style="display:flex;gap:10px;flex-wrap:wrap;">',
           '          <button id="drapix-reset" type="button" style="display:inline-flex;align-items:center;justify-content:center;padding:11px 18px;border-radius:', escapeHtml(theme.buttonRadius), ';border:1px solid ', escapeHtml(theme.border), ';background:', escapeHtml(theme.surface), ';color:', escapeHtml(theme.text), ';font-weight:600;cursor:pointer;font-family:', escapeHtml(theme.fontFamily), ';">Reset photo</button>',
@@ -596,11 +596,19 @@
 
         // Keep the file in the input while waiting. Poll only with a random job
         // nonce and a short-lived product token. Never persist either in storage.
-        async function waitForPlace(id, photo, consent, signal) {
+        async function waitForPlace(id, photo, consent, signal, queueState) {
           var nonce = Array.from(crypto.getRandomValues(new Uint8Array(32)),
             function (n) { return n.toString(16).padStart(2, '0'); }).join('');
           var lastContact = Date.now();
           var credential, renewAt = 0;
+          signal.addEventListener('abort', function () {
+            if (!credential || queueState.consumed) return;
+            fetch(config.baseUrl + '/sdk/queue', {
+              method:'POST', headers:buildAuthorizationHeaders(credential,true), cache:'no-store',
+              body:JSON.stringify({productId:id,queueNonce:nonce,cancel:true}),
+              credentials:'omit',redirect:'error',keepalive:true,signal:AbortSignal.timeout(4000)
+            }).catch(function () {});
+          }, {once:true});
           while (!signal.aborted && Date.now() - lastContact < 300000) {
             if (!consent.checked || personInput.files[0] !== photo) throw Error('Consent withdrawn.');
             var state;
@@ -614,6 +622,11 @@
                 body: JSON.stringify({ productId: id, queueNonce: nonce }), credentials: 'omit',
                 redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(8000)])
               });
+              if (response.status === 401 && renewAt !== 0) {
+                renewAt = 0;
+                await new Promise(function (resolve) { setTimeout(resolve, 3000); });
+                continue;
+              }
               if (!response.ok) throw Error('Queue unavailable. Please try later.');
               state = await readResponseJson(response);
             } catch (error) {
@@ -712,6 +725,13 @@
           } else if (last && !event.shiftKey && document.activeElement === last) {
             event.preventDefault(); first.focus();
           }
+        });
+
+        modal.querySelector('#drapix-consent').addEventListener('change', function (event) {
+          if (event.target.checked) return;
+          if (activeController) activeController.abort();
+          clearResult();
+          status.textContent = 'Consent withdrawn.';
         });
 
         function updatePreview(file) {
@@ -887,7 +907,7 @@
           }
 
           var consent = modal.querySelector('#drapix-consent');
-          if (consent && !consent.checked) {
+          if (!consent || !consent.checked) {
             status.textContent = 'Please confirm image upload consent before proceeding.';
             return;
           }
@@ -910,12 +930,13 @@
           }, 520);
 
           var controller = new AbortController();
+          var queueState = { consumed: false };
           activeController = controller;
           try {
             var selectedPhoto = personInput.files[0];
             var form = new FormData();
             if (validation.body && validation.body.queueEnabled) {
-              var queueNonce = await waitForPlace(productId || config.productId, selectedPhoto, consent, controller.signal);
+              var queueNonce = await waitForPlace(productId || config.productId, selectedPhoto, consent, controller.signal, queueState);
               controller.signal.throwIfAborted();
               form.append('queueNonce', queueNonce);
             }
@@ -938,12 +959,13 @@
               }
               var response = await fetch(config.baseUrl + '/sdk/tryon', {
                 method: 'POST',
-                headers: buildAuthorizationHeaders(credential, false),
+                headers: Object.assign(buildAuthorizationHeaders(credential, false), { 'X-DrapixAI-Eligibility': 'adult' }),
                 body: form,
                 signal: signal,
                 redirect: 'error',
                 cache: 'no-store'
               });
+              if (response.ok) queueState.consumed = true;
               if (!response.ok) {
                 var err = await readResponseJson(response);
                 if (err && err.error === 'TRYON_RESULT_NOT_PUBLISHABLE') {
@@ -997,7 +1019,7 @@
             });
             if (typeof options.onResult === 'function') options.onResult(metadata);
           } catch (error) {
-            if (isClosed) {
+            if (isClosed || (controller.signal.aborted && controller.signal.reason?.name === 'AbortError')) {
               return;
             }
             var message = error && error.name === 'AbortError'

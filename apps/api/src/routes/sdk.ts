@@ -8,7 +8,8 @@ import { Router } from 'express';
 import { aiFetch, aiTransportFailure } from '../lib/ai-client';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import { acquireTryOnSlot, queueEnabled, queueReference, pollQueue } from '../lib/tryon-concurrency';
+import { acquireTryOnSlot, queueEnabled, queueReference, pollQueue, cancelQueue } from '../lib/tryon-concurrency';
+import { limitShopperBuffers, shopperByteLimit } from '../lib/shopper-upload';
 import { dispatchTryOnWithUsage } from '../lib/tryon-dispatch';
 import { aiRequestSignal } from '../lib/ai-request-signal';
 import { requireTryOnIntake } from '../lib/tryon-intake';
@@ -567,10 +568,17 @@ router.post('/queue', authMiddleware, requireTryOnIntake, async (req: any, res) 
   const ref = queueReference(req.user.id, req.apiKey.id, req.body?.productId, req.body?.queueNonce);
   if (!ref) return res.status(400).json({ error: 'INVALID_QUEUE_REQUEST' });
   try {
+    if (req.body.cancel === true) {
+      await cancelQueue(req.user.id,ref);
+      return res.sendStatus(204);
+    }
     const state = await pollQueue(req.user.id, ref);
     if (!state) return res.status(429).json({ error: 'QUEUE_FULL' });
     return res.json(state);
-  } catch { return res.status(503).json({ error: 'QUEUE_UNAVAILABLE' }); }
+  } catch (error) {
+    if (error instanceof Error && error.message === 'QUEUE_CLOSED') return res.status(410).json({error:'QUEUE_CLOSED'});
+    return res.status(503).json({ error: 'QUEUE_UNAVAILABLE' });
+  }
 });
 
 router.post('/delivery', authMiddleware, async (req: any, res) => {
@@ -697,20 +705,9 @@ router.post('/render', authMiddleware, legacyRenderGone);
  */
 // Shopper files never use the garment uploader's disk destination. Bound the
 // number of multipart bodies per process before Multer buffers a single byte.
-let shopperUploads = 0;
-const limitShopperBuffers = (_req: any, res: any, next: any) => {
-  if (shopperUploads >= 4) return res.status(429).set('Retry-After','3').json({ error: 'UPLOAD_BUSY' });
-  shopperUploads++;
-  let held = true;
-  const release = () => { if (held) { held = false; shopperUploads--; } };
-  res.once('finish', release);
-  res.once('close', release);
-  next();
-};
 const shopperUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: Number.isSafeInteger(MAX_UPLOAD_BYTES) && MAX_UPLOAD_BYTES > 0
-    ? Math.min(MAX_UPLOAD_BYTES, 10 * 1024 * 1024) : 10 * 1024 * 1024,
+  limits: { fileSize: shopperByteLimit,
     files: 2, fieldSize: 8192, fields: 20, parts: 23 },
   fileFilter: (_req, file, callback) => callback(null, isAllowedImageUpload(file)),
 });
@@ -822,6 +819,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
       ip: req.ip,
       metadata: {
         privacyPolicyVersion,
+        eligibility: 'adult_declaration',
         productId: requestedProductId || null,
         mediaRetention: SHOPPER_MEDIA_RETENTION,
         modelTrainingUse: SHOPPER_TRAINING_USE,

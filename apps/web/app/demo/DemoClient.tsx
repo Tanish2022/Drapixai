@@ -3,7 +3,7 @@
 import { qualityName } from '../lib/product-info';
 import { trialDetailsUrl } from '@/app/lib/trial-offer';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, Download, ImageIcon, Loader2, Play, ShieldCheck, Video } from 'lucide-react';
 import MarketingFooter from '@/app/components/MarketingFooter';
 import MarketingNav from '@/app/components/MarketingNav';
@@ -14,6 +14,15 @@ import FeedbackMessage from '@/app/components/FeedbackMessage';
 import { getApiErrorMessage, timedFetch as fetch, type FeedbackTone } from '@/app/lib/user-feedback';
 
 const supportedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+function demoQueue(queueNonce: string, signal?: AbortSignal) {
+  return fetch(`${PUBLIC_API_BASE_URL}/demo/queue`, {
+    method: 'POST', cache: 'no-store', redirect: 'error',
+    headers: { 'Content-Type': 'application/json', 'X-DrapixAI-Eligibility': 'adult' },
+    body: JSON.stringify({ queueNonce, cancel: !signal }),
+    signal: signal ?? AbortSignal.timeout(4000), keepalive: !signal,
+  });
+}
+
 const walkthroughSteps = [
   { icon: ImageIcon, title: 'Person photo', body: 'Face the camera in good light. Keep your shoulders, arms and waist in frame.' },
   { icon: ShieldCheck, title: 'Garment photo', body: 'Show one top on a plain background. Include both sleeves and the entire hem.' },
@@ -52,6 +61,25 @@ export default function DemoClient() {
   const [resultUrl, setResultUrl] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasConsent, setHasConsent] = useState(false);
+  const personInput = useRef<HTMLInputElement>(null);
+  const clothInput = useRef<HTMLInputElement>(null);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => {
+    function leaveDemo() {
+      active.current?.abort();
+      setHasConsent(false);
+      if (personInput.current) personInput.current.value = '';
+      if (clothInput.current) clothInput.current.value = '';
+      setPersonImage(null);
+      setClothImage(null);
+      setResultUrl('');
+    }
+    window.addEventListener('pagehide', leaveDemo);
+    return () => {
+      window.removeEventListener('pagehide', leaveDemo);
+      active.current?.abort();
+    };
+  }, []);
   const [loadVideo, setLoadVideo] = useState(false);
   const demoVideoKind = getDemoVideoKind(DEMO_VIDEO_URL);
   useEffect(() => {
@@ -69,6 +97,7 @@ export default function DemoClient() {
     setter: (value: File | null) => void
   ) => {
     setResultUrl(current => { if (current) URL.revokeObjectURL(current); return ''; });
+    active.current?.abort();
     if (label === 'person') setHasConsent(false);
     if (file && (!supportedImageTypes.has(file.type) || !file.size || file.size > 10 * 1024 * 1024)) {
       setter(null);
@@ -114,29 +143,64 @@ export default function DemoClient() {
     }
     if (!available) { setStatus('The demo service is not available right now. Please check service status and try again later.'); return; }
 
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
     setIsSubmitting(true);
-    setStatus('Generating try-on...');
+    setStatus('Checking availability. Your photos stay on this device while you wait.');
     setFeedbackTone('info');
     setResultUrl('');
     trackEvent('cta_click', { metadata: { target: 'demo_run_tryon' } });
 
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('');
+    let releasePlace = true;
     try {
+      let lastContact = Date.now();
+      while (true) {
+        controller.signal.throwIfAborted();
+        if (Date.now() - lastContact >= 300000) throw Error('QUEUE_EXPIRED');
+        const poll = await demoQueue(nonce, controller.signal).catch(() => null);
+        controller.signal.throwIfAborted();
+        if (poll) {
+          if (!poll.ok) {
+            setFeedbackTone('error');
+            setStatus('The queue is unavailable. Your photos have not been sent. Please try again later.');
+            return;
+          }
+          const place = await poll.json();
+          lastContact = Date.now();
+          if (place.ready === true) {
+            releasePlace = place.enabled !== false;
+            break;
+          }
+          if (!Number.isInteger(place.position) || !Number.isFinite(place.estimateSeconds)) throw Error('INVALID_QUEUE');
+          setStatus(`Queue position ${place.position}. Estimated wait ${Math.max(1, place.estimateSeconds)} seconds. Your photos stay on this device while you wait.`);
+        } else {
+          setStatus('Reconnecting for up to five minutes. Your photos have not been sent.');
+        }
+        await new Promise(resolve => window.setTimeout(resolve, 3000));
+      }
+      controller.signal.throwIfAborted();
+      setStatus('Generating try-on…');
       const form = new FormData();
+      form.append('queueNonce', nonce);
       form.append('person_image', personImage);
       form.append('cloth_image', clothImage);
       form.append('shopper_consent', 'true');
       form.append('privacy_policy_version', '2026-10-18');
 
-      const response = await fetch(`${PUBLIC_API_BASE_URL}/demo/tryon`, { method: 'POST', body: form });
+      const response = await fetch(`${PUBLIC_API_BASE_URL}/demo/tryon`, { method: 'POST', headers: { 'X-DrapixAI-Eligibility': 'adult' }, body: form, signal: controller.signal });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
         setFeedbackTone('error');
         setStatus(getApiErrorMessage(data, 'We could not create a preview. Check the photos and try again.', response.status, 'demo'));
         return;
       }
+      releasePlace = false;
       if (!supportedImageTypes.has((response.headers.get('content-type') || '').split(';')[0])) throw new Error('INVALID_RESULT');
       const blob = await response.blob();
       if (!blob.size || blob.size > 10 * 1024 * 1024) throw new Error('INVALID_RESULT');
+      if (controller.signal.aborted) return;
       const nextResultUrl = URL.createObjectURL(blob);
       setResultUrl((currentUrl) => {
         if (currentUrl) URL.revokeObjectURL(currentUrl);
@@ -147,8 +211,10 @@ export default function DemoClient() {
       trackEvent('cta_click', { metadata: { target: 'demo_result_generated' } });
     } catch {
       setFeedbackTone('error');
-      setStatus('We could not confirm a valid preview. Check your connection and service status before trying again.');
+      setStatus(controller.signal.aborted ? 'Preview cancelled.' : 'We could not confirm a valid preview. Check your connection and service status before trying again.');
     } finally {
+      if (releasePlace) void demoQueue(nonce).catch(() => {});
+      active.current = null;
       setIsSubmitting(false);
     }
   };
@@ -232,13 +298,13 @@ export default function DemoClient() {
             <div className="mt-8 space-y-7">
               <label className="block">
                 <span className="mb-2 block text-sm font-bold">Person image</span>
-                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => selectImage(event.target.files?.[0] || null, 'person', setPersonImage)} className="block w-full min-w-0 max-w-full border border-black/15 bg-white p-3 text-sm file:mr-4 file:border-0 file:bg-[#e3e9e3] file:px-4 file:py-2 file:font-semibold" />
+                <input ref={personInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => selectImage(event.target.files?.[0] || null, 'person', setPersonImage)} className="block w-full min-w-0 max-w-full border border-black/15 bg-white p-3 text-sm file:mr-4 file:border-0 file:bg-[#e3e9e3] file:px-4 file:py-2 file:font-semibold" />
                 {personPreviewUrl ? <img src={personPreviewUrl} alt="Selected person photo before virtual try-on" className="mt-3 h-52 w-full border border-black/10 bg-white object-contain" /> : null}
               </label>
 
               <label className="block">
                 <span className="mb-2 block text-sm font-bold">Garment image</span>
-                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => selectImage(event.target.files?.[0] || null, 'garment', setClothImage)} className="block w-full min-w-0 max-w-full border border-black/15 bg-white p-3 text-sm file:mr-4 file:border-0 file:bg-[#e3e9e3] file:px-4 file:py-2 file:font-semibold" />
+                <input ref={clothInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => selectImage(event.target.files?.[0] || null, 'garment', setClothImage)} className="block w-full min-w-0 max-w-full border border-black/15 bg-white p-3 text-sm file:mr-4 file:border-0 file:bg-[#e3e9e3] file:px-4 file:py-2 file:font-semibold" />
                 {clothPreviewUrl ? <img src={clothPreviewUrl} alt="Selected garment reference photo" className="mt-3 h-52 w-full border border-black/10 bg-white object-contain" /> : null}
               </label>
 
@@ -246,11 +312,17 @@ export default function DemoClient() {
                 <input
                   type="checkbox"
                   checked={hasConsent}
-                  onChange={(event) => setHasConsent(event.target.checked)}
+                  onChange={(event) => {
+                    if (!event.target.checked) {
+                      active.current?.abort();
+                      setResultUrl('');
+                    }
+                    setHasConsent(event.target.checked);
+                  }}
                   className="mt-1 h-4 w-4 accent-[#183f32]"
                 />
                 <span>
-                  I have permission to use this person photo and consent to temporary processing to generate this try-on preview. It is never used to train AI models. This does not opt me into analytics or marketing.{' '}
+                  I am 18 or older, have permission to use this adult’s photo and consent to temporary processing to generate this try-on preview. It is never used to train AI models. This does not opt me into analytics or marketing.{' '}
                   <a href="/privacy" target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} className="font-semibold text-[#183f32] underline">Privacy Policy</a>
                 </span>
               </label>

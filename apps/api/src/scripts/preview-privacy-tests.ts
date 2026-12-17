@@ -46,6 +46,27 @@ async function main() {
   await vault.sweep();
   assert.equal(files.size,0);
   assert.equal(alerts.length,1);
+  const reasons:string[]=[];
+  let release!:()=>void;
+  const waiting=new Promise<void>(done=>{release=done;});
+  const slow = new PrivatePreviewVault({
+    async putIfAbsent(id,bytes){await waiting;files.set(id,bytes);return true;},
+    async get(id){return files.get(id)??null;},
+    async erase(id){files.delete(id);},
+    async absent(id){return !files.has(id);}
+  },async incident=>{reasons.push(incident.reason);if(reasons.length===1)throw Error('offline');},()=>clock);
+  const writing=slow.saveApproved(scope,data);
+  await slow.cancel(scope);
+  assert.equal(await slow.read(scope,yes),null);
+  clock+=59000;await slow.sweep();assert.equal(reasons.length,0);
+  clock+=1000;await slow.sweep();assert.deepEqual(reasons,['deadline']);
+  clock+=1000;release();await assert.rejects(writing,/PREVIEW_EXPIRED/);
+  assert.equal(files.size,0);
+  await slow.sweep();assert.deepEqual(reasons,['deadline','deadline']);
+  await slow.saveApproved(scope,data);
+  await slow.cancel(scope);
+  assert.equal(files.size,0);
+  console.log('PASS cancellation during a pending write, 60-second deadline, late erase and alert retry');
   console.log('PASS encrypted preview, shopper binding, integrity, consent, disconnect deadline, fixed expiry and first-failure alert');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

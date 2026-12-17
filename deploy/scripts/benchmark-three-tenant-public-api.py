@@ -162,6 +162,7 @@ def run_case(
     headers = {
         "Authorization": f"Bearer {token}",
         "Idempotency-Key": idempotency_key,
+        "X-DrapixAI-Eligibility": "adult",
         "X-Request-Id": f"three-tenant-{case_id}-{uuid.uuid4()}",
     }
     form = {

@@ -29,7 +29,7 @@ const profile={...summary,mobileNumber:null,themePreference:'light',catalogSyncS
 let speedProbe = false;
 const requests=[];
 const api=http.createServer(async(req,res)=>{
-  res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Access-Control-Allow-Headers','Content-Type,Authorization');res.setHeader('Access-Control-Allow-Methods','GET,POST,DELETE,OPTIONS');
+  res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Access-Control-Allow-Headers','Content-Type,Authorization,X-DrapixAI-Eligibility');res.setHeader('Access-Control-Allow-Methods','GET,POST,DELETE,OPTIONS');
   if(req.method==='OPTIONS'){res.writeHead(204).end();return;}
   const pathname=new URL(req.url,'http://127.0.0.1').pathname;requests.push({method:req.method,path:pathname});
   const registration = [];
@@ -140,7 +140,7 @@ const run = async () => {
     assert.equal(new URL(page.url()).pathname, '/admin');
     pass('Signing in after the protected admin redirect loads a fresh admin document and customer lookup without a manual refresh');
   };
-  const publicRoutes=['/','/trust','/pricing','/demo','/virtual-try-on','/docs','/help','/contact','/privacy','/cookies','/refund-policy','/terms','/terms/2026-10-19','/terms/2026-10-21','/terms/2026-12-08','/terms/invalid','/status','/changelog','/auth/login','/auth/register','/auth/forgot-password','/auth/terms','/admin-access','/missing-task3-page'];
+  const {publicRoutes} = await import('./lib/website-routes.mjs');
   if (process.argv.includes('--speed') || process.argv.includes('--speed-mobile') || process.argv.includes('--with-speed')) {
     speedProbe = true;
     const guest = await context.storageState();
@@ -327,6 +327,27 @@ const run = async () => {
   assert.equal(await comparison.inputValue(),'50');
   await gallery.locator('img').evaluateAll(images=>Promise.all(images.map(img=>img.decode())));
   await gallery.screenshot({path:path.join(out,'01-demo.png')});
+  overrides.set('POST /demo/queue',{body:{enabled:true,ready:false,position:2,estimateSeconds:10}});
+  const demoFiles=page.locator('#live-demo-form input[type=file]');
+  for (let i=0;i<2;i++) await demoFiles.nth(i).setInputFiles(path.join(web,'app/demo/examples/green-shirt.webp'));
+  const permission=page.locator('#live-demo-form input[type=checkbox]');
+  const generate=page.getByRole('button',{name:'Create free preview'});
+  assert.ok(await generate.isDisabled());
+  await permission.check();
+  const queued=page.waitForRequest(r=>r.url().endsWith('/demo/queue') && r.method()==='POST');
+  await generate.click();
+  const reservation=await queued;
+  assert.equal(reservation.headers()['x-drapixai-eligibility'],'adult');
+  const {queueNonce}=reservation.postDataJSON();
+  assert.match(queueNonce,/^[a-f0-9]{64}$/);
+  assert.deepEqual(reservation.postDataJSON(),{queueNonce,cancel:false});
+  await page.getByText(/Queue position 2/).waitFor();
+  const withdrawn=page.waitForRequest(r=>r.url().endsWith('/demo/queue') && r.method()==='POST' && r.postDataJSON().cancel);
+  await permission.uncheck();
+  assert.deepEqual((await withdrawn).postDataJSON(),{queueNonce,cancel:true});
+  assert.equal(requests.filter(r=>r.path==='/demo/tryon').length,0);
+  overrides.delete('POST /demo/queue');
+  pass('Demo reserves a place without photos and cancels on consent withdrawal');
   await gallery.getByRole('link',{name:'Compare plans',exact:true}).click();
   await page.waitForURL(origin+'/pricing#monthly-plans');
   await monthly.getByRole('link',{name:'Continue with '+starter.name}).waitFor();

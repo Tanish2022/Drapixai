@@ -10,7 +10,7 @@ export default function PrivacyPage() {
     <LegalPage
       eyebrow="Privacy Policy"
       title="Privacy Policy"
-      updatedLabel="Notice updated December 8, 2026 · Shopper photo consent version 2026-10-18"
+      updatedLabel="Notice updated December 17, 2026 · Shopper photo consent version 2026-10-18"
       summary="This policy explains what information DrapixAI collects when merchants and shoppers use virtual try-on, how we use it, and how we protect it."
       sections={[
         {
@@ -26,6 +26,7 @@ export default function PrivacyPage() {
             'For a merchant workspace we process the account email, brand or company name, protected authentication credentials, selected plan, usage records and messages you send us. We assign a Customer ID. If you add a phone number or store domain, we use those details for your account and store setup. We store a password hash. If you enable two-factor authentication, we store an encrypted authenticator secret and recovery-code hashes. Hosted checkout providers process payment details; do not send payment-card numbers to support.',
             'For billing we keep the plan or usage period, bill or invoice reference, payment-provider references, billable units, amount and status. We use these records to calculate charges and resolve disputes. A successful pay-as-you-go try-on can count towards the merchant’s monthly API bill.',
             'For security and account terms we record events such as sign-in and key changes, agreement version and acceptance time. Some security records contain a hashed IP address. The on-page support assistant matches questions in your browser. If you email support, we receive the information you include in that email.',
+            'The current preview requires an adult shopper and an adult photo. We record the adult declaration with the permission decision. Under-18 access is closed while guardian verification is pending.',
             'When shoppers use try-on features, DrapixAI transiently processes the submitted person photo and generated preview only to complete that requested try-on. We also process the selected product, the permission decision, result status, timing and any feedback you submit about the preview. Merchants supply garment images and product mappings for their catalogs.',
           ],
         },

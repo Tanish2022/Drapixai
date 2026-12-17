@@ -87,7 +87,7 @@ try {
       if (u.origin === origin) return route.continue();
       if (u.href === 'https://drapixai.com/sdk.js') return route.fulfill({path:'apps/web/public/sdk.js',contentType:'text/javascript'});
       if(u.origin !== 'https://api.drapixai.com') return route.abort();
-      const headers={'Access-Control-Allow-Origin':origin, 'Access-Control-Allow-Headers':'authorization,content-type,x-drapixai-app-id',
+      const headers={'Access-Control-Allow-Origin':origin, 'Access-Control-Allow-Headers':'authorization,content-type,x-drapixai-app-id,x-drapixai-eligibility',
         'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Expose-Headers':'x-drapixai-delivery-nonce,x-drapixai-tryon-result-id'};
       if(r.method()==='OPTIONS') return route.fulfill({headers,status:204});
       if(r.headers().authorization!=='Bearer '+token || (mobile && r.headers()['x-drapixai-app-id']!=='com.example.store')) {
@@ -102,6 +102,7 @@ try {
         return route.fulfill({headers,json:{position:3-polls,ready:polls===2,estimateSeconds:3}});
       }
       if(u.pathname==='/sdk/tryon') {
+        if(r.headers()['x-drapixai-eligibility']!=='adult') errors.push('missing declaration');
         if(polls!==2 || !r.postDataBuffer().includes(nonceAtQueue)) errors.push('premature photo upload');
         uploads++;
         return route.fulfill({headers:{...headers,'x-drapixai-delivery-nonce':nonce,'x-drapixai-tryon-result-id':'42'},contentType:'image/png',body:png});

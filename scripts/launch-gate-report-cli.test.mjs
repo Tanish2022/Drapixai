@@ -39,6 +39,10 @@ function candidate() {
       scope.fineTunedPackageSha256[key] = packageSha256;
       evidence.reviews[key] = {
         model: 'fine-tuned', packageSha256, humanReviewer: 'staff-fixture', unseen: true, rightsCleared: true,
+        checks:Object.fromEntries(Array.from({length:50},(_,i)=>[
+          String(index*50+i).padStart(64,'0'), i<45 ? {shown:true,garment:true,wearer:true,background:true,
+            resultSha256:String(index*50+i+500).padStart(64,'0')} : {shown:false},
+        ])),
         outcomes: Object.fromEntries(Array.from({ length: 50 }, (_, i) => [
           String(index * 50 + i).padStart(64, '0'), i < 45 ? 'approved' : i === 49 ? 'technical-failure' : 'withheld',
         ])),
@@ -102,6 +106,19 @@ test('one unsafe preview blocks even 49 approved results, missing or swapped pai
   assert.throws(() => reviewQuality(scope, evidence, commit), /INVALID_PANEL/);
   outcomes['f'.repeat(64)] = 'approved';
   assert.throws(() => reviewQuality(scope, evidence, commit), /UNMATCHED_PANELS/);
+});
+
+test('every displayed result must preserve the garment, wearer and background together',()=>{
+  for(const field of ['garment','wearer','background','resultSha256']) {
+    const {scope,evidence} = candidate();
+    evidence.reviews['tops-hd'].checks['0'.repeat(64)][field]=false;
+    assert.throws(()=>reviewQuality(scope,evidence,commit),/UNAPPROVED_PREVIEW/);
+  }
+  const {scope,evidence} = candidate();
+  evidence.reviews['tops-hd'].checks['0'.repeat(62)+'49'].shown=true;
+  assert.throws(()=>reviewQuality(scope,evidence,commit),/DELIVERY_MISMATCH/);
+  evidence.reviews['bottoms-standard']=evidence.reviews['tops-standard'];
+  assert.throws(()=>reviewQuality(scope,evidence,commit),/DUPLICATE_CATEGORY_PANEL/);
 });
 
 test('wrong commit, stock weights, wrong package, missing rights or reviewer fail closed', () => {

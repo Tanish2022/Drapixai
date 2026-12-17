@@ -20,7 +20,7 @@ export const verifyOperationalSafety = async (prisma: PrismaClient) => {
     assert.equal(claims.filter(Boolean).length, 1);
     assert.equal(await claimTrialReminder(replica, user.id, now), null);
     assert.equal(await prisma.emailLog.count({ where: { userId: user.id, event: 'trial_reminder_claim', email: '' } }), 1);
-    console.log('PASS durable once-per-day trial reminder claim across PostgreSQL connections');
+    console.log('PASS durable once-per-trial trial reminder claim across PostgreSQL connections');
 
     const endpoint = await prisma.webhookEndpoint.create({ data: {
       userId: user.id, url: 'https://synthetic.example.invalid/webhook', events: 'tryon.completed', encryptedSecret: encryptWebhookSecret('synthetic'),

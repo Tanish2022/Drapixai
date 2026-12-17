@@ -10,7 +10,7 @@ export async function measureWebsite({browser, guest, merchant, admin, origin, o
   const file = path.join(out,'speed.json');
   console.log('Speed results: ' + file);
   const pages = [...publicRoutes, '/tryon'];
-  const protectedRoutes = ['/dashboard','/onboarding','/settings','/subscription','/sdk-install','/shopify/connect'];
+  const {protectedRoutes} = await import('./lib/website-routes.mjs');
   const errors = [];
   for (const [storageState, routes] of [[guest,pages],[merchant,protectedRoutes],[admin,['/admin']]]) {
     const context = await browser.newContext({storageState,viewport:profile.viewport,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});

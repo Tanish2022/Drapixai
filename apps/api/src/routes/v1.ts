@@ -263,6 +263,10 @@ router.post('/tryons', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requir
     res.setHeader('Retry-After', '2');
     return res.status(409).json({ error: 'IDEMPOTENT_REQUEST_IN_PROGRESS' });
   };
+  // A duplicate can retrieve its existing receipt without another upload.
+  if (req.headers['x-drapixai-eligibility'] !== 'adult') {
+    return res.status(403).json({error:'ADULT_DECLARATION_REQUIRED'});
+  }
   const now = new Date();
   const expiresAt = new Date(now.getTime() + IDEMPOTENCY_TTL_MS);
   let receipt: PublicTryOnReceipt;

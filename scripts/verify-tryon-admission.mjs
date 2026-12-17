@@ -125,6 +125,7 @@ try {
 
   const sourceFiles = [
     'apps/api/src/lib/tryon-concurrency.ts',
+    'apps/api/src/lib/deletion-alerts.ts',
     'apps/api/src/scripts/tryon-admission-tests.ts',
     'scripts/verify-tryon-admission.mjs',
   ];

@@ -28,6 +28,7 @@ curl --max-time 120 -fsS -X POST '${PUBLIC_API_BASE_URL}/v1/tryons' \\
   -F 'person_image=@./person.jpg' \\
   -F 'garment_type=upper' \\
   -F 'quality=standard' \\
+  -H 'X-DrapixAI-Eligibility: adult' \\
   -F 'shopper_consent=true' \\
   -F 'privacy_policy_version=2026-10-18' \\
   -D "$HEADERS" --output tryon-result.png

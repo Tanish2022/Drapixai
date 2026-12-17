@@ -11,11 +11,11 @@ const templates = [
   buildOtpEmail('654321', 'password_reset'),
   buildWelcomeEmail('Example <Brand>'),
   buildGarmentDecisionEmail('SKU-<1042>', 'rejected', '<script>alert(1)</script>'),
-  buildTrialReminderEmail(3),
+  buildTrialReminderEmail(new Date('2027-01-01T12:00:00Z')),
   buildOtpEmail('111222', 'email_change_current'),
   buildOtpEmail('333444', 'email_change_new'),
   buildGarmentDecisionEmail('SKU-1043', 'approved'),
-  buildTrialReminderEmail(1),
+  buildTrialReminderEmail(new Date('2027-01-01T12:00:00Z'),{plan:'growth',currency:'INR',amountMinor:12345}),
 ];
 
 for (const template of templates) {
@@ -27,6 +27,10 @@ for (const template of templates) {
   assert(!template.html.toLowerCase().includes('tracking-pixel'), 'Email templates must not contain tracking pixels');
 }
 
+for (const body of [templates[8].html,templates[8].text]) {
+  for (const term of ['growth','INR 123.45','01 Jan 2027 12:00:00 GMT','Test mode only']) assert(body.includes(term));
+}
+assert(!templates[4].text.includes('AutoPay'));
 const rejected = templates[3];
 assert(rejected.html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'Dynamic review text must be HTML escaped');
 assert(!rejected.html.includes('<script>alert(1)</script>'), 'Dynamic review text must never create executable markup');

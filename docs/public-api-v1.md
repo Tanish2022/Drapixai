@@ -52,6 +52,7 @@ curl -X POST https://api.drapixai.com/v1/tryons \
   -F "productId=SH-1042" \
   -F "garment_type=upper" \
   -F "quality=standard" \
+  -H "X-DrapixAI-Eligibility: adult" \
   -F "shopper_consent=true" \
   -F "privacy_policy_version=2026-10-18" \
   --dump-header "$PRIVATE_RESPONSE_HEADERS" --output result.png
@@ -86,9 +87,15 @@ One unit is consumed on the first valid delivery confirmation for a successful, 
 
 Monthly plans cover approved upper-body garments and use a hard quota aligned to the subscription billing period, with no automatic overage billing at launch. Trial access requires a recorded expiry. When quota is exhausted, try-on creation returns HTTP 429. Use `GET /v1/usage` to read current usage, quota, remaining capacity, `period_start`, and `period_end`.
 
+### Shopper eligibility
+
+Collect an explicit adult declaration and photo permission before submitting a request. Set `X-DrapixAI-Eligibility: adult` only for that request. The declaration is self-reported. It cannot verify age or guardian authority. Do not upload images of minors. No parental approval flow is enabled in this release. Leave other shopping features available when permission is declined.
+
 ### Private queue and developer controls
 
 These changes need the December 17 schema and matching API and SDK versions. The optional FIFO queue is disabled by default. Where enabled, call `POST /v1/queue` with the scoped bearer credential and JSON containing `productId` and `queueNonce`. Generate 32 random bytes as 64 lowercase hexadecimal characters for each job. Keep them private. Poll with the same pair every three seconds while connected. On `ready: true`, include the same `queueNonce` in the try-on multipart form. Recheck the response for capacity contention. A stale poll loses active priority after 20 seconds. The original position is recoverable for five minutes from the most recent successful heartbeat. A wait estimate uses configured service time and capacity. A ready response is advisory. The final Redis acquisition decides admission.
+
+To withdraw a pending request, repeat the queue POST with the original product and nonce plus `"cancel": true`. HTTP 204 acknowledges cancellation even on retry. A late poll for a consumed or cancelled ticket receives 410 during the five-minute replay window. Stop polling and use a fresh nonce for any new request. Cancellation here releases a pending place only. It cannot reverse a confirmed delivery.
 
 For a funded Standard developer key, `GET /v1/usage` returns the key’s funding mode, quality, monthly limit, committed spend, in-flight holds and remaining budget in INR minor units. The dashboard endpoints under `/analytics/developer-keys` require a dashboard session through the authenticated proxy. Use `create`, `limit` or `revoke` with a fresh authenticator or recovery code. The server requires an RSA public key for creation. The account shares prepaid funds and a postpaid credit ceiling. Postpaid admission checks the current mandate and prior bills. No client may grant itself a deposit, mandate, approved limit or purchased credit pack.
 

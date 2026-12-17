@@ -6,35 +6,60 @@ import { formatLogError } from '../lib/security';
 import { sendTrialReminderEmail } from './emailer';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const reminderWindow = (now: Date) => ({ gte: now, lte: new Date(now.getTime() + 3 * DAY_MS) });
+const reminderWindow = (now: Date) => ({ gt: now, lte: new Date(now.getTime() + 2 * DAY_MS) });
 
 export const claimTrialReminder = (db: PrismaClient, userId: number, now: Date) => runDatabaseTransaction(db, async tx => {
   const [lock] = await tx.$queryRaw<Array<{ acquired: boolean }>>`SELECT pg_try_advisory_xact_lock(1730349239, ${userId}::integer) AS acquired`;
   if (!lock?.acquired) return null;
   const user = await tx.user.findFirst({
     where: { id: userId, planType: 'trial', trialExpiresAt: reminderWindow(now) },
-    select: { id: true, email: true, trialExpiresAt: true },
+    select: { id: true, email: true, trialExpiresAt: true, subscriptionId:true, subscriptionPlan:true,
+      subscriptionProvider:true, subscriptionStatus:true },
   });
-  if (!user) return null;
-  const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  if (!user?.trialExpiresAt) return null;
   const event = 'trial_reminder_claim';
-  if (await tx.emailLog.findFirst({ where: { userId, event, createdAt: { gte: dayStart } }, select: { id: true } })) return null;
-  // Commit before SMTP so an ambiguous result cannot trigger another send that day.
-  await tx.emailLog.create({ data: { userId, email: '', event, status: 'claimed' } });
-  return user;
+  const windowStart = new Date(user.trialExpiresAt.getTime() - 2 * DAY_MS);
+  if (await tx.emailLog.findFirst({ where: { userId, event, createdAt: { gte: windowStart } }, select: { id: true } })) return null;
+  let renewal;
+  if (user.subscriptionProvider === 'razorpay' && user.subscriptionStatus === 'trialing') {
+    if (!user.subscriptionId || !user.subscriptionPlan) throw Error('TRIAL_CONTRACT_MISSING');
+    const attempt = await tx.billingCheckoutAttempt.findFirst({
+      where: { userId, provider:'razorpay', providerSessionId:user.subscriptionId, plan:user.subscriptionPlan,
+        status:'completed', recurringStartAt:user.trialExpiresAt, trialPaymentId:{not:null}, trialInvoiceId:{not:null} },
+    });
+    if (!attempt || !attempt.monthlyAmountMinor || attempt.monthlyAmountMinor<1 ||
+        !['starter','growth'].includes(attempt.plan) || !['INR','USD'].includes(attempt.currency || '')) throw Error('TRIAL_CONTRACT_MISSING');
+    const audit = await tx.securityAuditLog.findFirst({
+      where:{actorUserId:userId, action:'billing.razorpay.trial_consent', targetType:'billing_checkout',
+        targetId:attempt.id, outcome:'success'}, select:{metadata:true}, orderBy:{id:'asc'},
+    });
+    const terms = audit?.metadata;
+    if (!terms || typeof terms!=='object' || Array.isArray(terms) || terms.plan!==attempt.plan ||
+        terms.currency!==attempt.currency || terms.monthlyAmountMinor!==attempt.monthlyAmountMinor ||
+        terms.firstChargeAt!==user.trialExpiresAt.toISOString()) throw Error('TRIAL_CONSENT_MISMATCH');
+    renewal = {plan:attempt.plan, currency:attempt.currency!, amountMinor:attempt.monthlyAmountMinor};
+  }
+  // Claim before SMTP. A timeout may mean the provider already accepted the message.
+  await tx.emailLog.create({ data: { userId, email: '', event, status: 'claimed', createdAt: now } });
+  return { id:user.id, email:user.email, trialExpiresAt:user.trialExpiresAt, renewal };
 });
 
 export const startTrialNotifications = () => {
-  cron.schedule('0 9 * * *', async () => {
+  cron.schedule('*/5 * * * *', async () => {
     try {
       const users = await prisma.user.findMany({
-        where: { planType: 'trial', trialExpiresAt: reminderWindow(new Date()) }, select: { id: true },
+        where: { planType: 'trial', trialExpiresAt: reminderWindow(new Date()),
+          emailLogs: {none:{event:'trial_reminder_claim',createdAt:{gte:new Date(Date.now()-2*DAY_MS)}}} },
+        select: { id: true }, orderBy: {trialExpiresAt:'asc'},
       });
       for (const { id } of users) {
-        const claimed = await claimTrialReminder(prisma, id, new Date());
-        if (!claimed?.trialExpiresAt) continue;
-        const daysLeft = Math.max(0, Math.ceil((claimed.trialExpiresAt.getTime() - Date.now()) / DAY_MS));
-        await sendTrialReminderEmail(claimed.id, claimed.email, daysLeft);
+        try {
+          const claimed = await claimTrialReminder(prisma, id, new Date());
+          if (!claimed) continue;
+          await sendTrialReminderEmail(claimed.id, claimed.email, claimed.trialExpiresAt, claimed.renewal);
+        } catch (error) {
+          console.error('Trial reminder unavailable:', formatLogError(error));
+        }
       }
     } catch (error) {
       console.error('Trial reminder job failed:', formatLogError(error));

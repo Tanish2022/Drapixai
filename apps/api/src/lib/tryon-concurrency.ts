@@ -57,10 +57,25 @@ local function save(key)
   if #queue==0 then redis.call('DEL',key)
   else redis.call('SET',key,cjson.encode(queue),'PX',300000) end
 end`;
+const CANCEL_SCRIPT = `
+${NOW}
+${QUEUE_FUNCTIONS}
+rank(KEYS[1],ARGV[1],ARGV[2],false,0,0)
+for i,entry in ipairs(queue) do
+  if entry.id==ARGV[1] and entry.tenant==ARGV[2] then
+    table.remove(queue,i)
+    -- Ignore late heartbeats, including an ambiguous response retried by a client.
+    redis.call('SET',KEYS[2],'closed','PX',300000)
+    break
+  end
+end
+save(KEYS[1])
+return 1`;
 const POLL_SCRIPT = `
 if redis.call('GET',KEYS[3])~=ARGV[5] then return {-2,0} end
 ${NOW}
 ${QUEUE_FUNCTIONS}
+if redis.call('EXISTS',KEYS[2])==1 then return {-3,0} end
 local pos=rank(KEYS[4],ARGV[1],ARGV[2],true,tonumber(ARGV[3]),tonumber(ARGV[4]))
 save(KEYS[4])
 local busy=redis.call('ZCOUNT',KEYS[1],'('..now,'+inf')
@@ -82,6 +97,7 @@ if ARGV[6] ~= '' then
     if entry.id==ARGV[6] then table.remove(queue,i); break end
   end
   save(KEYS[4])
+  redis.call('SET',KEYS[5],'dispatched','PX',300000)
 end
 refresh(KEYS[1]); refresh(KEYS[2]); return 0`;
 const RENEW_SCRIPT = `
@@ -137,15 +153,24 @@ export function queueReference(user: number, key: number, product: unknown, nonc
   return crypto.createHash('sha256').update(JSON.stringify([user,key,product,nonce])).digest('hex');
 }
 
+const closedRef = (ref:string) => QUEUE + ':closed:' + ref;
+export async function cancelQueue(tenantId:number, ref:string) {
+  if (!queueEnabled() || !/^[a-f0-9]{64}$/.test(ref)) throw Error('QUEUE_DISABLED');
+  await redis.run(client => client.eval(CANCEL_SCRIPT, {
+    keys:[QUEUE,closedRef(ref)], arguments:[ref,String(tenantId)]
+  }));
+}
+
 export async function pollQueue(tenantId: number, ref: string) {
   if (!queueEnabled() || !/^[a-f0-9]{64}$/.test(ref)) throw Error('QUEUE_DISABLED');
   const total = Math.min(500,positiveInteger(process.env.DRAPIXAI_QUEUE_TOTAL,100));
   const tenant = Math.min(total,positiveInteger(process.env.DRAPIXAI_QUEUE_PER_MERCHANT,10));
   const capacity = positiveInteger(process.env.DRAPIXAI_MAX_CONCURRENT_TRYONS,3);
   const [position, busy] = await redis.run(async client => client.eval(POLL_SCRIPT, {
-    keys: [ADMISSION_KEYS.global,QUEUE,ADMISSION_KEYS.guard,QUEUE],
+    keys: [ADMISSION_KEYS.global,closedRef(ref),ADMISSION_KEYS.guard,QUEUE],
     arguments: [ref,String(tenantId),String(total),String(tenant),await currentGuard(client)],
   })) as number[];
+  if (position === -3) throw Error('QUEUE_CLOSED');
   if (position === -2) throw Error('TRYON_ADMISSION_NOT_ACKNOWLEDGED');
   if (position < 1) return null;
   const duration = positiveInteger(process.env.DRAPIXAI_TARGET_TRYON_MS,12000);
@@ -168,7 +193,7 @@ export const acquireTryOnSlot = async (tenantId: number, requestSignal?: AbortSi
   try {
     const result = await redis.run(async client => {
       const guard = await currentGuard(client);
-      const code = await client.eval(ACQUIRE_SCRIPT, { keys: [globalKey, tenantKey, ADMISSION_KEYS.guard,QUEUE], arguments: [String(leaseMs), String(globalLimit), String(tenantLimit), token, guard, queueEnabled() ? ref! : '', String(tenantId)] });
+      const code = await client.eval(ACQUIRE_SCRIPT, { keys: [globalKey, tenantKey, ADMISSION_KEYS.guard,QUEUE,closedRef(ref ?? '')], arguments: [String(leaseMs), String(globalLimit), String(tenantLimit), token, guard, queueEnabled() ? ref! : '', String(tenantId)] });
       return { code, guard };
     });
     if (result.code === 1) return { ok: false, reason: 'TENANT_CONCURRENCY_LIMIT' };

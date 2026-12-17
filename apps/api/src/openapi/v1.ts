@@ -62,10 +62,37 @@ const openApiV1 = {
         },
       },
     },
+    '/queue': {
+      post: {
+        summary: 'Join, refresh or cancel a private staging queue entry',
+        description: 'Requires api:tryon. Poll every 3 seconds using the same product and nonce. No photo is needed. A ready response is advisory.',
+        requestBody: { required: true, content: { 'application/json': { schema: {
+          type:'object',required:['productId','queueNonce'],properties:{
+            productId:{type:'string',minLength:1,maxLength:160},
+            queueNonce:{type:'string',pattern:'^[a-f0-9]{64}$'},
+            cancel:{type:'boolean',default:false},
+          },
+        } } } },
+        responses: {
+          '200': {description:'Current queue place',content:{'application/json':{schema:{
+            type:'object',required:['position','ready','estimateSeconds'],properties:{
+              position:{type:'integer',minimum:1},ready:{type:'boolean'},estimateSeconds:{type:'integer',minimum:0},
+            },
+          }}}},
+          '204': {description:'Cancellation acknowledged. Repeating a cancellation is safe.'},
+          '403': {description:'Credential or product unavailable'},
+          '404': {description:'Queue disabled'},
+          '410': {description:'Ticket already used or cancelled'},
+          '429': {description:'Queue or request limit reached'},
+          '503': {description:'Admission unavailable'},
+        },
+      },
+    },
     '/tryons': {
       post: {
         summary: 'Generate one Standard virtual try-on',
         parameters: [
+          { in: 'header', name: 'X-DrapixAI-Eligibility', required: true, description: 'Only after an adult declares eligibility and permission for this adult photo. Minor access is closed.', schema: { type: 'string', enum: ['adult'] } },
           { in: 'header', name: 'Idempotency-Key', required: true, schema: { type: 'string', minLength: 16, maxLength: 128 } },
           { in: 'header', name: 'X-Request-Id', required: false, schema: { type: 'string' } },
         ],
@@ -79,6 +106,7 @@ const openApiV1 = {
                 properties: {
                   person_image: { type: 'string', format: 'binary' },
                   productId: { type: 'string' },
+                  queueNonce: { type: 'string', pattern:'^[a-f0-9]{64}$', description:'Required when the queue is enabled. Use the original queue ticket.' },
                   garment_type: { type: 'string', enum: ['upper'] },
                   quality: { type: 'string', enum: ['standard'] },
                   shopper_consent: { type: 'string', enum: ['true'], description: 'Explicit permission for transient try-on processing.' },

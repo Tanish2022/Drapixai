@@ -195,8 +195,9 @@ export const sendWelcomeEmail = async (
 export const sendTrialReminderEmail = async (
   userId: number,
   email: string,
-  daysLeft: number
+  endsAt: Date,
+  renewal?: import('./email-templates').TestRenewal
 ) => {
-  const content = buildTrialReminderEmail(daysLeft);
-  return sendEmail(userId, email, daysLeft <= 1 ? 'trial_end_today' : 'trial_ending_soon', content.subject, content.text, { html: content.html });
+  const content = buildTrialReminderEmail(endsAt, renewal);
+  return sendEmail(userId, email, 'trial_ending_soon', content.subject, content.text, { html: content.html });
 };

@@ -1,3 +1,4 @@
+import { claimTrialReminder } from '../services/trial_notifier';
 import { appendSecurityAuditInTransaction } from '../lib/audit-log';
 import products, { trialAmount, trialLine } from '../lib/product-catalog';
 import assert from 'node:assert/strict';
@@ -126,6 +127,7 @@ async function main() {
     app.use(express.json());
     app.use('/billing', billing);
     app.use('/v1', (await import('../routes/v1')).default);
+    app.use('/public', (await import('../routes/public')).default);
     app.use('/sdk', (await import('../routes/sdk')).default);
     server = await new Promise<http.Server>((resolve, reject) => {
       const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
@@ -231,6 +233,16 @@ async function main() {
     const attempt = await db.billingCheckoutAttempt.findFirstOrThrow({where:{userId:user.id}});
     assert.equal(attempt.trialInvoiceId, invoice.id);
     assert.equal(attempt.trialPaymentId, payment.id);
+    const remindAt = subscription.start_at * 1000 - 48 * 3600_000;
+    assert.equal(await claimTrialReminder(db,user.id,new Date(remindAt-1)),null);
+    await db.billingCheckoutAttempt.update({where:{id:attempt.id},data:{monthlyAmountMinor:monthlyAmountMinor+1}});
+    await assert.rejects(claimTrialReminder(db,user.id,new Date(remindAt)),/TRIAL_CONSENT_MISMATCH/);
+    await db.billingCheckoutAttempt.update({where:{id:attempt.id},data:{monthlyAmountMinor}});
+    const reminders=await Promise.all([0,1].map(()=>claimTrialReminder(db,user.id,new Date(remindAt))));
+    assert.equal(reminders.filter(Boolean).length,1);
+    assert.deepEqual(reminders.find(Boolean)?.renewal,{plan:'starter',currency:'INR',amountMinor:monthlyAmountMinor});
+    assert.equal(await claimTrialReminder(db,user.id,new Date(remindAt+86400000)),null);
+    console.log('PASS one 48-hour sandbox trial reminder uses the accepted plan, date and price across workers and days');
     assert.equal((await checked(request('trial-invoice'))).url, invoice.short_url);
     const outsider = await db.user.create({data:{email:'other-razorpay@example.invalid',passwordHash:'synthetic',planType:'none'}});
     await db.$transaction(tx => recordAccountTermsAcceptance(tx, outsider.id, {accepted:true, version:CURRENT_TERMS.version,

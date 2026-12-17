@@ -1,3 +1,4 @@
+import SupportTargets from './SupportTargets';
 import type { Metadata } from 'next';
 import { DISCOVERY_PAGES } from '@/app/lib/discovery-pages';
 import LegalPage from '@/app/components/LegalPage';
@@ -17,6 +18,7 @@ export default function ContactPage() {
           heading: 'General Support',
           body: [
             <>For support, account access and general enquiries, email <a href={`mailto:${BUSINESS_DETAILS.email}`} className="font-semibold underline">{BUSINESS_DETAILS.email}</a> or call <a href={BUSINESS_DETAILS.phoneHref} className="font-semibold underline">{BUSINESS_DETAILS.phone}</a>.</>,
+            <SupportTargets key="support-targets" />,
             'For account or billing help, include the Customer ID shown on your dashboard or in Settings. If you cannot sign in, use your account email. For a product issue, include the product reference.',
             'Do not attach shopper photos or identity documents unless a proportionate, secure process has been agreed.',
           ],

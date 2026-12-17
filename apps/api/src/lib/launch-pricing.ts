@@ -40,6 +40,7 @@ export function afterRenewal(award:Award, at:Date, paid:boolean) {
 
 export function founderRate(award:Award|null, at:Date, tier:Tier, mode:Quality, subscriptionId:string) {
   if (!award || !(at>=award.paidAt && at<award.endsAt) || (award.endedAt && at>=award.endedAt) ||
+      (award.firstMissedRenewal && at.getTime()>=award.firstMissedRenewal.getTime()+hours72) ||
       award.tier!==tier || award.subscriptionId!==subscriptionId) return 0;
   return award.offer==='original' ? 25 : mode==='standard' ? 20 : 15;
 }
@@ -62,6 +63,42 @@ export function quoteRenewal(terms:{
   const percent = founderRate(award,renewsAt,tier,mode,subscriptionId);
   return {mode,tier,quota:rate.quota,generationMs:rate.generationMs,regularMinor:rate.priceMinor,percent,
     discountMinor:discount(percent),totalMinor:rate.priceMinor-discount(percent),effectiveAt:renewsAt};
+}
+
+// Versioned rehearsal only. Do not reinterpret existing checkout records using
+// these terms. Market and USD equivalents come from verified server records.
+export function publicTrialQuote(verifiedMarket:string, currency:string, approvedUsdEquivalentMinor?:number) {
+  if (!/^[A-Z]{2}$/.test(verifiedMarket) || !/^[A-Z]{3}$/.test(currency) ||
+      (verifiedMarket==='IN' && currency!=='INR') || (verifiedMarket!=='IN' && currency==='INR') ||
+      (verifiedMarket==='US' && currency!=='USD')) throw Error('INVALID_TRIAL_MARKET');
+  const feeMinor = verifiedMarket==='IN' ? 1000 : currency==='USD' ? 100 : approvedUsdEquivalentMinor;
+  if (!feeMinor || !positive(feeMinor)) throw Error('TRIAL_EQUIVALENT_REQUIRED');
+  return {version:'public-v1',feeMinor,currency,days:10,quality:'standard',quota:50} as const;
+}
+
+// A quote or eligibility decision never creates a charge. A provider-confirmed
+// payment and a single first-invoice transaction are required for activation.
+export function trialOptions(terms:ReturnType<typeof publicTrialQuote>, state:{
+  start:Date; now:Date; confirmed:number; held:number; scheduledDebit:'active'|'suppressed'|'cancelled';
+  mandateValid:boolean; firstPayment:'none'|'unknown'|'paid'|'failed'; reminderClaimed:boolean;
+}) {
+  const {confirmed,held,scheduledDebit,firstPayment} = state;
+  const start=state.start.getTime(), now=state.now.getTime();
+  if (terms.version!=='public-v1' || !Number.isFinite(start) || !Number.isFinite(now) || now<start ||
+      ![held,confirmed].every(n=>Number.isSafeInteger(n) && n>=0) ||
+      confirmed+held>terms.quota) throw Error('INVALID_TRIAL_STATE');
+  const end = start+terms.days*86400000;
+  const awaiting = firstPayment==='none' && state.mandateValid===true;
+  const scheduled = awaiting && scheduledDebit==='active';
+  const early = awaiting && now<end && confirmed===terms.quota;
+  return {
+    endsAt:new Date(end), reminderAt:new Date(end-48*3600000),
+    remaining:now>=end || firstPayment==='paid' ? 0 : terms.quota-confirmed-held,
+    reminderDue:scheduled && now>=end-48*3600000 && now<end && !state.reminderClaimed,
+    offerEarlyUpgrade:early && scheduled,
+    allowEarlyConfirmation:early && scheduledDebit==='suppressed',
+    scheduledConversionDue:scheduled && now>=end,
+  };
 }
 
 export function postpaidCeiling(paidCycles:number, limits:readonly number[]) {

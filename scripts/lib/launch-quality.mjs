@@ -19,6 +19,7 @@ export function reviewQuality(scope, evidence, commit) {
   requireProof(reviews && Object.keys(reviews).length === selected.length
     && selected.every(key => Object.hasOwn(reviews, key)), 'SCOPE_MISMATCH');
 
+  const previousCases = new Set();
   for (const family of families) {
     let panel;
     for (const mode of ['standard', 'hd']) {
@@ -33,11 +34,26 @@ export function reviewQuality(scope, evidence, commit) {
       const cases = Object.keys(outcomes).sort();
       requireProof(cases.length === 50 && cases.every(hash), 'INVALID_PANEL');
       requireProof(!panel || panel.every((id, index) => id === cases[index]), 'UNMATCHED_PANELS');
+      requireProof(cases.every(id=>!previousCases.has(id)), 'DUPLICATE_CATEGORY_PANEL');
       panel = cases;
       // Shown but unacceptable, unreviewed and unknown outcomes all block this release.
       const values = Object.values(outcomes);
       requireProof(values.every(value => ['approved', 'withheld', 'technical-failure'].includes(value)), 'UNSAFE_OUTCOME');
       requireProof(values.filter(value => value === 'approved').length >= 45, 'BELOW_45_OF_50');
+    }
+    for (const id of panel || []) previousCases.add(id);
+  }
+
+  for (const key of selected) {
+    const {outcomes, checks} = reviews[key];
+    requireProof(checks && Object.keys(checks).length===50 && !Array.isArray(checks), 'MISSING_CASE_REVIEW');
+    for (const [id,outcome] of Object.entries(outcomes)) {
+      const row = checks[id];
+      requireProof(row && typeof row.shown==='boolean' && row.shown===(outcome==='approved'), 'DELIVERY_MISMATCH');
+      if (row.shown) {
+        requireProof(row.garment===true && row.wearer===true && row.background===true &&
+          hash(row.resultSha256), 'UNAPPROVED_PREVIEW');
+      }
     }
   }
 }

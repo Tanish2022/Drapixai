@@ -3,11 +3,11 @@ import { aiFetch, aiTransportFailure } from '../lib/ai-client';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import multer from 'multer';
-import fs from 'fs';
+import { limitShopperBuffers, shopperByteLimit } from '../lib/shopper-upload';
 import crypto from 'crypto';
 import { createRateLimitMiddleware } from '../lib/rate-limit';
 import { appendSecurityAudit } from '../lib/audit-log';
-import { formatLogError, getUploadRoot, isAllowedImageFileContent, isAllowedImageUpload, removeUploadedFile, sanitizeUpstreamError } from '../lib/security';
+import { formatLogError, isAllowedImageFileContent, isAllowedImageUpload, removeUploadedFile, sanitizeUpstreamError } from '../lib/security';
 import {
   SHOPPER_MEDIA_RETENTION,
   SHOPPER_PRIVACY_POLICY_VERSION,
@@ -15,7 +15,7 @@ import {
 } from '../lib/privacy';
 import { acceptPublicDemoOutput } from '../lib/public-demo-result';
 import { validateMultipartFields } from '../lib/input-validation';
-import { acquireTryOnSlot, dispatchTryOnSlot, observeTryOnTerminalResponse, releaseTryOnSlot } from '../lib/tryon-concurrency';
+import { queueEnabled, queueReference, cancelQueue, pollQueue, acquireTryOnSlot, dispatchTryOnSlot, observeTryOnTerminalResponse, releaseTryOnSlot } from '../lib/tryon-concurrency';
 import { aiRequestSignal } from '../lib/ai-request-signal';
 import { requireTryOnIntake } from '../lib/tryon-intake';
 import { STOCK_UPPER_CACHE, stockFashnReceipt } from '../lib/stock-fashn-receipt';
@@ -23,7 +23,7 @@ import { recordHomeVital } from '../lib/operational-metrics';
 import { parseWebsiteAnalytics } from '../lib/website-analytics';
 
 const router = Router();
-const MAX_UPLOAD_BYTES = Number(process.env.DRAPIXAI_MAX_UPLOAD_BYTES || 10 * 1024 * 1024);
+
 const AI_URL = process.env.DRAPIXAI_AI_URL || 'http://localhost:8080';
 const AI_SERVICE_TOKEN = process.env.DRAPIXAI_AI_SERVICE_TOKEN || '';
 const getAiHeaders = (headers: Record<string, string> = {}) => ({
@@ -38,16 +38,15 @@ const PUBLIC_GARMENT_VALIDATION_CODES = new Set([
   'GARMENT_CATEGORY_UNSUPPORTED',
 ]);
 
-const UPLOAD_ROOT = getUploadRoot();
 const upload = multer({
-  dest: UPLOAD_ROOT,
-  limits: { fileSize: MAX_UPLOAD_BYTES, fieldSize: 8 * 1024, fields: 12 },
+  storage: multer.memoryStorage(),
+  limits: { fileSize: shopperByteLimit, files: 2, parts: 15, fieldSize: 8 * 1024, fields: 12 },
   fileFilter: (_req, file, callback) => {
     callback(null, isAllowedImageUpload(file));
   },
 });
 
-if (!fs.existsSync(UPLOAD_ROOT)) fs.mkdirSync(UPLOAD_ROOT, { recursive: true });
+
 
 const parseJsonSafe = <T>(value: string): T | null => {
   try {
@@ -124,10 +123,34 @@ router.post(
   }
 );
 
+// The public demo shares one bounded tenant. Only an opaque random handle
+// leaves the browser until the queue has room for this preview.
+const demoRef = (nonce: unknown) => queueReference(0, 0, 'public-demo', nonce);
+router.post('/demo/queue', createRateLimitMiddleware(150, 5 * 60 * 1000), requireTryOnIntake, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (req.headers['x-drapixai-eligibility'] !== 'adult') return res.sendStatus(403);
+  const ref = demoRef(req.body?.queueNonce);
+  if (!ref) return res.status(400).json({ error: 'INVALID_QUEUE_REFERENCE' });
+  if (!queueEnabled()) return res.json({ enabled: false, ready: true });
+  try {
+    if (req.body.cancel === true) {
+      await cancelQueue(0, ref);
+      return res.sendStatus(204);
+    }
+    const place = await pollQueue(0, ref);
+    if (!place) return res.status(429).json({ error: 'QUEUE_FULL' });
+    return res.json({ enabled: true, ...place });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'QUEUE_CLOSED') return res.sendStatus(410);
+    return res.status(503).json({ error: 'QUEUE_UNAVAILABLE' });
+  }
+});
+
 router.post(
   '/demo/tryon',
   createRateLimitMiddleware(3, 24 * 60 * 60 * 1000),
   requireTryOnIntake,
+  limitShopperBuffers,
   upload.fields([
     { name: 'person_image', maxCount: 1 },
     { name: 'cloth_image', maxCount: 1 },
@@ -177,7 +200,7 @@ router.post(
       });
     }
 
-    const slot = await acquireTryOnSlot(0, aiRequestSignal(req, res));
+    const slot = await acquireTryOnSlot(0, aiRequestSignal(req, res), demoRef(req.body?.queueNonce));
     if (!slot.ok) {
       removeUploadedFile(personFile);
       removeUploadedFile(clothFile);
@@ -203,6 +226,7 @@ router.post(
         ip: req.ip,
         metadata: {
           privacyPolicyVersion,
+          eligibility: 'adult_declaration',
           mediaRetention: SHOPPER_MEDIA_RETENTION,
           modelTrainingUse: SHOPPER_TRAINING_USE,
         },
@@ -213,8 +237,8 @@ router.post(
         source: 'public_demo',
       });
 
-      const personBytes = fs.readFileSync(personFile.path);
-      const clothBytes = fs.readFileSync(clothFile.path);
+      const personBytes = personFile.buffer;
+      const clothBytes = clothFile.buffer;
 
       const demoGarmentId = `demo-${crypto.randomUUID()}`;
       const preprocessResponse = await aiFetch(`${AI_URL}/ai/garment/preprocess/base64`, {

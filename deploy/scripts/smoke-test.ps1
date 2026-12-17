@@ -144,6 +144,7 @@ if ($PersonImage -and $ClothImage) {
     "-F", "productId=$ProductId",
     "-F", "garment_type=upper",
     "-F", "quality=standard",
+    "-H", "X-DrapixAI-Eligibility: adult",
     "-F", "shopper_consent=true",
     "-F", "privacy_policy_version=2026-10-18",
     "-D", $HeadersFile,

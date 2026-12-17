@@ -10,7 +10,11 @@ export interface EphemeralStore {
   absent(id: string): Promise<boolean>;
 }
 type Scope = { userId: number; keyId: number; productId: string; session: string; requestId: string };
-type RecordState = { key: Buffer; firstConfirmed?: number; due: number; deleting: boolean; alerted: boolean };
+type RecordState = {
+  key: Buffer; firstConfirmed?: number; due: number; deleting: boolean; writing: boolean;
+  removal?: Promise<void>; reported: Set<string>;
+};
+type DeletionIncident = { id: string; due: number; detected: number; reason: 'failed' | 'deadline' };
 const fiveMinutes = 300000, halfHour = 1800000;
 const idFor = (s:Scope) => {
   if (!/^[a-f0-9]{64}$/.test(s.session) || !s.requestId || !s.productId || !Number.isSafeInteger(s.userId)
@@ -22,8 +26,9 @@ const idFor = (s:Scope) => {
 // and coordinated key management before integrating with a distributed service.
 export class PrivatePreviewVault {
   private readonly jobs = new Map<string, RecordState>();
+  private readonly unsent = new Map<string, DeletionIncident>();
   constructor(private readonly store:EphemeralStore,
-    private readonly alert:(incident:{id:string; due:number; detected:number})=>Promise<void>,
+    private readonly alert:(incident:DeletionIncident)=>Promise<void>,
     private readonly now:()=>number = Date.now) {}
 
   async saveApproved(scope:Scope, bytes:Buffer, disconnectedAt?:number) {
@@ -35,15 +40,18 @@ export class PrivatePreviewVault {
     const cipher=createCipheriv('aes-256-gcm',key,iv);
     cipher.setAAD(Buffer.from(id));
     const sealed=Buffer.concat([iv,cipher.update(bytes),cipher.final(),cipher.getAuthTag()]);
-    const state={key,due,deleting:false,alerted:false};
+    const state:RecordState={key,due,deleting:false,writing:true,reported:new Set()};
     this.jobs.set(id,state);
     try {
-      if (!await this.store.putIfAbsent(id,sealed)) {
+      const created = await this.store.putIfAbsent(id,sealed);
+      state.writing = false;
+      if (!created) {
         key.fill(0);
         this.jobs.delete(id);
         throw Error('PREVIEW_EXISTS');
       }
     } catch(error) {
+      state.writing = false;
       if(this.jobs.get(id)===state) await this.remove(id,state);
       throw error;
     }
@@ -57,7 +65,7 @@ export class PrivatePreviewVault {
   // may not move either the reconnect deadline or the retention deadline.
   confirm(scope:Scope, settledAt:number) {
     const state=this.jobs.get(idFor(scope));
-    if(!state || state.deleting || this.now()>=state.due) return false;
+    if(!state || state.writing || state.deleting || this.now()>=state.due) return false;
     if(state.firstConfirmed!==undefined) return true;
     if(!Number.isSafeInteger(settledAt) || settledAt>this.now() || settledAt>=state.due ||
         settledAt<state.due-fiveMinutes) return false;
@@ -68,7 +76,7 @@ export class PrivatePreviewVault {
 
   async read(scope:Scope, hasCurrentConsent:()=>Promise<boolean>) {
     const id=idFor(scope), state=this.jobs.get(id);
-    if(!state || state.deleting || this.now()>=state.due) return null;
+    if(!state || state.writing || state.deleting || this.now()>=state.due) return null;
     const sealed=await this.store.get(id);
     if(!sealed || !await hasCurrentConsent() || this.jobs.get(id)!==state || state.deleting || this.now()>=state.due) return null;
     const decrypt=createDecipheriv('aes-256-gcm',state.key,sealed.subarray(0,12));
@@ -79,26 +87,53 @@ export class PrivatePreviewVault {
 
   async cancel(scope:Scope) {
     const id=idFor(scope), state=this.jobs.get(id);
-    if (state) await this.remove(id,state);
+    if (state) {
+      state.due = Math.min(state.due,this.now());
+      await this.remove(id,state);
+    }
   }
 
   async sweep() {
+    for (const [key,incident] of this.unsent) {
+      this.unsent.delete(key);
+      this.notify(key,incident);
+    }
     await Promise.all([...this.jobs].filter(([,s])=>s.deleting || s.due<=this.now()).map(([id,s])=>this.remove(id,s)));
+  }
+
+  private report(id:string,state:RecordState,reason:DeletionIncident['reason']) {
+    if(state.reported.has(reason)) return;
+    state.reported.add(reason);
+    const incident = {id,due:state.due,detected:this.now(),reason};
+    this.notify(id + ':' + state.due + ':' + reason, incident);
+  }
+
+  private notify(key:string,incident:DeletionIncident) {
+    // A failed notification must outlive a successful cleanup retry.
+    void Promise.resolve().then(()=>this.alert(incident))
+      .catch(()=>{this.unsent.set(key,incident);});
   }
 
   private async remove(id:string,state:RecordState) {
     state.deleting=true;
     state.key.fill(0);
+    if((state.writing || state.removal) && this.now()>=state.due+60000) this.report(id,state,'deadline');
+    // A pending write can arrive after an apparently successful deletion.
+    // Keep the tombstone and erase after putIfAbsent settles.
+    if(state.writing) return;
+    if(state.removal) return state.removal;
+    state.removal = this.erase(id,state).finally(()=>{state.removal=undefined;});
+    return state.removal;
+  }
+
+  private async erase(id:string,state:RecordState) {
+    let verified=false;
     try {
       await this.store.erase(id);
-      if(!await this.store.absent(id)) throw Error('ERASURE_UNCONFIRMED');
-      if(this.jobs.get(id)===state) this.jobs.delete(id);
-    } catch {
-      if(!state.alerted) {
-        state.alerted=true;
-        void Promise.resolve().then(()=>this.alert({id,due:state.due,detected:this.now()}))
-          .catch(()=>{state.alerted=false;});
-      }
-    }
+      verified=await this.store.absent(id);
+    } catch { /* Retry on the next sweep, with access already denied. */ }
+    if(!verified) this.report(id,state,'failed');
+    if(this.now()>state.due+60000 || (!verified && this.now()>=state.due+60000)) this.report(id,state,'deadline');
+    if(verified && this.jobs.get(id)===state) this.jobs.delete(id);
   }
 }

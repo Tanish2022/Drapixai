@@ -33,6 +33,41 @@ export async function verifyMeteredHttp(db: PrismaClient, origin: string, localF
     environment: 'sandbox', scopes: ['api:tryon','api:usage'] });
   const logicalKey = crypto.randomUUID();
   const appHeaders = { authorization: 'Bearer ' + token, 'idempotency-key': logicalKey };
+  const cache = new URL(process.env.REDIS_URL!);
+  assert.equal(cache.hostname,'127.0.0.1');
+  assert.equal(cache.pathname,'/15');
+  const {createClient}=await import('redis');
+  const {acknowledgeTryOnWorkersIdle,redisRunId}=await import('../lib/tryon-concurrency');
+  const control=createClient({url:cache.href,socket:{reconnectStrategy:false}});
+  await control.connect();
+  try {
+    process.env.DRAPIXAI_TRYON_ADMISSION_EPOCH=crypto.randomUUID();
+    process.env.DRAPIXAI_FIFO_QUEUE='1';
+    await acknowledgeTryOnWorkersIdle(control,await redisRunId(control),'synthetic-loopback');
+    const queueNonce=crypto.randomBytes(32).toString('hex');
+    const heartbeat=(demo:boolean,cancel=false, productId='fixture-top')=>localFetch(origin+(demo?'/public/demo/queue':'/v1/queue'),{
+      method:'POST',headers:{'content-type':'application/json',...(demo?{'x-drapixai-eligibility':'adult'}:appHeaders)},
+      body:JSON.stringify({queueNonce,productId,cancel}),
+    });
+    assert.equal((await heartbeat(false,false,'another-product')).status,403);
+    const first=await heartbeat(false);
+    assert.equal(first.status,200,await first.clone().text());
+    assert.equal((await first.json() as {position:number}).position,1);
+    const second=await heartbeat(true);
+    assert.equal(second.status,200,await second.clone().text());
+    assert.equal((await second.json() as {position:number}).position,2);
+    assert.equal((await heartbeat(false,true)).status,204);
+    assert.equal((await heartbeat(false,true)).status,204);
+    assert.equal((await heartbeat(false)).status,410);
+    assert.equal((await (await heartbeat(true)).json() as {ready:boolean}).ready,true);
+    assert.equal((await heartbeat(true,true)).status,204);
+    assert.equal((await heartbeat(true)).status,410);
+    console.log('PASS API and demo share order without sharing tickets, reject wrong products and deny cancelled polls');
+  } finally {
+    delete process.env.DRAPIXAI_FIFO_QUEUE;
+    delete process.env.DRAPIXAI_TRYON_ADMISSION_EPOCH;
+    await control.quit();
+  }
   const usage = async () => {
     const res = await localFetch(origin + '/v1/usage', { headers: appHeaders });
     assert.equal(res.status, 200);
@@ -45,6 +80,12 @@ export async function verifyMeteredHttp(db: PrismaClient, origin: string, localF
   const receipt = await db.apiIdempotencyRecord.create({ data: { userId: merchant.id, apiKeyId: manual.id,
     route: PUBLIC_TRYON_ROUTE, keyHash: crypto.createHash('sha256').update(logicalKey).digest('hex'),
     expiresAt: new Date(Date.now() + 86400000) } });
+  for (const eligibility of ['', 'minor', 'guardian-approved']) {
+    const denied = await localFetch(origin + '/v1/tryons', {method:'POST',headers:{...appHeaders,
+      'idempotency-key': crypto.randomUUID(), 'x-drapixai-eligibility': eligibility}});
+    assert.equal(denied.status,403);
+  }
+  console.log('PASS Missing, minor and unsupported guardian declarations fail before API intake');
   const admitted = await reserveTryOnUsage(db, merchant.id, manual.id, crypto.randomUUID(), 'tryon', new Date(), true);
   assert.ok(admitted.ok);
   await markUsageDispatched(db, admitted.ticket);

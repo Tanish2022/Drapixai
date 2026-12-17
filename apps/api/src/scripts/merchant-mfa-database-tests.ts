@@ -120,7 +120,7 @@ async function main() {
     assert.match(setup.secret, /^[A-Z2-7]{32}$/);
     assert.equal(new Set(setup.recoveryCodes).size, 6);
     assert.equal((await call(setupPath + 'confirm', session, {password, ticket:setup.ticket, code:'invalid'})).status, 403);
-    assert.equal((await call(setupPath + 'confirm', session, {password, ticket:setup.ticket, code:totp(setup.secret,-1)})).status, 200);
+    assert.equal((await call(setupPath + 'confirm', session, {password, ticket:setup.ticket, code:totp(setup.secret)})).status, 200);
     assert.equal(await resolveActiveApiKey(prisma, session), null);
     assert.ok(await resolveActiveApiKey(prisma, machine));
     const stored = await prisma.merchantAuthenticator.findUniqueOrThrow({where:{userId:owner.id}});
@@ -140,6 +140,10 @@ async function main() {
       body: JSON.stringify({email,issueNewKey:true}),
     });
     assert.equal(googleLogin.status, 403);
+    // Enroll in the current window, then wait for a fresh authenticator code.
+    // A previous-window code can expire while the API verifies the password.
+    const freshAt = (Number(stored.lastCounter)+1)*30000;
+    if (freshAt > Date.now()) await new Promise(resolve => setTimeout(resolve, freshAt-Date.now()+100));
     const valid = totp(setup.secret);
     const accepted = await login(valid);
     assert.equal(accepted.status, 200);

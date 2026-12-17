@@ -19,7 +19,9 @@ export const purgeDeliveryMetadata = async (
   let email = 0;
   let webhooks = 0;
   if (policy.emailDays) {
-    const where = { createdAt: { lt: new Date(now.getTime() - policy.emailDays * DAY_MS) } };
+    // Never purge a reminder claim while another worker could still send it.
+    const where = { createdAt: { lt: new Date(now.getTime() - policy.emailDays * DAY_MS) },
+      OR: [{event:{not:'trial_reminder_claim'}},{createdAt:{lt:new Date(now.getTime()-2*DAY_MS)}}] };
     const expired = await prisma.emailLog.findMany({ where, select: { id: true }, orderBy: { id: 'asc' }, take: BATCH_SIZE });
     if (expired.length) email = (await prisma.emailLog.deleteMany({ where: { ...where, id: { in: expired.map(row => row.id) } } })).count;
   }

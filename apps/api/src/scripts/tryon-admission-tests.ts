@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createClient } from 'redis';
+import { DeletionAlerts } from '../lib/deletion-alerts';
 import * as admission from '../lib/tryon-concurrency';
 const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 
@@ -23,6 +24,41 @@ async function main() {
     await admission.acknowledgeTryOnWorkersIdle(control,runId,'owned-fixture-idle');
     pass('Missing or wrong restart identity fails closed until an explicit idle-worker acknowledgement');
     {
+    let minute=0, retry=true;
+    const sent = new Set<string>();
+    const worker=()=>new DeletionAlerts(control,{founder:11,technicalLead:12},async m=>{
+      if (retry && m.recipient==='founder' && m.channel==='email') { retry=false; throw Error('fixture'); }
+      if (sent.has(m.deliveryId)) throw Error('duplicate delivery');
+      sent.add(m.deliveryId);
+    },()=>minute*60000);
+    const event={id:'opaque',due:0,detected:0,reason:'failed' as const};
+    const [id,secondId]=await Promise.all([worker().raise(event),worker().raise(event)]);
+    assert.equal(id,secondId);
+    assert.equal(sent.size,5);
+    for (const [at,expected] of [[0.5,6],[4,6],[5,12],[12,12]]) {
+      minute=at;
+      await Promise.all([worker().tick(),worker().tick()]);
+      assert.equal(sent.size,expected);
+    }
+    await assert.rejects(worker().acknowledge(id,{userId:11,mfaVerified:false}),/FORBIDDEN/);
+    await assert.rejects(worker().acknowledge(id,{userId:13,mfaVerified:true}),/FORBIDDEN/);
+    const results=await Promise.all([11,12].map(userId=>worker().acknowledge(id,{userId,mfaVerified:true})));
+    assert.equal(results.filter(Boolean).length,1);
+    minute=15;
+    await worker().raise({...event,reason:'deadline'});
+    await worker().tick();
+    assert.equal(sent.size,12);
+    pass('Deletion incident retries a failed channel, survives a worker change and stops on either verified acknowledgement');
+    minute=0;
+    await worker().raise({...event,id:'other'});
+    for (const [at,expected] of [[5,24],[15,30],[30,36],[89,36],[90,42],[150,48]]) {
+      minute=at;
+      await worker().tick();
+      assert.equal(sent.size,expected);
+    }
+    pass('Both responders receive all three synthetic channels at 0, 5, 15, 30, 90 and 150 minutes');
+    }
+    {
     process.env.DRAPIXAI_FIFO_QUEUE='1';
     process.env.DRAPIXAI_QUEUE_TOTAL='3';
     process.env.DRAPIXAI_QUEUE_PER_MERCHANT='2';
@@ -42,6 +78,7 @@ async function main() {
     assert.ok((await admission.pollQueue(1,a))?.ready);
     const aLease=await admission.acquireTryOnSlot(1,undefined,a);
     assert.ok(aLease.ok);
+    await assert.rejects(admission.pollQueue(1,a),/QUEUE_CLOSED/);
     assert.equal((await admission.acquireTryOnSlot(1,undefined,a)).ok,false);
     const bLease=await admission.acquireTryOnSlot(1,undefined,b);
     assert.ok(bLease.ok);
@@ -52,6 +89,12 @@ async function main() {
     await control.set(queue,JSON.stringify(expired));
     assert.equal((await admission.pollQueue(4,job(4)))?.position,1);
     assert.equal((await admission.pollQueue(2,c))?.position,2);
+    await admission.cancelQueue(1,c);
+    assert.equal((await admission.pollQueue(2,c))?.position,2);
+    await Promise.all([admission.cancelQueue(2,c),admission.cancelQueue(2,c)]);
+    await assert.rejects(admission.pollQueue(2,c),/QUEUE_CLOSED/);
+    assert.equal((await admission.pollQueue(3,job(3)))?.position,2);
+    pass('Cancelling twice frees one place, denies late polls and leaves other tenants alone');
     await control.del(queue);
     delete process.env.DRAPIXAI_FIFO_QUEUE;
     }
