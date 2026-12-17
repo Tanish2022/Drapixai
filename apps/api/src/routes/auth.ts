@@ -46,6 +46,17 @@ const writeAuthFailure = (res: Response, error: unknown, fallback: string) => {
 };
 
 router.use(authRateLimit);
+router.use((req, res, next) => {
+  // Only the server-side session bridge should receive a dashboard credential.
+  if ((req.headers?.origin || req.headers?.['sec-fetch-site']) && /^\/(login|register|oauth\/google)\/?$/i.test(req.path)) {
+    return res.status(403).json({ error: 'USE_DASHBOARD_SESSION' });
+  }
+  const email = req.body?.email;
+  if (email !== undefined && (typeof email !== 'string' || email.length > 254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email.trim()))) {
+    return res.status(400).json({ error: 'INVALID_EMAIL' });
+  }
+  return next();
+});
 router.use((_req, res, next) => {
   res.setHeader('Cache-Control', 'no-store, private');
   res.setHeader('Pragma', 'no-cache');
@@ -127,7 +138,7 @@ router.post('/password-reset/request-otp', authIdentityRateLimit, async (req, re
   }
 });
 
-router.post('/password-reset/confirm', async (req, res) => {
+router.post('/password-reset/confirm', authIdentityRateLimit, async (req, res) => {
   try {
     const { email, otp, password } = req.body || {};
     if (!email || !otp || !password) {
@@ -325,10 +336,10 @@ router.post('/login', authIdentityRateLimit, async (req, res) => {
  */
 router.post('/oauth/google', async (req, res) => {
   try {
-    if (!AUTH_SYNC_TOKEN && isProduction()) {
+    if (!AUTH_SYNC_TOKEN) {
       return res.status(503).json({ error: 'AUTH_SYNC_NOT_CONFIGURED' });
     }
-    if (AUTH_SYNC_TOKEN && !hasValidAuthSyncToken(req.headers['x-drapixai-auth-sync-token'])) {
+    if (!hasValidAuthSyncToken(req.headers['x-drapixai-auth-sync-token'])) {
       return res.status(401).json({ error: 'AUTH_SYNC_TOKEN_REQUIRED' });
     }
 

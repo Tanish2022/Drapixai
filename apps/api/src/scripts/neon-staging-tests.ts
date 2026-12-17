@@ -61,6 +61,12 @@ for (const value of [null,undefined,{},'', 'invalid', 'x'.repeat(4097),base.toSt
 }
 const runtime=new URL(base);runtime.hostname=NEON_STAGING.host.replace('.ap-','-pooler.ap-');runtime.username=NEON_STAGING.runtimeRole;
 const runtimeResult=new URL(normalizeNeonStagingUrl(runtime.toString(),'runtime'));
+assert.equal(runtimeResult.searchParams.get('connection_limit'),'1');
+const serviceResult=new URL(normalizeNeonStagingUrl(runtime.toString(),'api-service'));
+assert.equal(serviceResult.searchParams.get('connection_limit'),'4');
+serviceResult.searchParams.set('connection_limit','1');
+assert.equal(serviceResult.toString(),runtimeResult.toString());
+assert.throws(()=>normalizeNeonStagingUrl(base.toString(),'api-service'),/NEON_STAGING_TARGET_OR_TLS_INVALID/);
 assert.equal(runtimeResult.searchParams.get('pgbouncer'),'true');
 assert.equal(runtimeResult.username,NEON_STAGING.runtimeRole);
 assert.equal(runtimeResult.searchParams.get('sslaccept'),'strict');

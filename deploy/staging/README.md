@@ -21,6 +21,8 @@ including when a stale mail credential is present. Signup flows requiring an
 emailed code cannot complete during this first start. API and web remain on loopback.
 Use the private access path on the workstation for this stage. The API's `/ready` check tests the database and Redis while inference intake is paused. With intake enabled, it also requires the private AI endpoint to be ready. The website reports a paused engine separately.
 
+To exercise merchant signup locally with email delivery off, run `node scripts/verify-billing-runtime.mjs` from the repository root on a machine with Docker and the API dependencies installed. Its merchant test uses the actual registration and dashboard API routes on disposable PostgreSQL and Redis. It checks wrong-code rejection, single account creation, an inactive subscription and a matching customer ID. The OTP comes from the test-only local response. This run covers neither delivery to an inbox nor the private Neon deployment. For the phone test, use the private web address after the web/API and a staging-only mail delivery path are available.
+
 Provide the verified pooled staging runtime URL through the existing mounted API
 secret. The database owner URL belongs only to the separately approved migration
 workflow. Check the expected branch, migration ledger and grants before starting

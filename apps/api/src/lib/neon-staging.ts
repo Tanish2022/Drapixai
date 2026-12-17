@@ -6,7 +6,7 @@ export const NEON_STAGING = Object.freeze({
 
 // Deliberately fixed to the console-created staging endpoint. Never infer a
 // target from application .env or allow production URLs into this workflow.
-export const normalizeNeonStagingUrl = (value: unknown, kind:'migration'|'runtime'='migration') => {
+export const normalizeNeonStagingUrl = (value: unknown, kind:'migration'|'runtime'|'api-service'='migration') => {
   try {
     if (typeof value!=='string' || value.length>4096) throw new Error();
     const url=new URL(value.trim());
@@ -24,8 +24,11 @@ export const normalizeNeonStagingUrl = (value: unknown, kind:'migration'|'runtim
     // Prisma's native Postgres connector uses sslaccept=strict to reject invalid
     // certificates. Do not depend on sslmode alone or claim channel-binding proof.
     url.search='';
-    for (const [name,setting] of Object.entries({sslmode:'require',sslaccept:'strict',schema:'public',connection_limit:'1',connect_timeout:'15',pool_timeout:'10',socket_timeout:'20'})) url.searchParams.set(name,setting);
-    if(kind==='runtime')url.searchParams.set('pgbouncer','true');
+    // A page load checks access while its dashboard reads are in flight.
+    // Match the API's bounded runtime pool and keep operator tools single-connection.
+    const connectionLimit = kind === 'api-service' ? '4' : '1';
+    for (const [name,setting] of Object.entries({sslmode:'require',sslaccept:'strict',schema:'public',connection_limit:connectionLimit,connect_timeout:'15',pool_timeout:'10',socket_timeout:'20'})) url.searchParams.set(name,setting);
+    if(kind!=='migration')url.searchParams.set('pgbouncer','true');
     return url.toString();
   } catch { throw new Error('NEON_STAGING_TARGET_OR_TLS_INVALID'); }
 };

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { createVerifiedStorefrontOriginCache } from '../lib/cors-origin-cache';
+import { createVerifiedStorefrontOriginCache, isStorefrontBrowserPath } from '../lib/cors-origin-cache';
+
+for (const route of ['/sdk/validate', '/sdk/tryon', '/sdk/tryon-feedback']) assert.equal(isStorefrontBrowserPath(route), true);
+for (const route of ['/auth/login', '/sdk/garments', '/sdk/storefront-token', '/billing', '/admin', '/sdk/tryon/extra']) assert.equal(isStorefrontBrowserPath(route), false);
 
 let manualQueries = 0;
 let shopifyQueries = 0;

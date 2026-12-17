@@ -161,8 +161,8 @@ export const releaseTryOnSlot = async (lease: TryOnLease) => {
       if (await currentGuard(client) !== lease.guard) return 0;
       return client.eval(RELEASE_SCRIPT, { keys: [lease.globalKey, lease.tenantKey, ADMISSION_KEYS.guard, ADMISSION_KEYS.work, ADMISSION_KEYS.uncertain], arguments: [lease.token, lease.guard, lease.phase === 'terminal' ? 'terminal' : 'unknown'] });
     });
-    if (result !== 1) console.warn('TRYON_ADMISSION_RECONCILIATION_REQUIRED', lease.token);
-  } catch { console.error('TRYON_ADMISSION_RELEASE_UNCONFIRMED', lease.token); }
+    if (result !== 1) console.warn('TRYON_ADMISSION_RECONCILIATION_REQUIRED');
+  } catch { console.error('TRYON_ADMISSION_RELEASE_UNCONFIRMED'); }
 };
 
 // Operator-only helpers: no HTTP route calls these. Reconciliation does not

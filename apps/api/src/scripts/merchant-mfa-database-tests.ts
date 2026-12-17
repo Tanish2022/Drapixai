@@ -1,11 +1,11 @@
+import { countFixtureAccounts } from '../lib/release-accounts';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { requireDisposableDatabase } from '../lib/disposable-database';
-import { CURRENT_TERMS, recordAccountTermsAcceptance } from '../lib/account-terms';
+import { CURRENT_TERMS } from '../lib/account-terms';
 import { issueApiKeyForUser, issuePublicApiToken, resolveActiveApiKey, resolvePublicApiToken } from '../lib/api-key-auth';
-import { hashPassword } from '../lib/password-hash';
 
 function totp(seed: string, offset = 0) {
   const bits = [...seed].map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
@@ -19,8 +19,10 @@ function totp(seed: string, offset = 0) {
 async function main() {
   requireDisposableDatabase(process.env);
   assert.equal(process.env.NODE_ENV, 'test');
+  assert.equal(process.env.SMTP_HOST || '', '');
   assert.equal(new URL(process.env.REDIS_URL!).hostname, '127.0.0.1');
   process.env.DRAPIXAI_MERCHANT_MFA_KEY = crypto.randomBytes(32).toString('hex');
+  process.env.DRAPIXAI_AUTH_SYNC_TOKEN = crypto.randomBytes(32).toString('hex');
   process.env.DRAPIXAI_STOREFRONT_TOKEN_SECRET = crypto.randomBytes(32).toString('hex');
   const { prisma } = await import('../lib/prisma');
   const app = express();
@@ -32,19 +34,42 @@ async function main() {
   try {
     await new Promise<void>((resolve, reject) => server.once('listening', resolve).once('error', reject));
     const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
-    const password = crypto.randomBytes(32).toString('base64url');
+    const password = 'Aa9!' + crypto.randomBytes(32).toString('base64url');
     const email = crypto.randomUUID() + '@example.invalid';
-    const owner = await prisma.user.create({ data: { email, passwordHash: await hashPassword(password), emailVerifiedAt: new Date() } });
-    await prisma.$transaction(tx => recordAccountTermsAcceptance(tx, owner.id, {
-      accepted: true, version: CURRENT_TERMS.version, documentHash: CURRENT_TERMS.documentHash,
-    }, 'authenticated_account'));
-    const session = await issueApiKeyForUser(prisma, owner.id);
-    const machine = await issueApiKeyForUser(prisma, owner.id, { kind: 'manual' });
+    const fixturesBefore = await countFixtureAccounts(prisma);
     const call = (path: string, bearer: string, body?: object) => fetch(origin + path, {
       method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + bearer, 'content-type': 'application/json',
         'x-drapixai-dashboard-proxy-token': process.env.DRAPIXAI_DASHBOARD_PROXY_TOKEN! },
       body: body && JSON.stringify(body),
     });
+    const challenge = await call('/auth/register/request-otp', '', { email });
+    assert.equal(challenge.status, 200);
+    const { debugOtp } = await challenge.json() as { debugOtp: string };
+    assert.match(debugOtp, /^\d{6}$/);
+    const registration = {
+      email, password, companyName: 'Private QA Merchant',
+      termsAcceptance: { accepted: true, version: CURRENT_TERMS.version, documentHash: CURRENT_TERMS.documentHash },
+    };
+    const wrongCode = debugOtp === '000000' ? '000001' : '000000';
+    assert.equal((await call('/auth/register', '', { ...registration, otp: wrongCode })).status, 400);
+    assert.equal(await prisma.user.count({ where: { email } }), 0);
+    const registered = await call('/auth/register', '', { ...registration, otp: debugOtp });
+    assert.equal(registered.status, 200);
+    const { apiKey: session } = await registered.json() as { apiKey: string };
+    assert.ok(typeof session === 'string' && session.length > 0);
+    assert.equal((await call('/auth/register', '', { ...registration, otp: debugOtp })).status, 400);
+    assert.equal(await prisma.user.count({ where: { email } }), 1);
+    const owner = await prisma.user.findUniqueOrThrow({ where: { email } });
+    assert.ok(owner.emailVerifiedAt);
+    assert.equal(await countFixtureAccounts(prisma), fixturesBefore + 1);
+    const summary = await call('/analytics/summary', session);
+    assert.equal(summary.status, 200);
+    const summaryBody = await summary.json() as { customerId: string; subscriptionStatus: string };
+    assert.match(owner.customerId, /^DPX-[0-9A-F]{16}$/);
+    assert.equal(summaryBody.customerId, owner.customerId);
+    assert.equal(summaryBody.subscriptionStatus, 'inactive');
+    console.log('PASS Real signup rejects the wrong OTP, creates one verified merchant and returns its customer ID on the inactive dashboard');
+    const machine = await issueApiKeyForUser(prisma, owner.id, { kind: 'manual' });
     const setupPath = '/account/security/authenticator/';
     assert.equal((await call(setupPath + 'setup', machine, {password})).ok, false);
     assert.equal((await call(setupPath + 'setup', session, {password:'incorrect'})).status, 403);
@@ -62,9 +87,19 @@ async function main() {
     assert.ok(!stored.secretCipher.includes(setup.secret) && !stored.recoveryHash?.includes(setup.recoveryCodes[0]));
     console.log('PASS Enrollment requires dashboard access, the password and a valid authenticator; previous sessions expire and integration keys survive');
 
+    const originLogin = await fetch(new URL('/auth/login', origin), {
+      method: 'POST', headers: { origin: 'https://shop.example.invalid', 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    assert.equal(originLogin.status, 403);
+    assert.deepEqual(await originLogin.json(), { error: 'USE_DASHBOARD_SESSION' });
     const login = (mfaCode?: string) => call('/auth/login','',{email,password,mfaCode});
     assert.equal((await login()).status, 401);
-    assert.equal((await call('/auth/oauth/google','',{email,issueNewKey:true})).status, 403);
+    const googleLogin = await fetch(origin + '/auth/oauth/google', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-drapixai-auth-sync-token': process.env.DRAPIXAI_AUTH_SYNC_TOKEN },
+      body: JSON.stringify({email,issueNewKey:true}),
+    });
+    assert.equal(googleLogin.status, 403);
     const valid = totp(setup.secret);
     const accepted = await login(valid);
     assert.equal(accepted.status, 200);
@@ -74,12 +109,16 @@ async function main() {
     assert.deepEqual(Object.keys(await settings.json() as object).sort(), ['available','enabled','manualKey','operator']);
     console.log('PASS Password-only and Google-only login are denied after enrollment; a valid authenticator signs in exactly once');
 
-    const manage = (action:string, key:string, mfaCode?:string) => call('/analytics/api-key/' + action,key,{mfaCode});
+    const recipient = crypto.generateKeyPairSync('rsa', { modulusLength: 3072 });
+    const publicKey = recipient.publicKey.export({ format: 'pem', type: 'spki' });
+    const manage = (action:string, key:string, mfaCode?:string) => call('/analytics/api-key/' + action,key,{mfaCode, publicKey});
     assert.equal((await manage('rotate', machine)).status,403);
     assert.equal((await manage('rotate', dashboard)).status,403);
     const rotations = await Promise.all([manage('rotate',dashboard,setup.recoveryCodes[0]), manage('rotate',dashboard,setup.recoveryCodes[0])]);
     assert.deepEqual(rotations.map(r=>r.status).sort(),[200,403]);
-    const newMachine = (await rotations.find(r=>r.ok)!.json() as {apiKey:string}).apiKey;
+    const sealed = await rotations.find(r=>r.ok)!.json() as { encryptedKey: string };
+    assert.ok(!('apiKey' in sealed));
+    const newMachine = crypto.privateDecrypt({ key: recipient.privateKey, oaepHash: 'sha256' }, Buffer.from(sealed.encryptedKey, 'base64')).toString();
     const active = await resolveActiveApiKey(prisma,newMachine);
     assert.ok(active);
     assert.equal(await resolveActiveApiKey(prisma,machine),null);

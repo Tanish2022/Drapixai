@@ -106,7 +106,7 @@ const loadAwsSecrets = async () => {
   if (!secretId) throw new Error('DRAPIXAI_AWS_SECRET_ID_REQUIRED');
   if (!region) throw new Error('AWS_REGION_REQUIRED');
   const client = new SecretsManagerClient({ region });
-  const result = await client.send(new GetSecretValueCommand({ SecretId: secretId }));
+  const result = await client.send(new GetSecretValueCommand({ SecretId: secretId }), { abortSignal: AbortSignal.timeout(15000) });
   if (!result.SecretString) throw new Error('AWS_SECRET_STRING_REQUIRED');
   return applySecrets(parseSecretObject(result.SecretString, 'aws-secrets-manager'));
 };

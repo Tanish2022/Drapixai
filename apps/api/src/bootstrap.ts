@@ -5,7 +5,7 @@ import { normalizeNeonStagingUrl } from './lib/neon-staging';
 const main = async () => {
   const loaded = await loadExternalSecrets();
   if (process.env.DRAPIXAI_REQUIRE_NEON_STAGING === '1') {
-    process.env.DATABASE_URL = normalizeNeonStagingUrl(process.env.DATABASE_URL, 'runtime');
+    process.env.DATABASE_URL = normalizeNeonStagingUrl(process.env.DATABASE_URL, 'api-service');
     if (process.env.AWS_ACCESS_KEY_ID || process.env.AWS_SECRET_ACCESS_KEY) {
       throw new Error('STAGING_STORAGE_WORKLOAD_IDENTITY_REQUIRED');
     }

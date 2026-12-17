@@ -124,7 +124,7 @@ function authFixture(user, authorized=true, mfa=true) {
     '../lib/api-key-auth':{issueApiKeyForUser:async(_db,id,options)=>{issued.push({id,options});return'synthetic-key';},applyVerifiedPassword:async()=>{writes.push('proof-without-key');},resolveActiveApiKey:async()=>null},
     '../lib/audit-log':{appendSecurityAudit:async(_db,record)=>{audit.push(record);}},
     '../services/emailer':{sendOtpEmail:async()=>{throw Error('MAIL_NOT_ALLOWED');},sendWelcomeEmail:async()=>{}},
-  });
+  }, { process: { env: {NODE_ENV:'test', DRAPIXAI_AUTH_SYNC_TOKEN:'synthetic-google-sync'} } });
   const password=load(modulePath);load('apps/api/src/routes/auth.ts');
   return {routes,issued,codes,audit,writes,password,current:()=>current};
 }
@@ -172,7 +172,7 @@ test('Signup uses the full input, while invalid OTPs and overload cannot consume
 });
 test('A new merchant Google account uses the shared versioned hasher',async()=>{
   const f=authFixture(null),res=response();
-  await f.routes.get('/oauth/google')({headers:{},body:{email:'google@example.test',name:'Fixture',issueNewKey:true}},res);
+    await f.routes.get('/oauth/google')({headers:{'x-drapixai-auth-sync-token':'synthetic-google-sync'},body:{email:'google@example.test',name:'Fixture',issueNewKey:true}},res);
   assert.equal(res.statusCode,200);assert.ok(f.current().passwordHash.startsWith('scrypt$v1$'));
 });
 

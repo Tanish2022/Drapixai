@@ -58,6 +58,7 @@ export function createStorageClient() {
   }
   const client = new S3Client({
     region,
+    requestHandler: { connectionTimeout: 5000, requestTimeout: 30000, throwOnRequestTimeout: true },
     ...(isCustomEndpoint ? { endpoint } : {}),
     ...(hasStaticCredentials
       ? {

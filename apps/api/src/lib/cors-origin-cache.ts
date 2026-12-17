@@ -83,3 +83,7 @@ export const createVerifiedStorefrontOriginCache = (
     },
   };
 };
+
+/** Only shopper-facing SDK routes accept verified merchant browser origins. */
+export const isStorefrontBrowserPath = (path: string) =>
+  /^\/sdk\/(?:validate|tryon|tryon-feedback|render|(?:status|result)\/[^/]+)\/?$/.test(path);
