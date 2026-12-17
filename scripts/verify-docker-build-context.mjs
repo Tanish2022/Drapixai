@@ -14,6 +14,7 @@ fs.mkdirSync(context);
 
 // Synthetic files only: never copy a real credential, customer asset or weight.
 const excluded = [
+  'marketing/16-seven-day-acquisition-plan-2026-12-16.md', 'marketing/private/prospects.csv',
   '.env', 'apps/api/.env', 'apps/web/.env.production',
   'deploy/env/api.production.env', 'deploy/env/api.staging.env',
   'deploy/env/api.sandbox.env', 'deploy/env/web.staging.env',

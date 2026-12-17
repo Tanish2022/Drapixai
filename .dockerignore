@@ -29,6 +29,7 @@ deploy/env/*.production.env
 
 # Generated deployment inputs must never reach a build layer or remote builder.
 # Keep these denials after example exceptions, including files inside private/.
+marketing
 deploy/env/*.env
 deploy/staging/certification.env
 deploy/staging/.images.env
