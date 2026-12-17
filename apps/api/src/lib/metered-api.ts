@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
-import catalog from './public-plan-catalog.json';
+import catalog from './product-catalog';
 import { getPlanAccessContext, type PlanAccessInput } from './plans';
 
 export const meteredRate = catalog.apiMetered.unitAmountMinor;

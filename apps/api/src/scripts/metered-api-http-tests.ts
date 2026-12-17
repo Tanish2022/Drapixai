@@ -5,7 +5,7 @@ import { issueApiKeyForUser, issuePublicApiToken } from '../lib/api-key-auth';
 import { CURRENT_TERMS, recordAccountTermsAcceptance } from '../lib/account-terms';
 import { completePublicTryOn, PUBLIC_TRYON_ROUTE } from '../lib/public-tryon-completion';
 import { reserveTryOnUsage, markUsageDispatched, commitTryOnResultUsage } from '../lib/quota-reservations';
-import { issueMonthlyApiBills } from '../lib/metered-api';
+import { issueMonthlyApiBills, meteredRate } from '../lib/metered-api';
 
 // Called only by the disposable, loopback Razorpay fixture.
 export async function verifyMeteredHttp(db: PrismaClient, origin: string, localFetch: typeof fetch) {
@@ -18,11 +18,11 @@ export async function verifyMeteredHttp(db: PrismaClient, origin: string, localF
     'x-drapixai-dashboard-proxy-token': process.env.DRAPIXAI_DASHBOARD_PROXY_TOKEN! };
   const api = (route: string, body?: object) => localFetch(origin + '/billing/metered' + route,
     { headers, method: body ? 'POST' : 'GET', body: body && JSON.stringify(body) });
-  const terms = { consent: true, currency: 'INR', unitAmountMinor: 800 };
+  const terms = { consent: true, currency: 'INR', unitAmountMinor: meteredRate };
   assert.equal((await api('/enroll', terms)).status, 503);
   process.env.DRAPIXAI_METERED_API_ENABLED = '1';
   process.env.DRAPIXAI_TRYON_INTAKE_ENABLED = '1';
-  assert.equal((await api('/enroll', { ...terms, unitAmountMinor: 1 })).status, 400);
+  assert.equal((await api('/enroll', { ...terms, unitAmountMinor: meteredRate + 1 })).status, 400);
   assert.equal((await api('/enroll', terms)).status, 200);
   assert.equal((await api('/enroll', terms)).status, 200);
   assert.equal((await db.user.findUniqueOrThrow({ where: { id: merchant.id } })).subscriptionId, null);
@@ -56,10 +56,10 @@ export async function verifyMeteredHttp(db: PrismaClient, origin: string, localF
   assert.equal((await duplicate.json() as any).error.code, 'IDEMPOTENT_RESPONSE_NOT_RETAINED');
   const summary = await usage();
   assert.equal(summary.approved_tryons, 1);
-  assert.equal(summary.accrued_amount_minor, 800);
+  assert.equal(summary.accrued_amount_minor, meteredRate);
   assert.equal(summary.quota, null);
   const current = await (await api('')).json() as any;
-  assert.equal(current.current.amountMinor, 800);
+  assert.equal(current.current.amountMinor, meteredRate);
   assert.equal(current.bills.length, 0);
   console.log('PASS dashboard opt-in without subscription; REST validation failure is free and same-key HTTP replay leaves the bill at INR 8');
 

@@ -1,6 +1,7 @@
-import { BillingCheckoutAttempt } from '@prisma/client';
+import { trialLineFor } from './product-catalog';
+import type { BillingCheckoutAttempt, Prisma } from '@prisma/client';
 import {
-  fetchRazorpayPayment, fetchRazorpaySubscriptionInvoices, RAZORPAY_TRIAL_LINE,
+  fetchRazorpayPayment, fetchRazorpaySubscriptionInvoices,
   type RazorpayInvoice, type RazorpaySubscription,
 } from './razorpay';
 
@@ -15,7 +16,29 @@ type PaidInvoice = { invoiceId: string; paymentId: string; paidAt: Date };
 type PaidPeriod = PaidInvoice & { start: Date; end: Date };
 export type RazorpayEvidence = { trial: PaidInvoice | null; renewal: PaidPeriod | null };
 
-export async function getRazorpayEvidence(subscription: RazorpaySubscription, attempt: BillingCheckoutAttempt): Promise<RazorpayEvidence> {
+// Read the consent recorded atomically with this checkout. A future catalog
+// edit must never reprice a payment, a delayed webhook or an old invoice.
+export async function recordedTrial(db: Pick<Prisma.TransactionClient, 'securityAuditLog'>, attempt: BillingCheckoutAttempt) {
+  const entry = await db.securityAuditLog.findFirst({
+    where: { action: 'billing.razorpay.trial_consent', targetType: 'billing_checkout', targetId: attempt.id,
+      actorUserId: attempt.userId, outcome: 'success' },
+    select: { metadata: true }, orderBy: { id: 'asc' },
+  });
+  const data = entry?.metadata;
+  if (!data || typeof data !== 'object' || Array.isArray(data)
+    || data.currency !== attempt.currency || data.plan !== attempt.plan
+    || typeof data.trialAmountMinor !== 'number' || !Number.isSafeInteger(data.trialAmountMinor) || data.trialAmountMinor <= 0
+    || typeof data.trialDays !== 'number' || !Number.isSafeInteger(data.trialDays) || data.trialDays <= 0
+    || attempt.recurringStartAt?.getTime() !== attempt.expiresAt.getTime() + data.trialDays * 86400000) {
+    throw Error('RAZORPAY_TRIAL_CONSENT_MISMATCH');
+  }
+  // Before payment options were recorded, all INR checkouts allowed UPI.
+  const upi = data.currency === 'INR' && (data.upi === undefined || data.upi === true);
+  return { fee: data.trialAmountMinor, days: data.trialDays, upi };
+}
+
+export async function getRazorpayEvidence(subscription: RazorpaySubscription, attempt: BillingCheckoutAttempt,
+  { fee, days, upi }: Awaited<ReturnType<typeof recordedTrial>>): Promise<RazorpayEvidence> {
   const invoices = await fetchRazorpaySubscriptionInvoices(subscription.id);
   const now = Math.floor(Date.now() / 1000);
   const paid = invoices.filter(invoice => invoice.subscription_id === subscription.id && invoice.status === 'paid'
@@ -28,13 +51,13 @@ export async function getRazorpayEvidence(subscription: RazorpaySubscription, at
     if (payment.invoice_id !== invoice.id || payment.id !== invoice.payment_id
       || payment.status !== 'captured' || payment.captured !== true || payment.amount_refunded !== 0
       || payment.currency !== invoice.currency || payment.amount !== invoice.amount
-      || !(payment.method === 'card' || (payment.method === 'upi' && payment.currency === 'INR'))) return null;
+      || !(payment.method === 'card' || (upi && payment.method === 'upi' && payment.currency === 'INR'))) return null;
     return { invoiceId: invoice.id, paymentId: payment.id, paidAt: new Date(invoice.paid_at * 1000) };
   }
 
   const trialInvoice = paid.find(invoice => (!attempt.trialInvoiceId || invoice.id === attempt.trialInvoiceId)
-    && invoice.amount === 100 && invoice.paid_at! * 1000 <= attempt.expiresAt.getTime()
-    && invoice.line_items.some(item => item.name === RAZORPAY_TRIAL_LINE && item.quantity === 1 && item.amount === 100));
+    && invoice.amount === fee && invoice.paid_at! * 1000 <= attempt.expiresAt.getTime()
+    && invoice.line_items.some(item => item.name === trialLineFor(days) && item.quantity === 1 && item.amount === fee));
   const renewalInvoice = paid.find(invoice => invoice.id !== trialInvoice?.id && invoice.amount === attempt.monthlyAmountMinor
     && !!invoice.billing_start && !!invoice.billing_end && invoice.billing_start >= subscription.start_at!
     && invoice.billing_start <= now && invoice.billing_end > now

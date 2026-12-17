@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
 import type { PrismaClient, Prisma } from '@prisma/client';
-import terms from '../legal/terms-2026-10-21.json';
+import terms from '../legal/terms-2026-12-08.json';
 import metadata from '../legal/terms-metadata.json';
 
 // The public terms page uses this same retained document. Add a new version for
 // future changes; never rewrite a version that accounts may already have accepted.
 const archivedContent = JSON.stringify(terms);
-const archivedHash = '27961a5a93c0c2c9f8a1e648ab7a52871e97913f8930f311acf3f06c7b6e4536';
+const archivedHash = '25fda61257b3018031f5d015a6d2397c7f981eb25db13727e5661dccd77c7ab0';
 if (crypto.createHash('sha256').update(archivedContent, 'utf8').digest('hex') !== archivedHash) {
   throw new Error('TERMS_ARCHIVE_CONTENT_CHANGED');
 }

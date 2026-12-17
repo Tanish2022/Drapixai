@@ -1,8 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { getMonthlyPriceMinor, PUBLIC_PLAN_KEYS, type PublicPlanKey } from './plans';
-
-export const RAZORPAY_TRIAL_LINE = 'DrapixAI 10-day paid trial';
-export const RAZORPAY_TRIAL_AMOUNT_MINOR = 100;
+import { currencies, trialLine as RAZORPAY_TRIAL_LINE, trialAmount } from './product-catalog';
+export { RAZORPAY_TRIAL_LINE };
 export type RazorpayCurrency = 'INR' | 'USD';
 export type RazorpayOffer = {
   plan: PublicPlanKey;
@@ -51,7 +50,7 @@ export function getRazorpayOffers(): RazorpayOffer[] {
   const offers: RazorpayOffer[] = [];
   const planIds = new Set<string>();
   for (const plan of PUBLIC_PLAN_KEYS) {
-    for (const currency of ['INR', 'USD'] as const) {
+    for (const currency of currencies) {
       const suffix = plan.toUpperCase() + '_' + currency;
       const id = process.env['DRAPIXAI_RAZORPAY_PLAN_' + suffix]?.trim();
       const amount = process.env['DRAPIXAI_RAZORPAY_AMOUNT_' + suffix]?.trim();
@@ -202,7 +201,7 @@ export async function createRazorpaySubscription(input: {
     plan_id: offer.planId, total_count: offer.totalCount, quantity: 1,
     customer_notify: false, start_at: startAt, expire_by: expireBy,
     notes: { drapixai_attempt: attemptId },
-    addons: [{ item: { name: RAZORPAY_TRIAL_LINE, amount: RAZORPAY_TRIAL_AMOUNT_MINOR, currency: offer.currency } }],
+    addons: [{ item: { name: RAZORPAY_TRIAL_LINE, amount: trialAmount(offer.currency), currency: offer.currency } }],
   }));
   if (sub.plan_id !== offer.planId || sub.notes.drapixai_attempt !== attemptId || sub.start_at !== startAt
     || sub.expire_by !== expireBy || sub.total_count !== offer.totalCount || sub.quantity !== 1 || sub.status !== 'created'

@@ -1,11 +1,10 @@
-import publicPlanCatalog from './public-plan-catalog.json';
+import publicPlanCatalog, { PUBLIC_PLAN_KEYS, type PublicPlanKey, standardQuality } from './product-catalog';
+export { PUBLIC_PLAN_KEYS, type PublicPlanKey };
 
 export const TRIAL_TRYONS = publicPlanCatalog.trial.quota;
-export const TRIAL_DAYS = 10;
+export const TRIAL_DAYS = publicPlanCatalog.trial.days;
 const ENTERPRISE_DEFAULT_QUOTA = Number(process.env.DRAPIXAI_ENTERPRISE_QUOTA || 100000);
 
-export const PUBLIC_PLAN_KEYS = ['starter', 'growth'] as const;
-export type PublicPlanKey = (typeof PUBLIC_PLAN_KEYS)[number];
 export const getMonthlyPriceMinor = (plan: PublicPlanKey, currency: 'USD' | 'INR') =>
   publicPlanCatalog[plan].monthlyAmountMinor[currency];
 // Existing subscriptions and invoices can still refer to the retired tier.
@@ -49,61 +48,61 @@ export type PlanAccessContext = {
 
 const PLAN_CONFIG: Record<PlanKey, PlanConfig> = {
   // Dedicated REST entitlement. Generic subscription/SDK callers stay closed.
-  api_metered: { key: 'api_metered', name: 'Pay-as-you-go API', quota: 0, quality: 'standard', active: false },
+  api_metered: { key: 'api_metered', name: publicPlanCatalog.apiMetered.name, quota: 0, quality: standardQuality, active: false },
   trial: {
     key: 'trial',
-    name: 'Trial',
+    name: publicPlanCatalog.trial.name,
     quota: TRIAL_TRYONS,
-    quality: 'standard',
+    quality: standardQuality,
     active: true,
   },
   starter: {
     key: 'starter',
-    name: 'Starter',
+    name: publicPlanCatalog.starter.name,
     quota: publicPlanCatalog.starter.quota,
-    quality: 'standard',
+    quality: standardQuality,
     active: true,
   },
   growth: {
     key: 'growth',
-    name: 'Growth',
+    name: publicPlanCatalog.growth.name,
     quota: publicPlanCatalog.growth.quota,
-    quality: 'standard',
+    quality: standardQuality,
     active: true,
   },
   pro: {
     key: 'pro',
     name: 'Pro (retired)',
     quota: 25000,
-    quality: 'standard',
+    quality: standardQuality,
     active: true,
   },
   enterprise: {
     key: 'enterprise',
-    name: 'Enterprise',
+    name: publicPlanCatalog.enterprise.name,
     quota: ENTERPRISE_DEFAULT_QUOTA,
-    quality: 'standard',
+    quality: standardQuality,
     active: true,
   },
   expired: {
     key: 'expired',
     name: 'Expired',
     quota: 0,
-    quality: 'standard',
+    quality: standardQuality,
     active: false,
   },
   canceled: {
     key: 'canceled',
     name: 'Canceled',
     quota: 0,
-    quality: 'standard',
+    quality: standardQuality,
     active: false,
   },
   none: {
     key: 'none',
     name: 'No Plan',
     quota: 0,
-    quality: 'standard',
+    quality: standardQuality,
     active: false,
   },
 };

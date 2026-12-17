@@ -1,3 +1,4 @@
+import { allowsPayment, trialAmount } from '../lib/product-catalog';
 import crypto from 'node:crypto';
 import { Request, Router } from 'express';
 import { BillingCheckoutAttempt, Prisma, User } from '@prisma/client';
@@ -12,7 +13,7 @@ import {
   fetchRazorpayPayment, getRazorpayAccountId, getRazorpayOffers, isRazorpayBillingEnabled, verifyRazorpayPlan,
   verifyRazorpayWebhook, type RazorpaySubscription,
 } from '../lib/razorpay';
-import { getRazorpayEvidence, matchesRazorpayAgreement, type RazorpayEvidence } from '../lib/razorpay-evidence';
+import { recordedTrial, getRazorpayEvidence, matchesRazorpayAgreement, type RazorpayEvidence } from '../lib/razorpay-evidence';
 import { lockAccountUsage } from '../lib/usage';
 
 // Mounted inside the existing authenticated billing router, after its proxy,
@@ -39,7 +40,7 @@ router.get('/offers', async (_req, res) => {
   return res.json({
     enabled: offers.length > 0, mode: 'test', offers: offers.map(offer => ({
       plan: offer.plan, currency: offer.currency, monthlyAmountMinor: offer.monthlyAmountMinor,
-      totalCount: offer.totalCount, trialAmountMinor: 100, trialDays: TRIAL_DAYS,
+      totalCount: offer.totalCount, trialAmountMinor: trialAmount(offer.currency), trialDays: TRIAL_DAYS,
     }))
   });
 });
@@ -48,6 +49,13 @@ async function claimAttempt(userId: number, keyHash: string, offer: Offer) {
   return runDatabaseTransaction(prisma, async db => {
     await lockBillingAccount(db, userId);
     const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+    async function reuse(attempt: BillingCheckoutAttempt) {
+      const consent = await recordedTrial(db, attempt);
+      if (consent.fee !== trialAmount(offer.currency) || consent.days !== TRIAL_DAYS || consent.upi !== allowsPayment(offer.currency, 'upi')) {
+        return { error: 'BILLING_OFFER_CHANGED' } as const;
+      }
+      return { attempt, reused: true } as const;
+    }
     const existing = await db.billingCheckoutAttempt.findUnique({
       where: { userId_idempotencyKeyHash: { userId, idempotencyKeyHash: keyHash } },
     });
@@ -56,7 +64,7 @@ async function claimAttempt(userId: number, keyHash: string, offer: Offer) {
     }
     if (existing) {
       if (existing.providerSessionId && existing.status === 'created' && existing.expiresAt.getTime() > Date.now()) {
-        return { attempt: existing, reused: true } as const;
+        return reuse(existing);
       }
       return { error: 'BILLING_CHECKOUT_ALREADY_STARTED' } as const;
     }
@@ -68,7 +76,7 @@ async function claimAttempt(userId: number, keyHash: string, offer: Offer) {
       where: { userId, status: { in: ['creating', 'created', 'failed', 'reconcile'] } },
     });
     if (pending?.status === 'created' && pending.providerSessionId && pending.expiresAt.getTime() > Date.now()
-      && sameOffer(pending, offer)) return { attempt: pending, reused: true } as const;
+      && sameOffer(pending, offer)) return reuse(pending);
     if (pending) return { error: 'BILLING_CHECKOUT_IN_PROGRESS' } as const;
     const expireBy = Math.floor(Date.now() / 1000) + checkoutSeconds;
     const attempt = await db.billingCheckoutAttempt.create({
@@ -83,7 +91,8 @@ async function claimAttempt(userId: number, keyHash: string, offer: Offer) {
       targetType: 'billing_checkout', targetId: attempt.id,
       metadata: {
         plan: offer.plan, currency: offer.currency, monthlyAmountMinor: offer.monthlyAmountMinor,
-        totalCount: offer.totalCount, trialAmountMinor: 100, trialDays: TRIAL_DAYS, firstChargeAt: attempt.recurringStartAt!.toISOString()
+        totalCount: offer.totalCount, trialAmountMinor: trialAmount(offer.currency), trialDays: TRIAL_DAYS,
+        upi: allowsPayment(offer.currency, 'upi'), firstChargeAt: attempt.recurringStartAt!.toISOString()
       },
     });
     return { attempt, reused: false } as const;
@@ -95,6 +104,7 @@ router.post('/checkout', async (req: DashboardRequest, res) => {
   const plan = normalizeSelectedPlan(req.body?.plan);
   const offer = getRazorpayOffers().find(item => item.plan === plan && item.currency === req.body?.currency);
   if (!offer || offer.monthlyAmountMinor !== req.body?.monthlyAmountMinor || offer.totalCount !== req.body?.totalCount
+    || req.body?.trialAmountMinor !== trialAmount(offer.currency) || req.body?.trialDays !== TRIAL_DAYS
     || req.body?.consent !== true) return res.status(400).json({ error: 'BILLING_OFFER_INVALID' });
   const key = normalizeBillingIdempotencyKey(req.headers['idempotency-key']);
   if (!key) return res.status(400).json({ error: 'IDEMPOTENCY_KEY_INVALID' });
@@ -132,13 +142,13 @@ router.post('/checkout', async (req: DashboardRequest, res) => {
   return res.json({ url: subscription.short_url, reused, firstChargeAt: attempt.recurringStartAt!.toISOString() });
 });
 
-function effectiveState(user: User, attempt: BillingCheckoutAttempt, sub: RazorpaySubscription, evidence: RazorpayEvidence) {
+function effectiveState(user: User, attempt: BillingCheckoutAttempt, sub: RazorpaySubscription, evidence: RazorpayEvidence, upiAllowed: boolean) {
   const base = {
     selectedPlan: attempt.plan, subscriptionPlan: attempt.plan, subscriptionProvider: provider,
     subscriptionId: sub.id, subscriptionCustomerId: sub.customer_id
   };
   const ended = terminal.has(sub.status);
-  const mandate = sub.payment_method === 'card' || (sub.payment_method === 'upi' && attempt.currency === 'INR');
+  const mandate = sub.payment_method === 'card' || (upiAllowed && sub.payment_method === 'upi' && attempt.currency === 'INR');
   const eligible = (mandate && (sub.status === 'authenticated' || sub.status === 'active')) || (ended && user.subscriptionId === sub.id);
   if (eligible && sub.customer_id && (attempt.trialInvoiceId || evidence.trial) && evidence.renewal && sub.paid_count > 0) {
     return {
@@ -178,7 +188,8 @@ async function synchronize(attempt: BillingCheckoutAttempt, sub: RazorpaySubscri
   if ((attempt.providerSessionId && attempt.providerSessionId !== sub.id) || !matchesRazorpayAgreement(sub, attempt)) {
     throw Error('RAZORPAY_AGREEMENT_MISMATCH');
   }
-  const evidence = await getRazorpayEvidence(sub, attempt);
+  const consent = await recordedTrial(prisma, attempt);
+  const evidence = await getRazorpayEvidence(sub, attempt, consent);
   // Captures, subscription state and invoices can become visible at different
   // times. Ask for redelivery until a new payment can be verified.
   if (typeof source !== 'string' && (sub.status === 'authenticated' || sub.status === 'active')) {
@@ -206,7 +217,7 @@ async function synchronize(attempt: BillingCheckoutAttempt, sub: RazorpaySubscri
     let accessUntil: Date | null = null;
     if (evidence.trial || user.subscriptionId === sub.id) {
       await lockAccountUsage(db, user.id);
-      const state = effectiveState(user, attempt, sub, evidence);
+      const state = effectiveState(user, attempt, sub, evidence, consent.upi);
       await db.user.update({ where: { id: user.id }, data: state });
       accessUntil = state.subscriptionCurrentPeriodEndsAt;
     }
@@ -284,9 +295,10 @@ router.get('/trial-invoice', async (req: DashboardRequest, res) => {
     }
   });
   if (!attempt?.trialInvoiceId || !attempt.providerSessionId) return res.status(404).json({ error: 'BILLING_INVOICE_UNAVAILABLE' });
+  const { fee } = await recordedTrial(prisma, attempt);
   const invoice = await fetchRazorpayInvoice(attempt.trialInvoiceId);
   if (!invoice.short_url || invoice.status !== 'paid' || invoice.subscription_id !== attempt.providerSessionId
-    || invoice.payment_id !== attempt.trialPaymentId || invoice.currency !== attempt.currency || invoice.amount_paid !== 100) {
+    || invoice.payment_id !== attempt.trialPaymentId || invoice.currency !== attempt.currency || invoice.amount_paid !== fee || invoice.amount !== fee) {
     return res.status(404).json({ error: 'BILLING_INVOICE_UNAVAILABLE' });
   }
   return res.json({ url: invoice.short_url });

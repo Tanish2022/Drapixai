@@ -1,3 +1,4 @@
+import products from '../lib/product-catalog';
 import assert from 'assert';
 import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
@@ -17,6 +18,7 @@ import {
 // Called only inside the guarded billing fixture. The caller owns cleanup of
 // these exact user IDs; no production endpoint or real inference is involved.
 export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: number[]) => {
+  const starterLimit = products.starter.quota;
   const url = requireDisposableDatabase(process.env);
   const replica = new PrismaClient({ datasources: { db: { url } } });
   const at = new Date();
@@ -35,7 +37,7 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     } })));
     const period = getUsagePeriodBounds(user, at);
     await prisma.billingUsagePeriod.create({ data: {
-      apiKeyId: keys[0].id, periodStart: period.periodStart, periodEnd: period.periodEnd, renderCount: 499,
+      apiKeyId: keys[0].id, periodStart: period.periodStart, periodEnd: period.periodEnd, renderCount: starterLimit - 1,
     } });
     const attempts = await Promise.all(Array.from({ length: 12 }, (_, index) =>
       reserveTryOnUsage(index % 2 ? prisma : replica, user.id, keys[index % 2].id, crypto.randomUUID(), 'tryon', at)));
@@ -45,10 +47,29 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     const admitted = winners[0];
     assert.ok(admitted.ok);
     const ticket = admitted.ticket;
-    assert.equal(await getUserMonthlyUsage(prisma, user.id, at), 499, 'Reservation is not a charge');
+    assert.equal(await getUserMonthlyUsage(prisma, user.id, at), starterLimit - 1, 'Reservation is not a charge');
     const snapshot = await getUserQuotaUsage(prisma, user.id, at);
-    assert.equal(snapshot.used, 499);
+    assert.equal(snapshot.used, starterLimit - 1);
     assert.equal(snapshot.reserved, 1, 'Reporting must expose pending work separately from charged usage');
+    // Oracle staging has one pooled connection. A parallel dashboard request
+    // may hold it longer than the one-second admission deadline for writers.
+    const singleConnectionUrl = new URL(url);
+    singleConnectionUrl.searchParams.set('connection_limit', '1');
+    const dashboard = new PrismaClient({ datasourceUrl: singleConnectionUrl.toString() });
+    try {
+      let notifyOccupied!: () => void;
+      const occupied = new Promise<void>(resolve => { notifyOccupied = resolve; });
+      const otherRequest = dashboard.$transaction(async tx => {
+        await tx.$queryRaw`SELECT 1`;
+        notifyOccupied();
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      });
+      await Promise.race([occupied, otherRequest]);
+      const [queuedSnapshot] = await Promise.all([getUserQuotaUsage(dashboard, user.id, at), otherRequest]);
+      assert.deepEqual(queuedSnapshot, snapshot, 'An overlapping read must preserve completed and reserved totals');
+    } finally {
+      await dashboard.$disconnect();
+    }
     await prisma.usageReservation.update({ where: { id: ticket.id }, data: { createdAt: new Date(0) } });
     const stale = await reserveTryOnUsage(prisma, user.id, keys[0].id, crypto.randomUUID(), 'tryon', at);
     assert.deepEqual(stale, { ok: false, reason: 'QUOTA_EXCEEDED' }, 'An old unresolved hold must not expire and oversubscribe work');
@@ -64,7 +85,7 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     const committed = await Promise.all(Array.from({ length: 6 }, (_, index) =>
       commitTryOnResultUsage(index % 2 ? prisma : replica, ticket, data(ticket))));
     assert.equal(new Set(committed.map((item) => item.id)).size, 1, 'Settlement retry must not create or charge a second result');
-    assert.equal(await getUserMonthlyUsage(prisma, user.id, at), 500);
+    assert.equal(await getUserMonthlyUsage(prisma, user.id, at), starterLimit);
     assert.equal(await prisma.securityAuditLog.count({ where: { targetId: ticket.id, action: 'billing.quota_committed' } }), 1);
     assert.equal((await prisma.usage.aggregate({ where: { apiKey: { userId: user.id } }, _sum: { renderCount: true } }))._sum.renderCount, 1);
     assert.equal((await prisma.usageDaily.aggregate({ where: { apiKey: { userId: user.id } }, _sum: { count: true } }))._sum.count, 1);
@@ -300,7 +321,7 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
       (tx, result) => completePublicTryOn(tx, claim, result));
     await Promise.all([finish(prisma), finish(replica), finish(prisma)]);
     const bill = await prisma.apiUsageBill.findFirstOrThrow({ where: { userId: app.id } });
-    assert.equal(bill.amountMinor, 800);
+    assert.equal(bill.amountMinor, products.apiMetered.unitAmountMinor);
     assert.equal(bill.units, 1);
     assert.equal(bill.issuedAt, null);
     assert.equal((await prisma.apiIdempotencyRecord.findUniqueOrThrow({ where: { id: claim.id } })).state, 'completed');
@@ -317,9 +338,9 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     assert.equal(await prisma.apiUsageBill.count({ where: { userId: app.id, issuedAt: { not: null } } }), 1);
     console.log('PASS monthly bill issuance catches up and runs twice with exactly one bill at the India month boundary');
     delete process.env.DRAPIXAI_METERED_API_ENABLED;
-    for (const [planType, quota] of [['trial', 120], ['growth', 2000], ['pro', 25000]] as const) {
+    for (const [planType, quota] of [['trial', products.trial.quota], ['growth', products.growth.quota], ['pro', 25000]] as const) {
       const isTrial = planType === 'trial';
-      const trialEnd = new Date(at.getTime() + 10 * 86400000);
+      const trialEnd = new Date(at.getTime() + products.trial.days * 86400000);
       const paidUser = await prisma.user.create({ data: {
         email: `billing-db-quota-${planType}-${marker}@example.invalid`,
         passwordHash: 'synthetic-not-a-login',

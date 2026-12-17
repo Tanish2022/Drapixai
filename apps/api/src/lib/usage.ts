@@ -93,9 +93,14 @@ export const getUserMonthlyUsage = async (prisma: PrismaClient, userId: number, 
 };
 
 export const getUserQuotaUsage = async (prisma: PrismaClient, userId: number, at = new Date()) => {
-  return runDatabaseTransaction(prisma, async (transaction) => {
-    await lockAccountUsage(transaction, userId);
-    const user = await transaction.user.findUnique({ where: { id: userId } });
+  // Read completed usage and outstanding reservations from the same snapshot.
+  // Reporting can wait for the pool without competing for the quota writer lock.
+  return prisma.$transaction(async (transaction) => {
+    const user = await transaction.user.findUnique({
+      where: { id: userId },
+      select: { createdAt: true, planType: true, subscriptionProvider: true,
+        subscriptionCurrentPeriodStartsAt: true, subscriptionCurrentPeriodEndsAt: true, trialExpiresAt: true },
+    });
     if (!user) return { used: 0, reserved: 0, period: null };
     if (user.planType === 'api_metered') {
       const period = { ...meteredPeriod(at), source: 'api_metered' as const };
@@ -112,7 +117,7 @@ export const getUserQuotaUsage = async (prisma: PrismaClient, userId: number, at
       where: { userId, periodStart: period.periodStart, periodEnd: period.periodEnd, status: 'reserved' },
     });
     return { used: completed._sum.renderCount || 0, reserved, period };
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 10_000, timeout: 5_000 });
 };
 
 export const getUserDailyUsage = async (

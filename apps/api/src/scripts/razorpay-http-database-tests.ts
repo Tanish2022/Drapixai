@@ -1,3 +1,5 @@
+import { appendSecurityAuditInTransaction } from '../lib/audit-log';
+import products, { trialAmount, trialLine } from '../lib/product-catalog';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
@@ -16,6 +18,8 @@ async function main() {
   const webhookSecret = crypto.randomBytes(32).toString('hex');
   const accountId = 'acc_SyntheticAccount';
   const planId = 'plan_SyntheticStarter';
+  const trialAmountMinor = trialAmount('INR');
+  const trialDays = products.trial.days;
   const monthlyAmountMinor = getMonthlyPriceMinor('starter', 'INR');
   const subscriptionId = 'sub_SyntheticTrial';
   const invoiceId = 'inv_SyntheticTrial';
@@ -34,16 +38,16 @@ async function main() {
     item: { type: 'plan', name: 'Starter', active: true, amount: monthlyAmountMinor, unit_amount: monthlyAmountMinor, currency: 'INR' } };
   const subscription = {
     entity: 'subscription', id: subscriptionId, plan_id: planId, quantity: 1, total_count: 12,
-    status: 'created', start_at: 0, expire_by: 0, customer_id: 'cust_Synthetic', notes: {}, payment_method:'upi',
+    status: 'created', start_at: 0, expire_by: 0, customer_id: 'cust_Synthetic', notes: {}, payment_method: products.trial.paymentMethods.INR.includes('upi') ? 'upi' : 'card',
     current_start: null as number | null, current_end: null as number | null,
     paid_count: 0, remaining_count: 12, short_url: 'https://rzp.io/rzp/synthetic', created_at: now,
   };
   const payment = { entity: 'payment', id: paymentId, invoice_id: invoiceId, currency: 'INR',
-    amount: 100, amount_refunded: 0, status: 'captured', captured: true, method: 'upi', created_at: now };
+    amount: trialAmountMinor, amount_refunded: 0, status: 'captured', captured: true, method: products.trial.paymentMethods.INR.includes('upi') ? 'upi' : 'card', created_at: now };
   const invoice = { entity: 'invoice', id: invoiceId, subscription_id: subscriptionId, payment_id: paymentId,
-    amount: 100, amount_paid: 100, amount_due: 0, currency: 'INR', status: 'paid', paid_at: now,
+    amount: trialAmountMinor, amount_paid: trialAmountMinor, amount_due: 0, currency: 'INR', status: 'paid', paid_at: now,
     billing_start: null as number | null, billing_end: null as number | null, short_url: 'https://rzp.io/i/synthetic',
-    line_items: [{ name: 'DrapixAI 10-day paid trial', type: 'addon', quantity: 1, amount: 100, currency: 'INR' }] };
+    line_items: [{ name: trialLine, type: 'addon', quantity: 1, amount: trialAmountMinor, currency: 'INR' }] };
   const monthlyInvoice = {...invoice, id:'inv_Monthly', payment_id:'pay_Monthly', amount:10000, amount_paid:10000,
     line_items:[{name:'Starter monthly',type:'plan',quantity:1,amount:10000,currency:'INR'}]};
   const monthlyPayment = {...payment, id:'pay_Monthly', invoice_id:'inv_Monthly', amount:10000};
@@ -66,10 +70,10 @@ async function main() {
       const body = JSON.parse(String(options?.body));
       assert.equal(body.plan_id, planId);
       assert.equal(body.addons.length, 1);
-      assert.equal(body.addons[0].item.amount, 100);
+      assert.equal(body.addons[0].item.amount, trialAmountMinor);
       assert.equal(body.addons[0].item.currency, 'INR');
       assert.equal(body.total_count, 12);
-      assert.ok(body.start_at - body.expire_by >= 10 * 86400);
+      assert.ok(body.start_at - body.expire_by >= trialDays * 86400);
       Object.assign(subscription, { id: nextSubscriptionId, status:'created', start_at: body.start_at, expire_by: body.expire_by, notes: body.notes });
       creates++;
       return respond(subscription);
@@ -155,13 +159,13 @@ async function main() {
       assert.ok(response.ok, response.status + ' ' + body);
       return JSON.parse(body);
     };
-    const checkout = { plan: 'starter', currency: 'INR', monthlyAmountMinor, totalCount: 12, consent: true };
+    const checkout = { plan: 'starter', currency: 'INR', monthlyAmountMinor, trialDays, trialAmountMinor, totalCount: 12, consent: true };
     const offers = await checked(request('offers'));
     assert.equal(offers.mode, 'test');
     assert.deepEqual(offers.offers.map((o: {plan: string}) => o.plan), ['starter']);
-    assert.equal(offers.offers[0].trialAmountMinor, 100);
+    assert.equal(offers.offers[0].trialAmountMinor, trialAmountMinor);
     assert.equal(offers.offers[0].monthlyAmountMinor, monthlyAmountMinor);
-    for (const invalid of [{consent:false}, {plan:'pro'}, {currency:'USD'}, {monthlyAmountMinor:12}, {totalCount:13}]) {
+    for (const invalid of [{consent:false}, {trialAmountMinor:trialAmountMinor+1}, {trialDays:trialDays+1}, {plan:'pro'}, {currency:'USD'}, {monthlyAmountMinor:12}, {totalCount:13}]) {
       assert.equal((await request('checkout', {...checkout, ...invalid})).ok, false);
     }
     catalog.item.amount += 1;
@@ -182,10 +186,10 @@ async function main() {
     await webhook('subscription.authenticated');
     assert.equal(getPlanAccessContext(await account()).active, false);
     receiptAvailable = true;
-    payment.amount = 99;
+    payment.amount = trialAmountMinor - 1;
     await webhook('subscription.authenticated');
     assert.equal(getPlanAccessContext(await account()).active, false);
-    payment.amount = 100;
+    payment.amount = trialAmountMinor;
     const grant = crypto.randomUUID();
     await checked(webhook('subscription.authenticated', grant));
     await checked(webhook('subscription.authenticated', grant));
@@ -207,7 +211,7 @@ async function main() {
       body:JSON.stringify({confirm:true,subscriptionId})})).status,409);
     assert.equal(cancels,0);
     console.log('PASS Merchants can read their own paid trial invoice; another workspace cannot fetch it or cancel the mandate');
-    console.log('PASS Only an authenticated mandate and matching captured trial payment and invoice grant the 10-day trial');
+    console.log('PASS Only an authenticated mandate and matching captured trial payment and invoice grant the agreed trial');
     await checked(request('cancel', {confirm:true}));
     assert.equal(cancels, 1);
     assert.equal(getPlanAccessContext(await account()).active, true);
@@ -219,8 +223,13 @@ async function main() {
       userId:outsider.id, provider:'razorpay', plan:'starter', currency:'INR', providerPlanId:planId,
       monthlyAmountMinor:10000, billingCycles:12, status:'created', providerSessionId:'sub_Abandoned',
       idempotencyKeyHash:crypto.randomBytes(32).toString('hex'), expiresAt:new Date((now-60)*1000),
-      recurringStartAt:new Date((now-60+10*86400)*1000),
+      recurringStartAt:new Date((now-60+trialDays*86400)*1000),
     }});
+    await db.$transaction(tx => appendSecurityAuditInTransaction(tx, {
+      actorUserId: outsider.id, actorRole: 'brand_admin', action: 'billing.razorpay.trial_consent',
+      targetType: 'billing_checkout', targetId: expired.id,
+      metadata: { plan: expired.plan, currency: 'INR', trialAmountMinor, trialDays },
+    }));
     Object.assign(subscription,{id:expired.providerSessionId,notes:{drapixai_attempt:expired.id},status:'created',
       start_at:expired.recurringStartAt!.getTime()/1000,expire_by:expired.expiresAt.getTime()/1000,customer_id:null});
     receiptAvailable = false;
@@ -261,13 +270,18 @@ async function main() {
 
     // A separate subscription retains its historical INR 100 agreement. Reconcile
     // its monthly invoice against that agreement, even after the public catalog changes.
-    const earlierStart = now - 11 * 86400;
+    const earlierStart = now - (trialDays + 1) * 86400;
     const firstRenewal = now - 86400;
     const later = await db.user.create({data:{email:'renewal-razorpay@example.invalid',passwordHash:'synthetic',planType:'none'}});
     const old = await db.billingCheckoutAttempt.create({data:{userId:later.id,provider:'razorpay',plan:'starter',
       providerPlanId:'plan_LegacyStarter',providerSessionId:'sub_Mature',status:'created',idempotencyKeyHash:crypto.randomBytes(32).toString('hex'),
       currency:'INR',monthlyAmountMinor:10000,billingCycles:12,createdAt:new Date((earlierStart-60)*1000),
       expiresAt:new Date(earlierStart*1000),recurringStartAt:new Date(firstRenewal*1000)}});
+    await db.$transaction(tx => appendSecurityAuditInTransaction(tx, {
+      actorUserId: later.id, actorRole: 'brand_admin', action: 'billing.razorpay.trial_consent',
+      targetType: 'billing_checkout', targetId: old.id,
+      metadata: { plan: old.plan, currency: 'INR', trialAmountMinor, trialDays },
+    }));
     const laterUser = () => db.user.findUniqueOrThrow({where:{id:later.id}});
     Object.assign(subscription,{id:'sub_Mature', plan_id:'plan_LegacyStarter', customer_id:'cust_Mature', start_at:firstRenewal, expire_by:earlierStart,
       notes:{drapixai_attempt:old.id}, status:'active',paid_count:1,current_start:firstRenewal,current_end:now + 29*86400});
@@ -276,9 +290,12 @@ async function main() {
     Object.assign(monthlyInvoice,{subscription_id:subscription.id,billing_start:subscription.current_start,billing_end:subscription.current_end});
     const {getRazorpayEvidence} = await import('../lib/razorpay-evidence');
     const {fetchRazorpaySubscription} = await import('../lib/razorpay');
+    const originalMethod = payment.method;
+    payment.method = 'upi';
     invoice.currency = payment.currency = 'USD';
-    assert.equal((await getRazorpayEvidence(await fetchRazorpaySubscription(subscription.id),{...old,currency:'USD'})).trial,null);
+    assert.equal((await getRazorpayEvidence(await fetchRazorpaySubscription(subscription.id),{...old,currency:'USD'}, { fee: trialAmountMinor, days: trialDays, upi: false })).trial,null);
     invoice.currency = payment.currency = 'INR';
+    payment.method = originalMethod;
     console.log('PASS UPI payment evidence cannot unlock a USD trial');
     await checked(webhook('subscription.activated'));
     assert.equal(getPlanAccessContext(await laterUser()).active,false);
@@ -293,7 +310,7 @@ async function main() {
     assert.equal(renewed.planType,'starter');
     assert.equal(getPlanAccessContext(renewed).active,true);
     assert.equal(renewed.subscriptionCurrentPeriodEndsAt?.getTime(), (now + 29*86400)*1000);
-    payment.amount_refunded=100;
+    payment.amount_refunded=trialAmountMinor;
     await checked(webhook('subscription.updated'));
     assert.equal(getPlanAccessContext(await laterUser()).active,true);
     console.log('PASS Refunding an earlier trial invoice preserves a separately paid current monthly period');
