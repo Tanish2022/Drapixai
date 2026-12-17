@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { validatePublicQuality } from "./lib/launch-quality.mjs";
 
 const root = process.cwd();
 const evidenceRoot = path.join(root, "runtime", "launch-evidence");
@@ -66,7 +67,9 @@ try {
   if (recordJson.releaseCommit !== commit) throw new Error("EVIDENCE_RECORD_COMMIT_MISMATCH");
   if (!recordJson.gates[gate] || typeof recordJson.gates[gate] !== "object") throw new Error("EVIDENCE_RECORD_GATE_MISSING");
 
-  const sha256 = crypto.createHash("sha256").update(fs.readFileSync(artifactPath)).digest("hex");
+  const bytes = fs.readFileSync(artifactPath);
+  if (gate === "quality-matrix" && status === "PASS") validatePublicQuality(root, bytes, commit);
+  const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
   recordJson.gates[gate] = {
     ...recordJson.gates[gate],
     status,

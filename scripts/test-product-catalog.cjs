@@ -1,0 +1,229 @@
+// Local only. Reload the same modules with an in-memory catalog, never edit the
+// source JSON or contact a payment provider, model worker or database.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createRequire } = require('node:module');
+const api = createRequire(path.resolve(__dirname, '../apps/api/package.json'));
+const web = createRequire(path.resolve(__dirname, '../apps/web/package.json'));
+api('ts-node').register({
+  project: api.resolve('./tsconfig.json'), transpileOnly: true,
+  compilerOptions: { jsx: 'react-jsx' },
+});
+const React = web('react');
+const { renderToStaticMarkup } = web('react-dom/server');
+const source = api.resolve('./src/lib/public-plan-catalog.json');
+const actual = structuredClone(require(source));
+const root = path.resolve(__dirname, '..');
+const read = name => fs.readFileSync(path.join(root, name), 'utf8').replaceAll('\r\n', '\n');
+
+for (const key of Object.keys(process.env)) {
+  if (key.startsWith('DRAPIXAI_')) delete process.env[key];
+}
+
+function load(products) {
+  for (const filename of Object.keys(require.cache)) {
+    if (filename.startsWith(path.resolve(root, 'apps/api/src/lib') + path.sep)
+      || filename.startsWith(path.resolve(root, 'apps/web/app') + path.sep)) delete require.cache[filename];
+  }
+  require(source);
+  require.cache[source].exports = structuredClone(products);
+  return {
+    shared: api('./src/lib/product-catalog'),
+    plans: api('./src/lib/plans'),
+    metered: api('./src/lib/metered-api'),
+    razorpay: api('./src/lib/razorpay'),
+    access: api('./src/lib/garment-access'),
+    feed: api('./src/lib/catalog-feed'),
+    info: web('./app/lib/product-info'),
+    offer: web('./app/lib/trial-offer'),
+    calculator: renderToStaticMarkup(React.createElement(web('./app/pricing/MonthlyEstimate').default)),
+  };
+}
+
+const base = load(actual);
+const { plans, shared, info, offer, feed, access } = base;
+assert.equal(access.ENABLE_LOWER_BODY, false);
+assert.equal(feed.detectCatalogCategory({ category: 'Jeans' }), null);
+assert.deepEqual(info.uploadCategories('lower').map(option => option.value), ['']);
+for (const [level, group] of Object.entries({
+  launch_ready: actual.model.tops.ready, beta: actual.model.tops.beta, unsupported: actual.model.excluded,
+})) {
+  for (const [key, label] of Object.entries(group)) {
+    const match = feed.detectCatalogCategory({ category: label });
+    assert.equal(match?.key, key, label);
+    assert.equal(match?.supportLevel, level, label);
+    assert.equal(info.readyTops.includes(label), level === 'launch_ready');
+  }
+}
+for (const category of ['Saree blouse', 'Multi-layer top', 'Long kurta shirt', 'Shirt dress']) {
+  assert.equal(feed.detectCatalogCategory({ category })?.supportLevel, 'unsupported');
+}
+assert.equal(plans.normalizeSelectedPlan('pro'), null);
+assert.equal(plans.normalizeSelectedPlan('api_metered'), null);
+assert.equal(plans.getPlanAccessContext({ planType: 'api_metered' }).active, false);
+assert.equal(base.razorpay.getRazorpayOffers().length, 0);
+for (const key of plans.PUBLIC_PLAN_KEYS) {
+  assert.equal(plans.getPlanName(key), actual[key].name);
+  assert.equal(plans.getPlanQuota(key), actual[key].quota);
+  assert.equal(plans.getPlanConfig(key).quality, actual.model.quality);
+  for (const currency of shared.currencies) {
+    assert.equal(plans.getMonthlyPriceMinor(key, currency), actual[key].monthlyAmountMinor[currency]);
+  }
+}
+console.log('PASS Public plans, retired tier, default access, excluded garments and category labels');
+
+const { getMerchantSetup } = web('./app/lib/merchant-onboarding');
+const readyShirt = [{ garmentId: 'photo', status: 'ready', cacheKey: 'prepared', confirmedProductId: 'shirt' }];
+const reviewed = {
+  selectedPlan: 'growth', quotaRemaining: 1, storeVerified: true,
+  approvedTryOnResultCount: 1, warningFreeTryOnCount: 1,
+  recentRenders: [{ status: 'complete', productId: 'shirt' }],
+};
+for (const planAccessActive of [undefined, false, true]) {
+  const setup = getMerchantSetup({ ...reviewed, planAccessActive }, readyShirt);
+  assert.equal(setup.hasAllowance, planAccessActive === true);
+  assert.equal(setup.canInstall, planAccessActive === true);
+}
+assert.equal(getMerchantSetup({ ...reviewed, planAccessActive: true, quotaRemaining: 0 }, readyShirt).canInstall, false);
+console.log('PASS A preference or leftover quota alone cannot unlock setup');
+
+const { trial, apiMetered } = actual;
+const terms = api('./src/legal/terms-metadata.json');
+assert.ok(read('apps/api/src/legal/terms-' + terms.version + '.json').includes(
+  trial.days + '-day trial has a separate one-time fee of ' + offer.trialPrice
+), 'Current legal terms disagree with trial pricing. Review and version the terms before release.');
+const docPath = 'docs/public-api-v1.md';
+const doc = read(docPath);
+const block = [
+  '<!-- product-catalog:start -->',
+  info.monthlyNames + ' require a recurring card mandate' + (offer.upiAvailable ? ' or, for eligible INR payments, UPI AutoPay. ' : '. ')
+    + 'The one-time trial invoice is ' + offer.trialPrice + ' for ' + trial.days + ' days. '
+    + 'The selected monthly plan renews after day ' + trial.days + ' unless canceled before renewal. '
+    + offer.trialAvailability + ' Eligible merchants can review the Razorpay Test Mode offer under **Subscription** in a configured billing sandbox.',
+  '',
+  '| Plan | Price | Included successful try-ons |',
+  '| --- | --- | ---: |',
+  '| ' + trial.name + ' | ' + offer.trialPrice + ' for ' + trial.days + ' days | ' + trial.quota + ' |',
+  ...info.monthlyPlans.map(plan => '| ' + plan.name + ' | ' + info.pricePair(plan.monthlyAmountMinor)
+    + ' per month | ' + plan.quota.toLocaleString('en-US') + ' |'),
+  '| ' + apiMetered.name + ' | ' + info.inr(apiMetered.unitAmountMinor)
+    + ' per successful REST try-on, billed monthly in INR | Metered, no subscription or base fee |',
+  '| ' + actual.enterprise.name + ' | Custom | By agreement |',
+  '',
+  info.garmentSummary + ' ' + info.garmentReview,
+  '<!-- product-catalog:end -->',
+].join('\n');
+const section = /<!-- product-catalog:start -->[\s\S]*?<!-- product-catalog:end -->/;
+assert.match(doc, section);
+if (process.argv[2] === '--write-docs') fs.writeFileSync(path.join(root, docPath), doc.replace(section, () => block));
+else assert.equal(doc.match(section)[0], block, 'Run npm run sync:product-docs and review the offer.');
+console.log('PASS Current terms and API guide agree with the customer offer');
+
+for (const invalidate of [
+  p => p.starter.quota = -1, p => p.growth.monthlyAmountMinor.INR = 0.2,
+  p => delete p.trial.amountMinor.USD, p => p.apiMetered.currency = 'USD', p => p.trial.paymentMethods.USD.push('upi'),
+  p => p.model.quality = 'hd', p => p.model.storefront = 'full', p => p.model.dresses.status = 'available',
+  p => p.model.tops.ready.saree = 'Silk saree', p => p.model.tops.beta.shirt = 'Hidden', p => p.trial.publicEnrollment = 'open',
+  p => p.extra = 'not public', p => p.apiMetered.unitAmountMinor = 0,
+]) {
+  const broken = structuredClone(actual);
+  invalidate(broken);
+  assert.throws(() => load(broken), /Invalid public product catalog/);
+}
+console.log('PASS Invalid amounts, unknown fields, unsupported releases and invalid model states fail closed');
+
+Object.assign(process.env, {
+  DRAPIXAI_ENABLE_LOWER_BODY: '1', DRAPIXAI_LOWER_BODY_ALLOWED_CATEGORIES: 'jeans,unknown',
+  DRAPIXAI_API_ENVIRONMENT: 'sandbox', DRAPIXAI_RAZORPAY_BILLING_ENABLED: '1',
+  DRAPIXAI_RAZORPAY_KEY_ID: 'rzp_test_Fixture', DRAPIXAI_RAZORPAY_TOTAL_COUNT: '12',
+  DRAPIXAI_RAZORPAY_PLAN_STARTER_INR: 'plan_Fixture',
+});
+const fixture = structuredClone(actual);
+Object.assign(fixture.starter, { name: 'Small Store', quota: 385, monthlyAmountMinor: { INR: 123450, USD: 1550 } });
+Object.assign(fixture.growth, { name: 'Large Store', quota: 1490 });
+Object.assign(fixture.trial, { days: 7, quota: 53, amountMinor: { INR: 275, USD: 350 } });
+fixture.trial.paymentMethods.INR = ['card'];
+fixture.apiMetered.unitAmountMinor = 625;
+fixture.model.bottoms.status = 'private_beta';
+fixture.model.tops.beta.polo = fixture.model.tops.ready.polo;
+delete fixture.model.tops.ready.polo;
+const changed = load(fixture);
+assert.equal(changed.shared.allowsPayment('USD', 'upi'), false);
+assert.equal(changed.shared.allowsPayment('INR', 'upi'), false);
+assert.doesNotMatch(changed.offer.trialTerms, /UPI/);
+assert.equal(changed.plans.getPlanQuota('starter'), 385);
+assert.equal(changed.plans.getPlanQuota('growth'), 1490);
+assert.equal(changed.plans.TRIAL_TRYONS, 53);
+assert.equal(changed.plans.TRIAL_DAYS, 7);
+assert.equal(changed.plans.getPlanName('starter'), 'Small Store');
+assert.deepEqual(changed.info.monthlyPlans.map(plan => plan.key), ['starter', 'growth']);
+assert.ok(changed.calculator.includes('/auth/register?plan=starter'));
+assert.equal(changed.plans.getMonthlyPriceMinor('starter', 'USD'), 1550);
+assert.equal(changed.razorpay.getRazorpayOffers()[0].monthlyAmountMinor, 123450);
+assert.equal(changed.shared.trialAmount('INR'), 275);
+assert.equal(changed.shared.trialAmount('USD'), 350);
+assert.equal(changed.razorpay.RAZORPAY_TRIAL_LINE, 'DrapixAI 7-day paid trial');
+assert.equal(changed.offer.trialPrice, '₹2.75 or US$3.50');
+assert.match(changed.offer.trialTerms, /Small Store and Large Store.*day 7/);
+assert.equal(changed.metered.meteredRate, 625);
+for (const value of ['Small Store', 'Large Store', 'value="385"', '₹1,234.50', '₹2,406.25']) {
+  assert.ok(changed.calculator.includes(value), 'Calculator missing ' + value);
+}
+assert.equal(changed.feed.detectCatalogCategory({ category: 'Polo' }).supportLevel, 'beta');
+assert.ok(!changed.info.readyTops.includes('Polo'));
+assert.equal(changed.feed.detectCatalogCategory({ category: 'Jeans' }).supportLevel, 'future_lower_beta');
+assert.equal(changed.feed.detectCatalogCategory({ category: 'Shorts' }), null);
+assert.deepEqual([...changed.access.LOWER_BODY_ALLOWED_CATEGORIES], ['jeans']);
+assert.equal(changed.info.uploadCategories('lower', ['jeans']).length, 2);
+process.env.DRAPIXAI_RAZORPAY_AMOUNT_STARTER_INR = '123451';
+assert.throws(() => changed.razorpay.getRazorpayOffers(), /CATALOG_PRICE_MISMATCH/);
+fixture.model.bottoms.status = 'development';
+const restricted = load(fixture);
+assert.equal(restricted.access.ENABLE_LOWER_BODY, false);
+assert.equal(restricted.feed.detectCatalogCategory({ category: 'Jeans' }), null);
+assert.equal(restricted.info.uploadCategories('lower', ['jeans']).length, 1);
+assert.match(restricted.info.garmentSummary, /Bottoms are in development/);
+assert.deepEqual(JSON.parse(fs.readFileSync(source, 'utf8')), actual);
+console.log('PASS In-memory price, quota, trial, plan name, calculator and access changes propagate together');
+
+async function checkTrialHistory() {
+  // Run under the modified seven-day catalog. This merchant accepted an older offer.
+  const { recordedTrial, getRazorpayEvidence } = api('./src/lib/razorpay-evidence');
+  const provider = api('./src/lib/razorpay');
+  assert.equal(provider.RAZORPAY_TRIAL_LINE, 'DrapixAI 7-day paid trial');
+  const paidAt = Math.floor(Date.now() / 1000) - 3600;
+  const attempt = {
+    id: 'checkout-fixture', userId: 23, plan: 'starter', currency: 'INR',
+    expiresAt: new Date(paidAt * 1000), recurringStartAt: new Date(paidAt * 1000 + 9 * 86400000),
+  };
+  const metadata = { plan: 'starter', currency: 'INR', trialAmountMinor: 155, trialDays: 9 };
+  const db = { securityAuditLog: { findFirst: async ({ where }) => {
+    assert.equal(where.actorUserId, 23);
+    assert.equal(where.targetId, attempt.id);
+    assert.equal(where.action, 'billing.razorpay.trial_consent');
+    return { metadata };
+  } } };
+  const consent = await recordedTrial(db, attempt);
+  assert.deepEqual(consent, { days: 9, fee: 155, upi: true });
+  const invoice = { id: 'invoice1', subscription_id: 'sub1', status: 'paid', currency: 'INR',
+    amount: 155, amount_paid: 155, paid_at: paidAt, payment_id: 'payment1',
+    line_items: [{ name: 'DrapixAI 9-day paid trial', amount: 155, quantity: 1 }] };
+  provider.fetchRazorpaySubscriptionInvoices = async () => [invoice];
+  provider.fetchRazorpayPayment = async () => ({ id: 'payment1', invoice_id: 'invoice1', captured: true,
+    status: 'captured', amount_refunded: 0, currency: 'INR', amount: invoice.amount, method: 'upi' });
+  const evidence = () => getRazorpayEvidence({ id: 'sub1' }, attempt, consent);
+  assert.equal((await evidence()).trial.invoiceId, invoice.id);
+  invoice.amount = invoice.amount_paid = invoice.line_items[0].amount = fixture.trial.amountMinor.INR;
+  assert.equal((await evidence()).trial, null);
+  metadata.trialDays = 7;
+  await assert.rejects(recordedTrial(db, attempt), /CONSENT_MISMATCH/);
+  db.securityAuditLog.findFirst = async () => null;
+  await assert.rejects(recordedTrial(db, attempt), /CONSENT_MISMATCH/);
+  console.log('PASS Old trial evidence retains agreed fee and duration, missing or mismatched consent is rejected');
+}
+
+checkTrialHistory().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

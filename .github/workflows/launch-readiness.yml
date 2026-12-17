@@ -83,6 +83,8 @@ jobs:
         run: npm --prefix apps/api ci
       - name: Install web dependencies
         run: npm --prefix apps/web ci
+      - name: Verify product information across the website and API
+        run: npm run test:product-catalog
       - name: Launch contract tests
         run: npm --prefix apps/api run test:launch
       - name: Verify the downloadable storefront installer

@@ -106,6 +106,13 @@ test('OAuth cannot issue a privileged key without local MFA', async () => {
   assert.equal(f.writes(), 0);
 });
 
+test('Google sync requires the shared server credential', async () => {
+  const f = routeFixture(null), res = response();
+  f.load('apps/api/src/routes/auth.ts');
+  await f.routes.get('post:/oauth/google').at(-1)({ headers: {}, body: {email:'merchant@example.test',issueNewKey:true} },res);
+  assert.equal(res.statusCode,401);
+});
+
 test('Verified merchant OAuth remains usable', async () => {
   const f = routeFixture({ id: 2, email: 'merchant@example.test', role: 'brand_admin', companyName: 'Fixture' });
   f.load('apps/api/src/routes/auth.ts');
@@ -173,14 +180,19 @@ test('Pre-acceptance admin exception is limited to GET verify and retains config
 test('Google callback rejects unverified email before syncing or issuing a key', async () => {
   let options; let calls = 0;
   const load = loader({ 'next-auth': (value) => { options = value; return () => {}; }, 'next-auth/providers/google': () => ({}) }, {
-    process: { env: { GOOGLE_CLIENT_ID: 'fixture', GOOGLE_CLIENT_SECRET: 'fixture' } },
+    process: { env: { GOOGLE_CLIENT_ID: 'fixture', GOOGLE_CLIENT_SECRET: 'fixture', NEXTAUTH_SECRET:'synthetic-secret', DRAPIXAI_AUTH_SYNC_TOKEN:'synthetic-sync' } },
     fetch: async () => { calls++; return { ok: true, json: async () => ({ apiKey: 'synthetic-key' }) }; },
   });
   load('apps/web/app/api/auth/[...nextauth]/route.ts');
-  const accepted = await options.callbacks.signIn({ user: { email: 'merchant@example.test' }, profile: { email: 'merchant@example.test', email_verified: false } });
-  assert.equal(accepted, false); assert.equal(calls, 0);
-  assert.equal(await options.callbacks.signIn({ user: { email: 'merchant@example.test' }, profile: { email: 'merchant@example.test', email_verified: true } }), true);
-  assert.equal(calls, 1);
+  assert.equal(options.providers.length, 1);
+  const attempt = (email, profile) => options.callbacks.signIn({ account:{provider:'google'}, user:{email}, profile });
+  assert.equal(await attempt('merchant@gmail.com',{email:'merchant@gmail.com',email_verified:false}), false);
+  assert.equal(await attempt('merchant@gmail.com',{email:'other@gmail.com',email_verified:true}), false);
+  assert.equal(await attempt('merchant@example.test',{email:'merchant@example.test',email_verified:true}), '/auth/login?google=email');
+  assert.equal(calls,0);
+  assert.equal(await attempt('merchant@example.test',{email:'merchant@example.test',email_verified:true,hd:'example.test'}), true);
+  assert.equal(await attempt('merchant@gmail.com',{email:'merchant@gmail.com',email_verified:true}), true);
+  assert.equal(calls,2);
 });
 
 test('Chunked proxy body is cancelled at the limit without a whole-body read', async () => {

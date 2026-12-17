@@ -480,15 +480,15 @@
     },
     {
       "id": "sdk-quality-parity",
-      "label": "Public SDK try-on matches approved Standard direct quality and latency targets"
+      "label": "SDK and direct API match approved quality and latency targets for each enabled category and mode"
     },
     {
       "id": "three-tenant-gpu",
-      "label": "Three concurrent tenant Standard try-ons meet quality, latency, VRAM headroom, and isolation thresholds"
+      "label": "Three stores meet quality, latency, isolation and VRAM limits with at least 398/400 technical completions and a separate 48-hour load test"
     },
     {
       "id": "quality-matrix",
-      "label": "Rights-cleared 50-case upper-body matrix meets the approved launch threshold"
+      "label": "Each enabled fine-tuned category and mode has at least 45/50 approved unseen previews and no unacceptable result shown"
     },
     {
       "id": "authorized-pentest",

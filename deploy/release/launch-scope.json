@@ -1,0 +1,15 @@
+{
+  "stage": "private-staging",
+  "markets": [],
+  "audiences": [],
+  "integrations": [],
+  "billing": [],
+  "fineTunedPackageSha256": {
+    "tops-standard": null,
+    "tops-hd": null,
+    "bottoms-standard": null,
+    "bottoms-hd": null,
+    "one-piece-standard": null,
+    "one-piece-hd": null
+  }
+}

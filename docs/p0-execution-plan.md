@@ -1,6 +1,21 @@
 # P0 execution plan: non-GPU first
 
-Updated 4 December 2026. The first release targets Standard upper-body try-on with stock FASHN v1.5. GPU and storefront qualification are pending.
+Updated 17 December 2026. See the [implementation audit](launch-progress.md) before scheduling work. Stock FASHN v1.5 is the private baseline. Only independently qualified fine-tuned combinations can enter the pilot. The [current checklist](public-launch-readiness-checklist.md) takes precedence over historical performance targets and work-package estimates below.
+
+## Merchant readiness while training runs
+
+Prioritize billing, merchant installation, account access, privacy and recovery while the training team owns the GPU. On 7 December the Windows disposable rehearsals passed 51 billing and customer-account checks, 44 merchant integration checks, nine account-terms checks and nine versioned media retention checks. The billing rehearsal now covers cancellation before the first payment notification. Production credentials, hosted checkout, a real Shopify installation, operator alerts and an off-site restore still require separate verification.
+
+## From the stock service to the fine-tuned release
+
+| When | Work | Evidence that closes it |
+| --- | --- | --- |
+| At candidate integration | Prepare a separate, server-selected model identity for the candidate in the Python loader, worker readiness and Node receipt validation. Keep immutable releases in separate cache namespaces. Bind queued jobs to their originating release. | Tests accept each approved release only on its own route and reject wrong weight bytes, stale catalog approvals, mismatched receipts and duplicate charges on retry. Stock remains selectable. |
+| In parallel on private staging | Verify the Ubuntu storage certificate renewal and access scope, restore a backup off-site, and exercise the merchant journey with test credentials. Cover verified store ownership, one approved SKU, storefront installation, consent, deletion, dashboard customer ID, and the paid trial through invoice and cancellation. | Redacted receipts for the three allowed storage prefixes and one denial, a successful restore, a merchant walkthrough, and an idempotent Razorpay test ledger. Track the remaining infrastructure, security and CI gates in the work packages below. |
+| Before reviewing the candidate | Lock 50 unseen pairs each for tops, bottoms and one-piece garments. Keep the same pairs for Standard and HD. Verify rights and the review rubric. | Named reviewers score the garment, wearer and background together. Include withheld and failed attempts in the denominator. Record how each model was configured. |
+| When the trainer hands off weights | Export inference weights from the selected checkpoint, record the stock parent, exact weight hash, code revision, preprocessing, sampler and finishing settings, and verify a fresh offline load. Train and serve under separate accounts. | The production-shaped worker returns the candidate identity on an ordinary request. Compare against stock on the locked panel. A claim of outperforming v1.6 requires a separately authorized, matched comparison against actual v1.6 results. |
+| Once the GPU is available | Exercise stock and candidate via the same private storefront and direct API. Run one approved case, one withheld case, a worker outage and four simultaneous merchant requests. Collect upload, queue, generation and delivery timings separately. | Version and SKU receipts match. Each accepted request counts once, withheld requests count zero, photos stay tenant-scoped, and all four outputs meet the existing capacity and quality criteria below. |
+| Before releasing to merchants | Rehearse rollback to a previously qualified fine-tuned release, including in-flight requests. If none qualifies, keep intake closed. Start with one approved pilot merchant's staff after owner review. | Record the exact pilot build, human quality decision, commercial rights for training inputs and derivative use, pilot sign-off and tested rollback. The public launch report later requires pilot exit evidence. |
 
 This plan separates executable work from release approval. Local tests, source
 checks and simulated failures do not certify a live deployment. The authoritative
@@ -165,14 +180,13 @@ until those prerequisites exist, rather than manufacturing placeholder passes.
    immutable local model artifacts, private networking, mTLS, read-only model
    mounts and transient shopper-image storage. Verify image digests, actual
    listeners, certificate rejection/acceptance and runtime readiness.
-2. Compare direct and SDK Standard output using identical approved inputs and
-   settings. Preserve one candidate, 22 steps, guidance 2.5, 768x1024 inference,
-   the approved mask/scoring/postprocessing, quality at least 0.95, no warnings,
-   and the approved 12-second warm end-to-end limit. Do not lower requirements
-   to accommodate a security upgrade.
-3. Run the rights-cleared 50-case matrix with manual realism review; then run
-   three simultaneous tenants and measure quality, latency, VRAM headroom,
-   fairness and absence of cross-tenant data leakage.
+2. Compare direct and SDK output using identical approved inputs and the exact
+   configuration of each candidate. Keep the automated quality floor and warning
+   checks. Benchmark delivery limits independently for Standard and HD.
+3. Run the six matched panels above with human review. Measure latency, actual
+   GPU overlap, VRAM headroom and tenant isolation. Before public launch, require
+   at least 398 technical completions in 100 bursts of four across three stores,
+   plus a separate continuous 48-hour run on the proposed release.
 4. Exercise queue saturation, GPU OOM, worker restart/loss, image-spool cleanup,
    dependency outages and emergency intake disable. Complete GPU alerts,
    independent test coverage and remediation retest. Run the controlled pilot,
@@ -181,7 +195,11 @@ until those prerequisites exist, rather than manufacturing placeholder passes.
 
 ## Gate-by-gate completion conditions
 
-### Four simultaneous Standard requests: additional acceptance requirement
+### Historical four-item Standard GPU experiment
+
+Use this historical protocol only when evaluating a four-item batch. The launch
+test above submits four requests together and permits queuing at the maximum
+safe measured capacity. The old 12-second target is a reference pending benchmarks.
 
 Added 2026-10-16 at the owner's request. The required target is four simultaneous
 try-on requests, with each output independently meeting the approved Standard

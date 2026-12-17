@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { readCatalogCursor, catalogPage } from '../lib/catalog-page';
 import assert from 'assert';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
@@ -218,7 +220,7 @@ const supportAssistant = read('apps/web/app/components/SupportAssistant.tsx');
 const globalStyles = read('apps/web/app/globals.css');
 const tailwindConfig = read('apps/web/tailwind.config.cjs');
 const notFoundPage = read('apps/web/app/not-found.tsx');
-const loadingPage = read('apps/web/app/loading.tsx');
+const loadingPage = read('apps/web/app/dashboard/loading.tsx');
 const errorPage = read('apps/web/app/error.tsx');
 const loginPage = read('apps/web/app/auth/login/page.tsx');
 const registerPage = read('apps/web/app/auth/register/page.tsx');
@@ -306,7 +308,7 @@ const apiStagingExample = read('deploy/env/api.staging.example');
 const webProductionExample = read('deploy/env/web.production.example');
 const nextConfig = read('apps/web/next.config.js');
 const webProxy = read('apps/web/proxy.ts');
-const homePage = read('apps/web/app/page.tsx');
+const homePage = read('apps/web/app/page.tsx') + read('apps/web/app/components/HomeNavigation.tsx');
 const privacyPage = read('apps/web/app/privacy/page.tsx');
 const proveLiveShell = read('deploy/scripts/prove-live-stack.sh');
 const proveLivePowerShell = read('deploy/scripts/prove-live-stack.ps1');
@@ -380,8 +382,8 @@ const gitignore = read('.gitignore');
 const gitattributes = read('.gitattributes');
 const setupBatch = read('Setup.bat');
 const initProductionEnv = read('deploy/scripts/init-production-env.ps1');
-assertIncludes(homePage, 'src="/hero-standard-tryon.png" alt="Man wearing a green shirt in an illustrative virtual try-on"', 'Homepage must identify the green shirt try-on as an illustration');
-assertIncludes(homePage, 'src="/hero-female-tryon-v2.png" alt="Woman wearing a teal blouse in an illustrative virtual try-on"', 'Homepage must identify the teal blouse try-on as an illustration');
+assertIncludes(homePage, 'src="/hero-standard-tryon.webp" alt="Man wearing a green shirt in an illustrative virtual try-on"', 'Homepage must identify the green shirt try-on as an illustration');
+assertIncludes(homePage, 'src="/hero-female-tryon-v2.webp" alt="Woman wearing a teal blouse in an illustrative virtual try-on"', 'Homepage must identify the teal blouse try-on as an illustration');
 assertNotIncludes(homePage, 'Reference quality score', 'An unsupported example score must not be presented as a measured result');
 assertNotIncludes(homePage, 'Hero-specific glow', 'Homepage must not replace product proof with a decorative glow');
 assertNotIncludes(globalStyles, '.glow-primary', 'Global styles must not retain the legacy cyan glow system');
@@ -400,7 +402,8 @@ for (const [source, label] of [
 assertIncludes(helpPage, 'break-words font-serif text-4xl', 'Help heading must fit narrow mobile viewports');
 assertIncludes(marketingNav, 'min-h-11 items-center', 'Marketing navigation links must expose 44px touch targets');
 assertIncludes(marketingFooter, 'min-h-10 items-center', 'Marketing footer links must expose usable touch targets');
-assertIncludes(supportAssistant, 'fixed bottom-4 right-4', 'Support launcher must be available on mobile');
+assertIncludes(supportAssistant, 'flex min-h-12 w-full items-center', 'Support launcher must remain a full-width mobile touch target');
+assertIncludes(supportAssistant, 'lg:fixed lg:bottom-6 lg:right-6', 'Support launcher should float only on desktop');
 assertIncludes(supportAssistant, 'fixed inset-x-3 bottom-3 top-3', 'Support panel must remain inside mobile viewports');
 assertIncludes(notFoundPage, 'This page is not part of the current DrapixAI workspace.', 'Website must ship a branded 404 state');
 assertIncludes(loadingPage, 'Preparing the next view', 'Website must ship a branded loading state');
@@ -431,7 +434,8 @@ for (const header of [
 }
 
 assertIncludes(stockReceipt, 'fashn-v15-stock-upper-v1-1024x1365', 'Upper-body artifacts have a model-specific version');
-assertIncludes(sdkRoute, 'const ENABLE_LOWER_BODY', 'SDK route must gate lower-body V1 behind a server flag');
+assertIncludes(sdkRoute, "from '../lib/garment-access'", 'SDK must enforce the deployment restrictions');
+assertIncludes(read('apps/api/src/lib/garment-access.ts'), "process.env.DRAPIXAI_ENABLE_LOWER_BODY === '1'", 'SDK route must gate lower-body V1 behind a server flag');
 assertIncludes(sdkRoute, 'stockSkuApproved(garment)', 'All storefront garments require current cache approval');
 assertIncludes(stockReceipt, 'lower-v1-1024x1365', 'Lower-body artifacts must use their own version');
 assertIncludes(sdkRoute, "error: 'LOWER_BODY_NOT_ENABLED'", 'SDK route must reject lower-body when the server flag is off');
@@ -886,14 +890,14 @@ assertIncludes(accountRoute, 'allowedProtocols: allowedVerificationProtocols', '
 assertNotIncludes(accountRoute, "allowedProtocols: ['https:', 'http:']", 'Store verification must not always permit insecure HTTP');
 assertIncludes(accountRoute, 'normalizeStoreSettingsError', 'Account store settings must normalize validation errors');
 assertIncludes(accountRoute, 'normalizeVerificationFailure', 'Store verification must normalize upstream fetch failures');
-assertIncludes(accountRoute, 'normalizeCatalogSyncFailure', 'Catalog sync must normalize feed failures');
+assertIncludes(read('apps/api/src/services/catalog-feed-worker.ts'), 'normalizeCatalogSyncFailure', 'Catalog sync must normalize feed failures');
 assertNotIncludes(accountRoute, "const message = error instanceof Error ? error.message : 'INVALID_STORE_SETTINGS';", 'Account store settings must not return raw exception messages');
 assertNotIncludes(accountRoute, "lastError = error instanceof Error ? error.message : 'Verification request failed.';", 'Store verification must not expose raw upstream error text');
-assertNotIncludes(accountRoute, "const message = error instanceof Error ? error.message : 'Feed sync failed.';", 'Catalog sync must not expose raw exception text');
+assertNotIncludes(read('apps/api/src/services/catalog-feed-worker.ts'), "const message = error instanceof Error ? error.message : 'Feed sync failed.';", 'Catalog sync must not expose raw exception text');
 assertNotIncludes(accountRoute, 'message: lastError', 'Store verification must not return upstream error text as a user message');
 assertIncludes(accountRoute, 'reason: lastError', 'Store verification may return normalized failure reason codes');
 assertIncludes(accountRoute, 'router.use(requireDashboardProxy);', 'Account routes must require the same-origin dashboard proxy token');
-assertNotIncludes(accountRoute, "fetch(feedUrl", 'Account feed sync must not fetch brand URLs directly');
+assertNotIncludes(read('apps/api/src/services/catalog-feed-worker.ts'), "fetch(feedUrl", 'Account feed sync must not fetch brand URLs directly');
 assertNotIncludes(accountRoute, "fetch(url, { redirect: 'follow' })", 'Store verification must not follow arbitrary redirects');
 assertIncludes(cacheRegenerationScript, 'readLocalUploadFile', 'Cache regeneration must guard local stored image reads');
 assertIncludes(cacheRegenerationScript, 'safeFetchBuffer', 'Cache regeneration must use guarded remote image fetches');
@@ -1095,7 +1099,7 @@ assertIncludes(settingsPage, 'getApiErrorMessage(payload,', 'Settings page must 
 const websiteFeedback = read('apps/web/app/lib/user-feedback.ts');
 assertIncludes(websiteFeedback, 'object.reason', 'Normalized account failure reasons must pass through the reviewed message map');
 assertIncludes(websiteFeedback, 'Object.hasOwn(messages, candidate)', 'Unknown account failure text must not pass through to the interface');
-assertIncludes(homePage, '/api/dashboard/proxy/analytics/summary', 'Homepage profile summary must use the same-origin dashboard proxy');
+assertIncludes(homePage, '/api/dashboard/proxy/analytics/identity', 'Homepage profile summary must use the same-origin dashboard proxy');
 assertIncludes(subscriptionPage, '/api/dashboard/proxy/analytics/summary', 'Subscription page must use the same-origin dashboard proxy');
 assertIncludes(sdkInstallPage, '/api/dashboard/proxy/analytics/summary', 'SDK install summary must use the same-origin dashboard proxy');
 assertIncludes(sdkInstallPage, '/api/dashboard/proxy/sdk/garments', 'SDK install garment readiness must use the same-origin dashboard proxy');
@@ -1112,7 +1116,7 @@ assertNotIncludes(dashboardPage, '`${PUBLIC_API_BASE_URL}/sdk/result', 'Dashboar
 assertIncludes(dashboardProxyRoute, "'result'", 'Dashboard proxy must allow authenticated result links');
 assertIncludes(dashboardSessionRoute, 'validateApiKey', 'Dashboard session route must validate direct API keys before setting cookies');
 assertIncludes(dashboardSessionRoute, 'SERVER_API_BASE_URL', 'Dashboard session route must use the server-only API base URL');
-assertIncludes(dashboardSessionRoute, '/analytics/summary', 'Dashboard session validation must call the backend before trusting a key');
+assertIncludes(dashboardSessionRoute, '/analytics/identity', 'Dashboard session validation must call the backend before trusting a key');
 assertIncludes(dashboardSessionRoute, 'DRAPIXAI_DASHBOARD_PROXY_TOKEN', 'Dashboard session validation must read the private proxy token');
 assertIncludes(dashboardSessionRoute, 'x-drapixai-dashboard-proxy-token', 'Dashboard session validation must forward the private proxy token');
 assertIncludes(dashboardSessionRoute, "process.env.NODE_ENV === 'production'", 'Dashboard session validation must fail closed in production when proxy token is missing');
@@ -1569,7 +1573,8 @@ assertNotIncludes(runpodFreshSetup, 'Env file: cat ', 'RunPod fresh setup troubl
 assertIncludes(read('deploy/runpod/README.md'), 'DRAPIXAI_LAUNCH_MIN_QUALITY_SCORE', 'RunPod README must document strict launch quality gates');
 assertIncludes(read('deploy/runpod/README.md'), 'DRAPIXAI_EXPECTED_GIT_REF', 'RunPod README must document optional exact commit pinning');
 
-assertIncludes(homePage, 'Garment-faithful virtual try-on for fashion storefronts', 'Homepage must state product-faithful storefront positioning');
+assertIncludes(homePage, 'For online fashion stores', 'Homepage must identify the storefront audience');
+assertIncludes(homePage, 'Compare the result with both original photos', 'Homepage must describe product fidelity review');
 assertIncludes(homePage, 'confirmed-product-id', 'Homepage SDK snippet must use confirmed product mapping');
 assertIncludes(homePage, "quality: 'standard'", 'Homepage SDK snippet must show Standard quality');
 assertNotIncludes(homePage, '10-12', 'Homepage must withhold quantified latency until launch measurements substantiate it');
@@ -1979,10 +1984,12 @@ assertIncludes(threeTenantPublicApiBenchmark, 'shopper_consent', 'Three-tenant c
 assertNotIncludes(threeTenantPublicApiBenchmark, '"token":', 'Three-tenant benchmark manifests must not embed tenant tokens');
 assertIncludes(publicApiSpec, "'x-drapixai-usage-billing'", 'OpenAPI must define successful-result billing semantics');
 assertIncludes(publicApiSpec, 'HTTP 422 quality-gate rejection', 'OpenAPI must state that quality rejections do not consume usage');
-assertIncludes(pricingPage, 'public-plan-catalog.json', 'Pricing must use the same plan data as billing and quota enforcement');
+assertIncludes(pricingPage, 'monthlyPlans.map', 'Pricing must use the same plan data as billing and quota enforcement');
 for (const plan of PUBLIC_PLAN_KEYS) {
-  const inr = (getMonthlyPriceMinor(plan, 'INR') / 100).toLocaleString('en-IN');
-  const usd = (getMonthlyPriceMinor(plan, 'USD') / 100).toLocaleString('en-US');
+  const formatMinor = (minor: number, locale: string) =>
+    (minor / 100).toLocaleString(locale, { minimumFractionDigits: minor % 100 ? 2 : 0 });
+  const inr = formatMinor(getMonthlyPriceMinor(plan, 'INR'), 'en-IN');
+  const usd = formatMinor(getMonthlyPriceMinor(plan, 'USD'), 'en-US');
   const quota = getPlanQuota(plan).toLocaleString('en-US');
   assertIncludes(publicApiDocs, `| ${getPlanName(plan)} | ₹${inr} or US$${usd} per month | ${quota} |`,
     `Public API docs must match the published ${plan} price and quota`);
@@ -2089,6 +2096,32 @@ assertIncludes(securityOperations, '## Backup and restore', 'Operations must doc
 assertIncludes(securityOperations, '## Customer deletion', 'Operations must document customer deletion');
 assertIncludes(launchWorkflow, 'gitleaks_8.30.1_linux_x64.tar.gz', 'CI must scan repository history for secrets');
 assertIncludes(launchWorkflow, '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb', 'The secret scanner download must be checksum pinned');
+
+// Equal timestamps are common after a bulk import. A cursor must retain the ID tie-breaker.
+const timestamp = new Date('2026-01-01T00:00:00Z');
+const pageRows = Array.from({ length: 51 }, (_, index) => ({ updatedAt: timestamp, id: 51 - index }));
+const firstPage = catalogPage(pageRows);
+assert.equal(firstPage.items.length, 50);
+assert.deepEqual(readCatalogCursor(firstPage.nextCursor), { OR: [
+  { updatedAt: { lt: timestamp } }, { updatedAt: timestamp, id: { lt: 2 } },
+] });
+assert.equal(catalogPage(pageRows.slice(50)).nextCursor, null);
+for (const bad of ['', '0:0', '1:2147483648', [], {}]) assert.equal(readCatalogCursor(bad), null);
+
+const publicBuild = require(path.join(repoRoot, 'apps/web/check-public-assets.cjs'));
+const publicFixture = fs.mkdtempSync(path.join(tmpdir(), 'drapix-public-check-'));
+try {
+  fs.mkdirSync(path.join(publicFixture, '.well-known'));
+  publicBuild.checkPublicAssets(publicFixture);
+  fs.writeFileSync(path.join(publicFixture, '.env'), 'synthetic fixture');
+  assert.throws(() => publicBuild.checkPublicAssets(publicFixture));
+  assert.throws(() => publicBuild.checkPublicEnvironment({ NEXT_PUBLIC_PROVIDER_API_KEY: 'fixture' }));
+  assert.throws(() => publicBuild.checkPublicEnvironment({ DEBUG: '*' }));
+  publicBuild.checkPublicEnvironment({ NEXT_PUBLIC_API_BASE_URL: 'https://api.example.invalid' });
+} finally {
+  fs.rmSync(publicFixture, { recursive: true, force: true });
+}
+console.log('PASS catalog cursor boundaries and production public-file, environment and debug checks');
 
 // Exercise the actual browser preference/tracking modules, including failure
 // cases; these controls must not rely only on source-string assertions.

@@ -4,8 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { prepareComposeEnvFiles } from "./lib/temporary-compose-env.mjs";
 import { npmInvocation } from "./lib/npm-invocation.mjs";
+import { validatePublicQuality } from "./lib/launch-quality.mjs";
 
-const usage = "Usage: node scripts/launch-gate-report.mjs [--scope=repository|all] [--evidence=path]";
+const usage = "Usage: node scripts/launch-gate-report.mjs [--scope=status|repository|all] [--evidence=path]";
 const cliArgs = process.argv.slice(2);
 if (cliArgs.length === 1 && ["--help", "-h"].includes(cliArgs[0])) {
   console.log(usage);
@@ -23,7 +24,7 @@ for (const arg of cliArgs) {
   options.set(name, value);
 }
 const requestedScope = options.get("--scope") ?? "all";
-const validScopes = new Set(["repository", "all"]);
+const validScopes = new Set(["status", "repository", "all"]);
 if (!validScopes.has(requestedScope)) {
   console.error(usage);
   process.exit(2);
@@ -76,7 +77,7 @@ const isStrictDescendant = (parent, candidate) => {
   return relative.length > 0 && !relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative);
 };
 
-const validateEvidenceArtifact = (reference, expectedSha256) => {
+const validateEvidenceArtifact = (reference, expectedSha256, checkQuality, commit) => {
   if (typeof reference !== "string" || !reference.trim()) {
     return { error: "evidence artifact path is missing" };
   }
@@ -101,9 +102,17 @@ const validateEvidenceArtifact = (reference, expectedSha256) => {
     return { error: "evidence artifact must be a file" };
   }
 
-  const sha256 = crypto.createHash("sha256").update(fs.readFileSync(artifactRealPath)).digest("hex");
+  const bytes = fs.readFileSync(artifactRealPath);
+  const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
   if (sha256 !== expectedSha256.trim().toLowerCase()) {
     return { error: "evidence artifact sha256 does not match" };
+  }
+  if (checkQuality) {
+    try {
+      validatePublicQuality(root, bytes, commit);
+    } catch {
+      return { error: "public scope or fine-tuned quality evidence is incomplete" };
+    }
   }
   return { evidence: path.relative(root, artifactRealPath), sha256 };
 };
@@ -124,7 +133,8 @@ function applyRecordedEvidence(gates, suppliedEvidence, commit) {
     const hasReviewer = typeof record.verifiedBy === "string" && record.verifiedBy.trim().length > 0;
     const latestAllowedTime = Date.now() + 5 * 60 * 1000;
     const validReviewTime = !Number.isNaN(verifiedAtMs) && verifiedAtMs <= latestAllowedTime;
-    const artifact = validateEvidenceArtifact(record.evidence, record.sha256);
+    const artifact = validateEvidenceArtifact(record.evidence, record.sha256,
+      gate.id === "quality-matrix" && record.status === "PASS", commit);
     if (!hasReviewer || !validReviewTime || artifact.error) {
       console.log(`PENDING ${gate.id} has incomplete evidence metadata${artifact.error ? `: ${artifact.error}` : ""}`);
       continue;
@@ -185,7 +195,8 @@ const runRepositoryGate = (gate) => {
   };
 };
 
-const git = (args) => spawnSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true });
+const readOnly = requestedScope === "status";
+const git = (args) => spawnSync("git", ["--no-optional-locks", ...args], { cwd: root, encoding: "utf8", windowsHide: true });
 const head = git(["rev-parse", "HEAD"]);
 const status = git(["status", "--porcelain"]);
 const commit = head.status === 0 ? head.stdout.trim() : "unknown";
@@ -195,13 +206,13 @@ const runId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.random
 console.log(`DrapixAI launch gates: ${requestedScope}`);
 console.log(`Commit: ${commit}${dirtyEntries ? ` (${dirtyEntries} uncommitted entries)` : ""}`);
 
-const repository = config.repository.map(runRepositoryGate);
-const releaseEvidence = requestedScope === "all"
+const repository = readOnly ? [] : config.repository.map(runRepositoryGate);
+const releaseEvidence = requestedScope !== "repository"
   ? config.releaseEvidence.map((gate) => ({ ...gate, status: "PENDING" }))
   : [];
 
 let suppliedEvidence = null;
-if (requestedScope === "all" && fs.existsSync(evidencePath)) {
+if (requestedScope !== "repository" && fs.existsSync(evidencePath)) {
   suppliedEvidence = JSON.parse(fs.readFileSync(evidencePath, "utf8"));
   if (suppliedEvidence.schemaVersion !== 1) {
     throw new Error(`Unsupported launch evidence schema in ${path.relative(root, evidencePath)}`);
@@ -209,7 +220,7 @@ if (requestedScope === "all" && fs.existsSync(evidencePath)) {
   applyRecordedEvidence(releaseEvidence, suppliedEvidence, commit);
 }
 
-if (requestedScope === "all") {
+if (requestedScope !== "repository") {
   const cleanGate = releaseEvidence.find((gate) => gate.id === "clean-release-commit");
   if (cleanGate && dirtyEntries === 0 && commit !== "unknown") {
     cleanGate.status = "PASS";
@@ -221,6 +232,14 @@ const counts = [...repository, ...releaseEvidence].reduce((summary, gate) => {
   summary[gate.status] = (summary[gate.status] ?? 0) + 1;
   return summary;
 }, { PASS: 0, FAIL: 0, PENDING: 0 });
+if (readOnly) {
+  // Never write a report or claim repository verification from recorded approvals.
+  console.log(`Repository checks skipped: ${config.repository.length}. Public launch NOT EVALUATED.`);
+  if (dirtyEntries !== 0) console.log("Working tree differs or could not be verified. Recorded evidence applies to committed files only.");
+  for (const gate of releaseEvidence) console.log(`${gate.status} ${gate.id}`);
+  console.log(`Release evidence: PASS=${counts.PASS} FAIL=${counts.FAIL} PENDING=${counts.PENDING}`);
+  process.exit(0);
+}
 const repositoryGatesPassed = repository.every((gate) => gate.status === "PASS");
 const readyForPublicLaunch = requestedScope === "all"
   ? counts.FAIL === 0 && counts.PENDING === 0

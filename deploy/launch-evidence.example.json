@@ -81,7 +81,7 @@
     },
     "quality-matrix": {
       "status": "PENDING",
-      "evidence": "runtime/launch-evidence/release-record/upper-body-50-summary.json",
+      "evidence": "runtime/launch-evidence/release-record/quality-matrix.json",
       "verifiedAt": "2026-01-01T00:00:00.000Z",
       "verifiedBy": "release-owner@example.com",
     "sha256": "REPLACE_WITH_ARTIFACT_SHA256"

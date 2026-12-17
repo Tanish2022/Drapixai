@@ -41,3 +41,21 @@ id = "generic-api-key"
   paths = ['''^(?:apps/api/src/scripts/(?:admin-mfa-tests|admin-session-database-tests)\.ts|scripts/test-security-boundaries\.cjs)$''']
   regexTarget = "secret"
   regexes = ['''^GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ$''']
+  [[rules.allowlists]]
+  description = "Web Crypto algorithm name in the bundled compatibility guide"
+  condition = "AND"
+  paths = ['''^\.agents/skills/modern-web-guidance/guides/security/client-side-encryption\.md$''']
+  regexTarget = "secret"
+  regexes = ['''^MLKEM768-X25519$''']
+  [[rules.allowlists]]
+  description = "Pinned public FASHN model revision in the quality test"
+  condition = "AND"
+  paths = ['''^apps/api/src/scripts/tryon-quality-tests\.ts$''']
+  regexTarget = "secret"
+  regexes = ['''^7720683168567eb5a2a4c67f15116c6e29c83ded$''']
+  [[rules.allowlists]]
+  description = "Expected staging profile name in the resource test"
+  condition = "AND"
+  paths = ['''^scripts/verify-container-resources\.mjs$''']
+  regexTarget = "secret"
+  regexes = ['''^private-stock-fashn-v15-upper-v1$''']

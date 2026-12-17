@@ -1,19 +1,15 @@
 # DrapixAI Public Launch Readiness Checklist
 
-Last updated 4 December 2026
+Last updated 17 December 2026
 
 For the current execution order and GPU dependencies, see the
 [non-GPU-first P0 plan](p0-execution-plan.md).
 
-For the selected stock FASHN VTON v1.5 configuration, use the
-[engine migration plan and post-switch checks](releases/fashn-v15-switch-plan.md)
-alongside this checklist. The new release needs its own evidence for every
-affected gate, starting with upper-body garments.
-
-This is the final go/no-go checklist for the first DrapixAI public release. The
-launch scope is **Standard upper-body virtual try-on only**. A checked
-implementation item means the control exists in the repository; it does not
-replace dated evidence from the exact release commit.
+Start with the [implementation audit](launch-progress.md) and run
+`npm run launch:status` to read existing evidence without launching tests or writing a report.
+Stock FASHN Standard tops remain a private reference. The [stock migration checks](releases/fashn-v15-switch-plan.md)
+still apply to that baseline. A checked item indicates implementation only.
+Public approval requires evidence from the exact clean release commit.
 
 ## Launch Decision
 
@@ -26,12 +22,10 @@ If any item above is incomplete, the decision is **NO-GO**.
 
 ## 1. Freeze The Public Product Scope
 
-- [x] The service is configured for stock FASHN VTON v1.5. Public traffic requires separate qualification.
-- [x] Standard is the only public quality mode.
-- [x] Public generation uses one candidate.
-- [x] SDK and REST API use the same try-on handler and quality path.
-- [ ] Keep lower-body and full-body routes disabled in production until their
-      separate matrices and manual reviews pass.
+- [x] The [scope record](../deploy/release/launch-scope.json) starts in private staging with no approved fine-tuned packages.
+- [ ] Identify the stage, markets, audiences, integrations, billing choices and immutable model package for every selected category and quality. Keep unapproved combinations disabled. Exclude saris and complex layered outfits.
+- [ ] Verify actual storefront, SDK, API, worker, cache and catalog routing against the record. Test denials for disabled combinations. The record itself grants no access.
+- [ ] Test store eligibility, guest access and verified guardian approval before accepting photos from minors.
 - [ ] Record the final supported garment list: shirts, T-shirts, polos,
       hoodies/sweatshirts, blouses/tops, short kurtis, and sleeveless tops.
 - [ ] Remove or revise every website claim that exceeds the verified launch
@@ -39,7 +33,7 @@ If any item above is incomplete, the decision is **NO-GO**.
 
 Evidence:
 
-- Release commit and production environment values
+- Release commit and redacted configuration summary without secret values
 - Screenshot or export of final public claims
 - Feature-flag verification showing future try-on modes disabled
 
@@ -99,22 +93,21 @@ concurrency, legal approval, pilot results, or an independent penetration test.
 
 ## 4. AI Quality And Target GPU
 
-- [ ] Run the rights-cleared 50-case upper-body matrix on the exact production
-      AI image and target GPU.
-- [ ] Every accepted case uses Standard, one candidate, and the approved
-      garment cache.
+- [ ] Compare the same 50 rights-cleared unseen pairs per family in Standard and HD on the target GPU. Tops, bottoms and one-piece garments give 300 attempts across six independent decisions.
+- [ ] Each enabled combination requires at least 45 approved results out of 50. Count withheld and failed attempts. One unacceptable result shown blocks that combination. Require human review of wearer, garment and background together.
+- [ ] Verify the fine-tuned package, selected quality and approved garment cache for each request. No automatic fallback to stock.
 - [ ] Every public matrix result meets the approved `0.95` quality threshold.
 - [ ] No public matrix result contains a warning.
 - [ ] Face, body, pose, hands, background, garment color, print/logo, texture,
       sleeve, collar, and hem preservation pass manual review.
-- [ ] Warm end-to-end shopper latency meets the advertised 10-12 second target.
-- [ ] SDK output matches direct Standard output for identical person, product,
+- [ ] Set separate delivery targets after benchmarking both modes. Prove each advertised target under load.
+- [ ] SDK output matches direct output in each enabled mode for identical person, product,
       cache, seed/settings, and generation environment.
 - [ ] Three simultaneous shopper requests are tested on the RTX PRO 6000 96 GB
       workstation without OOM, worker crash, quality regression, starvation,
       or hidden error.
-- [ ] If three requests cannot remain inside the approved user-experience
-      target, reduce concurrency and publish honest queue behavior.
+- [ ] Use the maximum safely measured parallelism. Prove at least 398 technical completions in 100 bursts of four requests across three stores. Count a failed original even if a retry succeeds. Measure actual GPU overlap separately.
+- [ ] Complete a separate 48-hour continuous load test with sandbox billing. Check thermal stability, memory, queue recovery, usage accounting and deletion.
 - [ ] Cold start, model reload, malformed input, GPU OOM, worker restart, and
       queue recovery behavior are tested.
 - [ ] Human reviewers approve the final catalog; automated score alone is not
@@ -122,7 +115,7 @@ concurrency, legal approval, pilot results, or an independent penetration test.
 
 Evidence:
 
-- `release-record/upper-body-50-summary.json`
+- [Quality evidence format](launch-progress.md#quality-evidence) in `release-record/quality-matrix.json`
 - Before/garment/after catalog
 - Direct-versus-SDK comparison
 - Three-user latency, VRAM, GPU utilization, and failure report
@@ -157,7 +150,9 @@ Evidence:
 
 - [x] Public pricing lists Starter and Growth allowances and custom Enterprise terms.
 - [x] SDK and REST API share the account quota.
-- [x] Only the first successful publishable result consumes a unit.
+- [ ] Replace render-time settlement with one charge on confirmed delivery. Exercise lost acknowledgements, replay and disconnection in both subscription and API billing.
+- [ ] Verify each paid subscription meets its own minimum gross margin at full quota and the largest eligible discount simultaneously. Require at least 40% for Enterprise including GPU rental.
+- [ ] Separate the 14-day free pilot (120 successful deliveries) from the 10-day public trial (50 Standard deliveries, ₹10 in India or US$1 equivalent elsewhere). Verify trial eligibility, explicit AutoPay consent, advance notice and cancellation in sandbox.
 - [x] Hosted Checkout and customer portal are implemented without DrapixAI
       receiving card data.
 - [x] Signed billing webhooks are raw-body verified, replay-safe, mode-separated,
@@ -238,9 +233,7 @@ npm --prefix apps/api run security:audit:verify
       processing, consent, and international subprocessors.
 - [ ] Confirm the public policy and SDK use the same retention periods.
 - [ ] Schedule the production retention purge and monitor every run.
-- [ ] Prove transient shopper image/result deletion after completion or failure,
-      including the 15-minute interrupted-job failsafe, URL clearing, failure retry,
-      and immutable audit evidence in staging.
+- [ ] Test encrypted temporary copies, browser session clearing, five-minute reconnect and 30-minute delivered preview expiry. Verify physical removal within 60 seconds of each deadline and alert both operators on the first failure. Check URL clearing, retries and audit records. The existing 15-minute interrupted-job failsafe alone cannot prove this.
 - [ ] Prove account deletion, Shopify uninstall/redact, and brand data export.
 - [ ] Publish whether shopper images are used for training. Default launch
       policy should be no training without separate explicit consent.
@@ -268,8 +261,8 @@ npm --prefix apps/api run tryon:purge-review-retention -- --confirm
 - [ ] Document deploy, rollback, emergency disable, GPU maintenance, and
       customer communication procedures.
 - [ ] Confirm support and privacy inboxes are monitored.
-- [ ] Define support hours, severity levels, first-response targets, and
-      escalation contacts.
+- [ ] Staff Monday–Saturday, 10 AM–7 PM IST. Verify two-business-day callback and three-business-day email response targets. Test 24/7 monitoring, escalation and reminders to the founder and designated technical lead.
+- [ ] Rehearse automatic rollback for verified critical deployment failures affecting security, functionality or performance. Preserve manual pauses and customer records.
 - [ ] Maintain spare storage, replacement parts, and a temporary rented-GPU
       fallback plan for workstation failure.
 
@@ -291,11 +284,13 @@ npm --prefix apps/api run tryon:purge-review-retention -- --confirm
 ## 12. Controlled Rollout
 
 - [ ] Complete internal testing on the exact production stack.
-- [ ] Launch with one friendly pilot brand and a small certified catalog.
+- [ ] Start with one store's staff after fine-tuned qualification. Allow invited shoppers only after staff approval.
 - [ ] Use a tenant feature flag and traffic cap.
 - [ ] Review quality, warnings, latency, queue time, failures, conversion
       events, privacy requests, and support tickets daily.
-- [ ] Expand to 3-5 pilot brands only after the first pilot remains stable.
+- [ ] Reach five successful pilots (two Shopify, two custom sites and one mobile app). Each requires at least 20 unique shoppers and 50 successful deliveries. Confirm all technical requirements and at least three willing to pay before paid invitations.
+- [ ] Reach 20 pilot brands, then observe a complete monthly cycle with at least ten paying brands at the start and 80% or more renewing. Do not replace churned brands in the denominator.
+- [ ] Open founder invitations only at public registration. Respect prior promises, store verification, waitlist priority, the shared 20-slot limit and 72-hour invitation expiry.
 - [ ] Keep a one-command or one-control emergency disable for try-on creation.
 - [ ] Keep the previous production image and database rollback evidence.
 - [ ] Announce general availability only after the pilot exit criteria pass.
@@ -316,7 +311,7 @@ The release record must contain, at minimum:
 - `release-record/secret-rotation.md`
 - `release-record/alert-delivery.md`
 - `release-record/sdk-quality-parity.json`
-- `release-record/upper-body-50-summary.json`
+- `release-record/quality-matrix.json`
 - `release-record/three-user-gpu-report.json`
 - `release-record/billing-e2e.md`
 - `release-record/pentest-final-report.pdf`
