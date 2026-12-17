@@ -44,7 +44,6 @@ export default function SubscriptionPage() {
 
     const bootstrap = async () => {
       try {
-        await requestJson('/api/dashboard/session', { cache: 'no-store' });
         const summary = await requestJson<UsageData>('/api/dashboard/proxy/analytics/summary', { cache: 'no-store' });
         if (typeof summary.planName !== 'string' || typeof summary.quotaRemaining !== 'number') throw new Error('INVALID_SUMMARY');
         if (active) setUsage(summary);
@@ -137,12 +136,13 @@ export default function SubscriptionPage() {
             <h1 className="font-serif text-4xl leading-tight">Manage rollout capacity and commercial access.</h1>
           </div>
           <div className="flex gap-3">
-            <Link href="/dashboard" className="inline-flex items-center justify-center border border-black/15 bg-white px-4 py-2 text-sm font-semibold text-[#172019] hover:bg-[#eef2ed]">
+            <Link prefetch={false} href="/dashboard" className="inline-flex items-center justify-center border border-black/15 bg-white px-4 py-2 text-sm font-semibold text-[#172019] hover:bg-[#eef2ed]">
               Open Dashboard
             </Link>
             <Link href="/pricing" className="inline-flex items-center justify-center bg-[#183f32] px-4 py-2 text-sm font-semibold text-white hover:bg-[#245a48]">
               View Pricing
             </Link>
+            <Link href="/pricing#calculator" className="inline-flex min-h-11 items-center px-4 text-sm font-semibold underline underline-offset-4">Estimate monthly costs</Link>
           </div>
         </div>
 
@@ -280,7 +280,7 @@ export default function SubscriptionPage() {
               </div>
             </div>
             <div className="flex flex-wrap gap-3 mt-6">
-              <Link href="/settings" className="inline-flex items-center gap-2 rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]">
+              <Link prefetch={false} href="/settings" className="inline-flex items-center gap-2 rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]">
                 Open Settings
               </Link>
               <Link href="/help" className="inline-flex items-center gap-2 rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]">

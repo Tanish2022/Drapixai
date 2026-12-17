@@ -1,10 +1,13 @@
 'use client';
 
+import { isPublicPlan } from '../../../api/src/lib/product-catalog';
+import { catalog, readyTops, topInstructions } from '../lib/product-info';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Check, RefreshCw, ShieldCheck } from 'lucide-react';
 import { signOut } from 'next-auth/react';
+import { readCatalogPages } from '@/app/lib/catalog-pages';
 import WorkspaceHeader from '@/app/components/WorkspaceHeader';
 import { getMerchantSetup, type SetupGarment, type SetupSummary } from '@/app/lib/merchant-onboarding';
 import FeedbackMessage from '@/app/components/FeedbackMessage';
@@ -27,7 +30,7 @@ export default function MerchantOnboarding() {
   const [loadError, setLoadError] = useState('');
   const [productId, setProductId] = useState('');
   const [productName, setProductName] = useState('');
-  const [category, setCategory] = useState('Shirt');
+  const [category, setCategory] = useState(readyTops[0]);
   const [file, setFile] = useState<File | null>(null);
   const [uploadId, setUploadId] = useState('');
   const [selectedGarment, setSelectedGarment] = useState('');
@@ -42,10 +45,11 @@ export default function MerchantOnboarding() {
   }, [router]);
 
   const refresh = useCallback(async () => {
+    setLoading(true);
     setLoadError('');
     try {
       const [usage, assets, catalog] = await Promise.all([
-        request('analytics/summary'), request('sdk/garments'), request('sdk/catalog'),
+        request('analytics/summary'), readCatalogPages<SetupGarment>('sdk/garments', request), readCatalogPages<Product>('sdk/catalog', request),
       ]);
       if (!usage || !Array.isArray(assets?.items) || !Array.isArray(catalog?.items)) throw new Error('Unable to load setup. Please try again.');
       setSummary(usage);
@@ -62,7 +66,13 @@ export default function MerchantOnboarding() {
 
   const addProduct = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy || !file) return;
+    if (busy || !file || !summary?.productPreparationEnabled) return;
+    const productForm = event.currentTarget;
+    if (!productId.trim() || !productName.trim() || file.size === 0 || file.size > 10 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setMessageTone('error');
+      setMessage('Enter a product name and SKU, then choose a JPEG, PNG or WebP up to 10 MiB.');
+      return;
+    }
     setBusy(true);
     setMessageTone('info');
     setMessage('Saving your product and checking its photo. This can take a little while.');
@@ -72,7 +82,7 @@ export default function MerchantOnboarding() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items: [{ productId: productId.trim(), productName: productName.trim(), category, garmentType: 'upper' }] }),
       });
-      if (!catalog?.items?.some((item: Product) => item.productId === productId.trim())) throw new Error('This setup accepts shirts, T-shirts, polos, blouses and tops. Choose the matching product type.');
+      if (!catalog?.items?.some((item: Product) => item.productId === productId.trim())) throw new Error(topInstructions);
       const form = new FormData();
       form.append('garment_id', uploadId);
       form.append('category', category);
@@ -80,6 +90,10 @@ export default function MerchantOnboarding() {
       form.append('garment_type', 'upper');
       form.append('cloth_image', file);
       const garment = await request('sdk/garments', { method: 'POST', body: form });
+      productForm.reset();
+      setFile(null);
+      setProductName('');
+      setProductId('');
       setSelectedGarment(garment.garmentId);
       setSelectedProduct(productId.trim());
       setMessageTone('success');
@@ -111,6 +125,8 @@ export default function MerchantOnboarding() {
   };
 
   const setup = summary ? getMerchantSetup(summary, garments) : null;
+  const preference = summary?.planType === 'none' && isPublicPlan(summary.selectedPlan)
+    ? catalog[summary.selectedPlan] : null;
   const prepared = garments.filter((item) => (item.garmentType || 'upper') === 'upper' && item.status === 'ready' && item.cacheKey && !item.confirmedProductId);
   const upperProducts = products.filter((item) => (item.garmentType || 'upper') === 'upper');
   const selected = garments.find((item) => item.garmentId === selectedGarment);
@@ -125,10 +141,10 @@ export default function MerchantOnboarding() {
       }} />
       <main className="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-14">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div><p className="text-xs font-bold uppercase tracking-widest text-[#31725b]">Let’s get you started</p>
+          <div className="min-w-0"><p className="text-xs font-bold uppercase tracking-widest text-[#31725b]">{summary?.companyName ? <span className="break-words">{summary.companyName}</span> : 'Let’s get you started'}</p>
             <h1 className="mt-3 font-serif text-4xl sm:text-5xl">Your first product, step by step.</h1>
-            <p className="mt-4 max-w-xl leading-7 text-[#5d6961]">Start small. Add one product, see a private try-on, then set up your store. You can leave and come back to your saved progress.</p></div>
-          <Link href="/dashboard" className="py-3 text-sm font-semibold underline underline-offset-4">Open full workspace</Link>
+            <p className="mt-4 max-w-xl leading-7 text-[#5d6961]">{preference ? <><strong>{preference.name}</strong> is your saved preference. No subscription or trial is active. </> : null}You can return to your saved progress. Nothing goes live automatically.</p></div>
+          <Link prefetch={false} href="/dashboard" className="py-3 text-sm font-semibold underline underline-offset-4">Open full workspace</Link>
         </div>
         <ol className="my-8 grid gap-3 sm:grid-cols-3" aria-label="Setup stages">
           {['Add one product', 'Preview your product', 'Connect your store'].map((label, index) => (
@@ -137,49 +153,62 @@ export default function MerchantOnboarding() {
             </li>
           ))}
         </ol>
-        {loading ? <p role="status">Loading your saved progress…</p> : null}
+        {loading ? <div role="status" className="border border-black/10 bg-white p-6">
+          <p>Loading your saved progress…</p>
+          <div aria-hidden="true" className="mt-5 grid gap-4 motion-safe:animate-pulse sm:grid-cols-2">
+            <div className="h-12 bg-[#eef2ed]" /><div className="h-12 bg-[#eef2ed]" />
+          </div>
+        </div> : null}
         {loadError ? <div role="alert" className="mb-6 border border-[#d6a29c] bg-[#fbefed] p-5"><p>{loadError}</p><button onClick={() => void refresh()} disabled={busy} className={`${secondary} mt-3`}>Try loading again</button></div> : null}
         <FeedbackMessage feedback={message ? { message, tone: messageTone } : null} />
         {setup && summary && !loadError ? <>
           {setup.stage === 0 ? <section className="border border-black/10 bg-white p-5 sm:p-8">
             <h2 className="font-serif text-3xl">Start with one shirt or top.</h2>
-            <div className="mt-4 border-l-2 border-[#31725b] bg-[#f4f6f2] p-4">
-              <h3 className="font-bold">Already on Shopify?</h3>
-              <p className="mt-1 text-sm leading-6 text-[#505d54]">Import eligible tops from your existing catalog and follow the setup for your store.</p>
-              <Link href="/sdk-install" className={`${secondary} mt-3`}>Open Shopify setup <ArrowRight className="h-4 w-4" /></Link>
-            </div>
+            <p className="mt-4 flex flex-wrap items-center gap-x-2 text-sm text-[#505d54]">
+              Already on Shopify?
+              <Link prefetch={false} href="/sdk-install" className="inline-flex min-h-11 items-center gap-2 font-semibold text-[#183f32] underline underline-offset-4">Open Shopify setup <ArrowRight className="h-4 w-4" /></Link>
+            </p>
             {prepared.length > 0 ? <form onSubmit={confirm} className="mt-6 space-y-4 border border-[#9bb6a8] bg-[#f4f6f2] p-5">
               <h3 className="text-lg font-bold">Confirm the right product and photo</h3>
               <label className="block text-sm font-semibold">Prepared photo<select required value={selectedGarment} onChange={(event) => setSelectedGarment(event.target.value)} className={field}><option value="">Choose a photo</option>{prepared.map((item) => <option key={item.garmentId} value={item.garmentId}>{item.productName || item.displayName || item.garmentId}</option>)}</select></label>
-              {selected && prepared.some((item) => item.garmentId === selected.garmentId) ? <img src={`/api/dashboard/proxy/sdk/garments/${encodeURIComponent(selected.garmentId)}/thumbnail`} alt="Selected garment to match with your product" className="h-40 w-40 border border-black/10 object-contain bg-white" /> : null}
+              {selected && prepared.some((item) => item.garmentId === selected.garmentId) ? <img loading="lazy" src={`/api/dashboard/proxy/sdk/garments/${encodeURIComponent(selected.garmentId)}/thumbnail`} alt="Selected garment to match with your product" className="h-40 w-40 border border-black/10 object-contain bg-white" /> : null}
               <label className="block text-sm font-semibold">Store product<select required value={selectedProduct} onChange={(event) => setSelectedProduct(event.target.value)} className={field}><option value="">Choose the matching product</option>{upperProducts.map((item) => <option key={item.productId} value={item.productId}>{item.productName || item.productId} ({item.productId})</option>)}</select></label>
-              <p className="text-sm leading-6 text-[#5d6961]">Check that this photo belongs to this store product. Confirming enables a private preview; it does not publish anything.</p>
+              <p className="text-sm leading-6 text-[#5d6961]">Check the style and color against your product listing before confirming.</p>
               <button disabled={busy || !canConfirm} className={primary}>{busy ? 'Saving…' : 'Confirm product and photo'} <ArrowRight className="h-4 w-4" /></button>
             </form> : null}
-            <form onSubmit={addProduct} className="mt-6 grid gap-5 sm:grid-cols-2">
-              <div className="sm:col-span-2"><h3 className="text-lg font-bold">Add a product manually</h3><p className="mt-1 text-sm leading-6 text-[#505d54]">Use a clear photo of the garment alone on a plain background.</p></div>
+            {!summary.productPreparationEnabled ? (
+              <div className="mt-5 border-l-4 border-[#31725b] bg-[#f4f6f2] p-5 text-sm leading-6">
+                <h3 className="text-lg font-bold">Photo preparation is paused.</h3>
+                <p className="mt-2 max-w-2xl">Have your product name, store ID or SKU and a clear photo of the top ready. Use a plain background and a JPEG, PNG or WebP file up to 10 MiB.</p>
+                <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+                  <button type="button" disabled={busy || loading} onClick={() => void refresh()} className={secondary}>Check availability</button>
+                  <a href="/demo#examples" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">See a saved try-on</a>
+                </div>
+              </div>
+            ) : <form onSubmit={addProduct} className="mt-6 grid gap-5 sm:grid-cols-2">
+              <div className="sm:col-span-2"><h3 className="text-lg font-bold">Add a product manually</h3><p className="mt-1 text-sm leading-6 text-[#505d54]">Show the entire top on a plain background, without a model or mannequin. Use JPEG, PNG or WebP up to 10 MiB.</p></div>
               <label className="block text-sm font-semibold">Product name<input required maxLength={200} value={productName} onChange={(event) => setProductName(event.target.value)} placeholder="Blue Oxford shirt" className={field} /></label>
               <label className="block text-sm font-semibold">Product ID or SKU<input required maxLength={200} value={productId} onChange={(event) => setProductId(event.target.value)} placeholder="e.g. shirt-001" className={field} /><span className="mt-2 block text-xs font-normal leading-5 text-[#5d6961]">Copy the ID used by your store so we can connect the right product later.</span></label>
-              <label className="block text-sm font-semibold">Product type<select value={category} onChange={(event) => setCategory(event.target.value)} className={field}>{['Shirt', 'T-Shirt', 'Polo', 'Blouse', 'Top'].map((item) => <option key={item}>{item}</option>)}</select></label>
+              <label className="block text-sm font-semibold">Product type<select value={category} onChange={(event) => setCategory(event.target.value)} className={field}>{readyTops.map((item) => <option key={item}>{item}</option>)}</select></label>
               <label className="block text-sm font-semibold">Garment photo<input type="file" required accept="image/jpeg,image/png,image/webp" onChange={(event) => { setFile(event.target.files?.[0] || null); setUploadId(`setup-${crypto.randomUUID()}`); }} className={`${field} text-xs`} /></label>
-              <div className="sm:col-span-2"><button disabled={busy || !file} className={primary}>{busy ? 'Checking photo…' : 'Add product and check photo'} <ArrowRight className="h-4 w-4" /></button><p className="mt-3 text-xs leading-5 text-[#5d6961]">Your photo goes through the same preparation and quality checks as every other product. Nothing goes live automatically.</p></div>
-            </form>
-            {garments.length > 0 ? <div className="mt-6 border-t border-black/10 pt-5"><p className="text-sm text-[#5d6961]">{garments.length} saved photo(s). If preparation is pending or a photo needs attention, check its status in product management.</p><div className="mt-3 flex flex-wrap gap-3"><button disabled={busy} onClick={() => void refresh()} className={secondary}><RefreshCw className="h-4 w-4" />Refresh progress</button><Link href="/dashboard#garment-onboarding" className={secondary}>Manage saved products</Link></div></div> : null}
+              <div className="sm:col-span-2"><button disabled={busy || !file} className={primary}>{busy ? 'Checking photo…' : 'Add product and check photo'} <ArrowRight className="h-4 w-4" /></button><p className="mt-3 text-xs leading-5 text-[#5d6961]">Next, check that the photo matches your store listing and confirm the pair.</p></div>
+            </form>}
+            {garments.length > 0 ? <div className="mt-6 border-t border-black/10 pt-5"><p className="text-sm text-[#5d6961]">{garments.length} saved photo(s). If preparation is pending or a photo needs attention, check its status in product management.</p><div className="mt-3 flex flex-wrap gap-3"><button disabled={busy} onClick={() => void refresh()} className={secondary}><RefreshCw className="h-4 w-4" />Refresh progress</button><Link prefetch={false} href="/dashboard#garment-onboarding" className={secondary}>Manage saved products</Link></div></div> : null}
           </section> : setup.stage === 1 ? <section className="border border-black/10 bg-white p-5 sm:p-8">
             <p className="text-xs font-bold uppercase text-[#31725b]">Product ready for a private test</p><h2 className="mt-3 font-serif text-3xl">See how your product looks.</h2>
-            <p className="mt-4 leading-7 text-[#5d6961]">Open the preview and use a photo you have permission to upload. Review the garment detail, person’s identity and overall realism before any store installation.</p>
+            <p className="mt-4 leading-7 text-[#5d6961]">Use a photo you have permission to upload. Check the garment, face and hands against the originals.</p>
             <p className="mt-4 text-sm font-semibold">{setup.ready[0].confirmedProductName || setup.ready[0].confirmedProductId}</p>
-            {summary.quotaRemaining > 0 ? <Link href="/dashboard#plugin-demo" className={`${primary} mt-6`}>Open private try-on <ArrowRight className="h-4 w-4" /></Link> : <Link href="/subscription" className={`${primary} mt-6`}>Review your try-on allowance</Link>}
-            <p className="mt-4 text-sm text-[#5d6961]">A preview uses one try-on from your plan and requires the generation service to be available.</p><button onClick={() => void refresh()} className={`${secondary} mt-5`}><RefreshCw className="h-4 w-4" />I’ve tested it — refresh progress</button>
+            {summary.productPreparationEnabled && setup.hasAllowance ? <Link prefetch={false} href="/dashboard#plugin-demo" className={`${primary} mt-6`}>Open private try-on <ArrowRight className="h-4 w-4" /></Link> : !setup.hasAllowance ? <Link prefetch={false} href="/subscription" className={`${primary} mt-6`}>Review your try-on allowance</Link> : <p className="mt-4">Private try-ons are paused. Your product is saved.</p>}
+            <p className="mt-4 text-sm text-[#5d6961]">{setup.hasAllowance ? 'A successful preview uses one try-on from your plan.' : 'You need an active plan with an available try-on to preview this product.'}</p><button onClick={() => void refresh()} className={`${secondary} mt-5`}><RefreshCw className="h-4 w-4" />Refresh progress</button>
           </section> : <section className="border border-black/10 bg-white p-5 sm:p-8">
             <h2 className="font-serif text-3xl">Bring try-on to your store.</h2><p className="mt-4 leading-7 text-[#5d6961]">Your private preview has completed. Finish store verification and result review before installing for shoppers.</p>
             <ul className="mt-6 space-y-3 text-sm">{[
               { label: 'Store ownership verified', done: Boolean(summary.storeVerified) },
               { label: 'Approved results and warning-free examples recorded', done: setup.reviewed },
-              { label: 'Try-ons available in your plan', done: summary.quotaRemaining > 0 },
+              { label: 'Try-ons available in your plan', done: setup.hasAllowance },
             ].map((item) => <li key={item.label} className="flex items-center gap-3"><span className={`border px-2 py-1 text-xs ${item.done ? 'border-[#9bb6a8] bg-[#eaf0e9]' : 'border-black/15'}`}>{item.done ? 'Done' : 'Pending'}</span>{item.label}</li>)}</ul>
-            {!summary.storeVerified ? <Link href="/settings#store-basics" className={`${primary} mt-6`}>Verify my store <ArrowRight className="h-4 w-4" /></Link> : summary.quotaRemaining <= 0 ? <Link href="/subscription" className={`${primary} mt-6`}>Review your allowance</Link> : setup.canInstall ? <Link href="/sdk-install" className={`${primary} mt-6`}>Set up store installation <ArrowRight className="h-4 w-4" /></Link> : <div className="mt-6 border border-[#9bb6a8] bg-[#eaf0e9] p-4 text-sm leading-6">Result review is still pending. The DrapixAI team must record approval before you proceed. <Link href="/help" className="font-bold underline">Get help with review</Link></div>}
-            <p className="mt-4 text-xs leading-5 text-[#5d6961]">Store installation is a separate step. Setup progress does not certify public-launch readiness.</p><button onClick={() => void refresh()} className={`${secondary} mt-5`}><RefreshCw className="h-4 w-4" />Refresh progress</button>
+            {!summary.storeVerified ? <Link prefetch={false} href="/settings#store-basics" className={`${primary} mt-6`}>Verify my store <ArrowRight className="h-4 w-4" /></Link> : !setup.hasAllowance ? <Link prefetch={false} href="/subscription" className={`${primary} mt-6`}>Review your allowance</Link> : setup.canInstall ? <Link prefetch={false} href="/sdk-install" className={`${primary} mt-6`}>Set up store installation <ArrowRight className="h-4 w-4" /></Link> : <div className="mt-6 border border-[#9bb6a8] bg-[#eaf0e9] p-4 text-sm leading-6">Result review is still pending. The DrapixAI team must record approval before you proceed. <Link href="/help" className="font-bold underline">Get help with review</Link></div>}
+            <p className="mt-4 text-xs leading-5 text-[#5d6961]">You choose when to enable try-on in your store.</p><button onClick={() => void refresh()} className={`${secondary} mt-5`}><RefreshCw className="h-4 w-4" />Refresh progress</button>
           </section>}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-4 text-sm text-[#5d6961]"><p className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 shrink-0" />Private preview first. Publish after review.</p><Link href="/help" className="font-semibold underline underline-offset-4">Need a hand? Get setup help</Link></div>
         </> : null}

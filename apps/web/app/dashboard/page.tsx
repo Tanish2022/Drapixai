@@ -1,19 +1,24 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { bottomsBeta, uploadCategories, readyTops } from '../lib/product-info';
+import CatalogProductSelect from './CatalogProductSelect';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { signOut } from 'next-auth/react';
-import { ArrowRight, CheckCircle2, Copy, ExternalLink, KeyRound, Sparkles, Store, UploadCloud, Wand2 } from 'lucide-react';
+import { ArrowRight, CheckCircle2, ExternalLink, Sparkles, Store, UploadCloud, Wand2 } from 'lucide-react';
 import { PUBLIC_API_BASE_URL, getSdkScriptUrl } from '@/app/lib/public-env';
 import { useThemePreference } from '@/app/lib/theme-client';
+import Loading from './loading';
+import { readCatalogPages } from '@/app/lib/catalog-pages';
 import WorkspaceHeader from '@/app/components/WorkspaceHeader';
 import CustomerId from '@/app/components/CustomerId';
 import { useWorkspaceAnchor } from '@/app/lib/use-workspace-anchor';
 import FeedbackMessage, { LoadFailure, useFeedback } from '@/app/components/FeedbackMessage';
-import { getApiErrorMessage, requestJson, userError, WebsiteError, timedFetch as fetch, copyText } from '@/app/lib/user-feedback';
+import { getApiErrorMessage, requestJson, userError, WebsiteError, timedFetch as fetch } from '@/app/lib/user-feedback';
 
 interface UsageData {
+  enabledBottoms?: string[];
   customerId?: string | null;
   email?: string | null;
   companyName?: string | null;
@@ -136,34 +141,21 @@ const humanizeGarmentId = (value: string) =>
     .trim()
     .replace(/\b\w/g, (char) => char.toUpperCase());
 
-const garmentCategoryOptions = [
-  { value: '', label: 'Auto-detect from file name' },
-  { value: 'Shirt', label: 'Shirt' },
-  { value: 'T-Shirt', label: 'T-Shirt' },
-  { value: 'Polo', label: 'Polo' },
-  { value: 'Blouse', label: 'Blouse' },
-  { value: 'Top', label: 'Top' },
-  { value: 'Short Kurti', label: 'Short Kurti (beta)' },
-  { value: 'Hoodie', label: 'Hoodie (beta)' },
-  { value: 'Sweatshirt', label: 'Sweatshirt (beta)' },
-  { value: 'Jeans', label: 'Jeans (lower-body V1)' },
-  { value: 'Pants', label: 'Pants (lower-body V1)' },
-  { value: 'Trousers', label: 'Trousers (lower-body V1)' },
-  { value: 'Shorts', label: 'Shorts (lower-body V1)' },
-  { value: 'Skirt', label: 'Skirt (lower-body V1)' },
-  { value: 'Leggings', label: 'Leggings (lower-body V1)' },
-  { value: 'Joggers', label: 'Joggers (lower-body V1)' },
-];
 
 export default function Dashboard() {
   const themePreference = useThemePreference();
   const [usage, setUsage] = useState<UsageData | null>(null);
   const [apiKey, setApiKey] = useState('');
-  const [storefrontApiKey, setStorefrontApiKey] = useState('');
   const [storefrontKeyExists, setStorefrontKeyExists] = useState(false);
   const [garments, setGarments] = useState<GarmentItem[]>([]);
   const [catalogProducts, setCatalogProducts] = useState<CatalogProductItem[]>([]);
-  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const [garmentCursor, setGarmentCursor] = useState<string | null>(null);
+  const [catalogCursor, setCatalogCursor] = useState<string | null>(null);
+  const [garmentPage, setGarmentPage] = useState(0);
+  const [paging, setPaging] = useState(false);
+  const garmentRequest = useRef(0);
+  const catalogRequest = useRef(0);
+  const [otherPreview, setOtherPreview] = useState('');
   const [garmentUploadId, setGarmentUploadId] = useState('');
   const [garmentUploadCategory, setGarmentUploadCategory] = useState('');
   const [garmentUploadType, setGarmentUploadType] = useState<'upper' | 'lower'>('upper');
@@ -185,8 +177,8 @@ export default function Dashboard() {
   const router = useRouter();
   useWorkspaceAnchor(Boolean(usage));
   const previewProductId = useMemo(
-    () => garments.find((garment) => (garment.garmentType || 'upper') === 'upper' && garment.status === 'ready' && garment.cacheKey && garment.confirmedProductId)?.confirmedProductId || '',
-    [garments]
+    () => garments.find((garment) => (garment.garmentType || 'upper') === 'upper' && garment.status === 'ready' && garment.cacheKey && garment.confirmedProductId)?.confirmedProductId || otherPreview,
+    [garments, otherPreview]
   );
 
   const pageClass = themePreference === 'light' ? 'min-h-screen bg-[#f4f6f2] text-[#172019]' : 'min-h-screen bg-[#0f1511] text-[#edf2ed]';
@@ -219,16 +211,44 @@ export default function Dashboard() {
       ? 'border border-black/15 bg-white px-4 py-2 text-[#172019] transition-colors hover:bg-[#eef2ed]'
       : 'border border-white/10 bg-[#1b251e] px-4 py-2 transition-colors hover:bg-[#253229]';
 
-  const refreshGarments = async () => {
-    const data = await requestJson(dashboardApiPath('sdk/garments'));
+  const refreshGarments = async (cursor?: string) => {
+    const generation = ++garmentRequest.current;
+    const path = dashboardApiPath('sdk/garments') + (cursor ? '?cursor=' + encodeURIComponent(cursor) : '');
+    const data = await requestJson(path);
     if (!Array.isArray(data.items)) throw new Error('INVALID_GARMENTS_RESPONSE');
-    setGarments(data.items);
+    if (generation !== garmentRequest.current) return false;
+    setGarments(current => {
+      if (!cursor) return data.items;
+      const loaded = new Set(current.map(item => item.garmentId));
+      return [...current, ...data.items.filter((item: GarmentItem) => !loaded.has(item.garmentId))];
+    });
+    setGarmentCursor(data.nextCursor || null);
+    if (!cursor) setGarmentPage(0);
+    return true;
   };
 
-  const refreshCatalog = async () => {
-    const data = await requestJson(dashboardApiPath('sdk/catalog'));
+  const refreshCatalog = async (cursor?: string) => {
+    const generation = ++catalogRequest.current;
+    const path = dashboardApiPath('sdk/catalog') + (cursor ? '?cursor=' + encodeURIComponent(cursor) : '');
+    const data = await requestJson(path);
     if (!Array.isArray(data.items)) throw new Error('INVALID_CATALOG_RESPONSE');
-    setCatalogProducts(data.items);
+    if (generation !== catalogRequest.current) return;
+    setCatalogProducts(current => {
+      if (!cursor) return data.items;
+      const loaded = new Set(current.map(item => item.productId));
+      return [...current, ...data.items.filter((item: CatalogProductItem) => !loaded.has(item.productId))];
+    });
+    setCatalogCursor(data.nextCursor || null);
+  };
+
+  const nextGarments = async () => {
+    setPaging(true);
+    try {
+      if ((garmentPage + 2) * 6 > garments.length && garmentCursor && !await refreshGarments(garmentCursor)) return;
+      setGarmentPage(page => page + 1);
+    } catch (error) {
+      setToast(userError(error, 'Could not load more garments.'), 'error');
+    } finally { setPaging(false); }
   };
 
   const refreshUsage = async () => {
@@ -246,82 +266,36 @@ export default function Dashboard() {
 
   useEffect(() => {
     let active = true;
-
-    const bootstrapDashboard = async () => {
-      if (apiKey) {
-        if (active) {
-          setIsBootstrapping(false);
+    // The page proxy already checked terms. Every dashboard request validates
+    // its own session, so start the reads without a separate cookie round trip.
+    const summary = refreshUsage().then(() => {
+      if (active) setApiKey('dashboard-session');
+    }).finally(() => { if (active) setIsBootstrapping(false); });
+    Promise.all([summary, refreshGarments(), refreshCatalog(), refreshStorefrontKeyStatus()])
+      .catch(async (error: Error) => {
+        if (!active) return;
+        if (error instanceof WebsiteError && error.status === 401) {
+          await fetch('/api/dashboard/session', { method: 'DELETE' }).catch(() => undefined);
+          if (active) router.replace('/auth/login?next=/dashboard');
+          return;
         }
-        return;
-      }
-
-      try {
-        const sessionResponse = await fetch('/api/dashboard/session', {
-          cache: 'no-store'
-    });
-
-        if (sessionResponse.ok) {
-          const data = (await sessionResponse.json().catch(() => null)) as { ok?: boolean } | null;
-          if (active && data?.ok) {
-            setApiKey('dashboard-session');
-            setIsBootstrapping(false);
-            return;
-          }
-        }
-        if (sessionResponse.status !== 401) throw new WebsiteError(getApiErrorMessage(null, 'Workspace access is temporarily unavailable.', sessionResponse.status));
-      } catch (error) {
-        if (active) { setLoadError(userError(error, 'We could not load your workspace. Please try again.')); setIsBootstrapping(false); }
-        return;
-      }
-
-      if (active) {
-        setIsBootstrapping(false);
-        router.replace('/auth/login?next=/dashboard');
-      }
-    };
-
-    bootstrapDashboard();
-    return () => {
-      active = false;
-    };
-  }, [apiKey, router]);
+        setLoadError(userError(error, 'We could not load workspace data. Please try again.'));
+      });
+    return () => { active = false; };
+  }, [router]);
 
   useEffect(() => {
-    if (!apiKey) return;
-
-    Promise.all([refreshUsage(), refreshGarments(), refreshCatalog(), refreshStorefrontKeyStatus()]).catch(async (error: Error) => {
-      if (error instanceof WebsiteError && error.status === 401) {
-        setApiKey('');
-        await fetch('/api/dashboard/session', { method: 'DELETE' }).catch(() => undefined);
-        router.replace('/auth/login?next=/dashboard');
-        return;
-      }
-      setLoadError(userError(error, 'We could not load workspace data. Please try again.'));
-    });
-  }, [apiKey, router]);
-
-  useEffect(() => {
-    if (!apiKey || garments.length === 0) return;
-    let active = true;
-    const load = async () => {
-      const next: Record<string, string> = {};
-      for (const g of garments.slice(0, 6)) {
-        try {
-          const res = await fetch(dashboardApiPath(`sdk/garments/${encodeURIComponent(g.garmentId)}/thumbnail`));
-          if (!res.ok) continue;
-          const blob = await res.blob();
-          next[g.garmentId] = URL.createObjectURL(blob);
-        } catch {
-          // ignore
-        }
-      }
-      if (active) setThumbs(next);
-    };
-    load();
-    return () => {
-      active = false;
-    };
-  }, [apiKey, garments]);
+    const controller = new AbortController();
+    setOtherPreview('');
+    const eligible = (g: GarmentItem) => (g.garmentType || 'upper') === 'upper' && g.status === 'ready' && !!g.cacheKey && !!g.confirmedProductId;
+    if (usage?.confirmedMatchCount && garmentCursor && !garments.some(eligible)) {
+      const path = dashboardApiPath('sdk/garments');
+      void readCatalogPages<GarmentItem>(path, url => requestJson(url, { signal: controller.signal }), eligible)
+        .then(({items}) => { if (!controller.signal.aborted) setOtherPreview(items.find(eligible)?.confirmedProductId || ''); })
+        .catch(() => {});
+    }
+    return () => controller.abort();
+  }, [usage?.confirmedMatchCount, garments, garmentCursor]);
 
   useEffect(() => {
     setSelectedProducts((current) => {
@@ -421,22 +395,23 @@ export default function Dashboard() {
         return;
       }
 
-      const res = await fetch(dashboardApiPath('sdk/catalog/sync'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ items })
-    });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setCatalogSyncStatus(getApiErrorMessage(data, 'Catalog sync did not finish. Check the latest product status before retrying.', res.status));
-        setToast(getApiErrorMessage(data, 'Catalog sync did not finish. Check the product status before retrying.', res.status), 'error');
-        return;
+      let syncedCount = 0;
+      let skippedCount = 0;
+      for (let start = 0; start < items.length; start += 100) {
+        const res = await fetch(dashboardApiPath('sdk/catalog/sync'), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items: items.slice(start, start + 100) }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const message = getApiErrorMessage(data, 'Check the latest product status before retrying.', res.status);
+          setCatalogSyncStatus(`${syncedCount} products confirmed before the current batch. ${message}`);
+          setToast(message, 'error');
+          return;
+        }
+        syncedCount += data.items.length;
+        skippedCount += data.skipped.length;
       }
-
-      const syncedCount = Array.isArray(data?.items) ? data.items.length : 0;
-      const skippedCount = Array.isArray(data?.skipped) ? data.skipped.length : 0;
       setCatalogSyncStatus(`Synced ${syncedCount} products.${skippedCount ? ` Rows skipped: ${skippedCount}.` : ''}`);
       setToast(`Catalog discovery complete. ${syncedCount} products are now available for matching.`);
       setCatalogCsvFile(null);
@@ -558,16 +533,15 @@ export default function Dashboard() {
 
   if (loadError) return <LoadFailure title="Workspace data is unavailable" message={loadError} />;
   if (isBootstrapping || !usage) {
-    return (
-      <div className={`${pageClass} flex items-center justify-center`}>
-        <p className={mutedTextClass}>Loading...</p>
-      </div>
-    );
+    return <Loading />;
   }
 
   const hasDomain = Boolean(usage.domain && usage.domain !== '*');
   const hasVerifiedStore = Boolean(usage.storeVerified);
   const hasCatalogSynced = (usage.discoveredProductCount || 0) > 0;
+  const enabledBottoms = bottomsBeta && Array.isArray(usage.enabledBottoms) ? usage.enabledBottoms : [];
+  const canUploadBottoms = uploadCategories('lower', enabledBottoms).length > 1;
+  const garmentCategoryOptions = uploadCategories(garmentUploadType, enabledBottoms);
   const hasGarments = (usage.uploadedGarmentCount || garments.length) > 0;
   const hasCacheReady = (usage.cacheReadyGarmentCount || 0) > 0 || garments.some((g) => Boolean(g.cacheKey) && g.status === 'ready');
   const hasSuggestedMatches = (usage.suggestedMatchCount || 0) > 0;
@@ -693,26 +667,30 @@ export default function Dashboard() {
         <FeedbackMessage feedback={feedback} onDismiss={dismiss} />
         <div className="mb-8">
           <p className={`mb-3 text-xs font-bold uppercase ${themePreference === 'light' ? 'text-[#31725b]' : 'text-[#7fb29a]'}`}>Onboarding workspace</p>
-          <h1 className="mb-3 max-w-4xl font-serif text-4xl leading-tight">From garment upload to a confirmed live product.</h1>
+          <h1 className="mb-3 max-w-4xl font-serif text-4xl leading-tight">Your store dashboard</h1>
           <p className={`max-w-3xl text-base ${mutedTextClass}`}>
-            The launch story is now: upload garments, discover products, review suggested matches, confirm the right pairings, then let the SDK use only those confirmed mappings on the storefront.
+            {metered ? 'Check successful API requests and your monthly bill.' : isQuotaExhausted ? 'No previews remain in this period. Review your plan to see when your allowance renews.' : currentOnboardingStep.done ? 'Your setup checklist is complete. Check each product before publishing.' : currentOnboardingStep.summary}
           </p>
-          <Link href="/onboarding" className={`mt-5 inline-flex items-center gap-2 ${actionClass}`}>Use step-by-step setup <ArrowRight className="h-4 w-4" /></Link>
+          <nav aria-label="Workspace shortcuts" className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2">
+            <Link prefetch={false} href="/onboarding" className={`inline-flex min-h-11 items-center gap-2 ${actionClass}`}>Use step-by-step setup <ArrowRight className="h-4 w-4" /></Link>
+            <Link prefetch={false} href={metered ? '/subscription#metered-api' : '/subscription'} className="inline-flex min-h-11 items-center font-semibold underline">Usage and billing</Link>
+            <Link prefetch={false} href="/settings#two-factor" className="inline-flex min-h-11 items-center font-semibold underline">Secure my account</Link>
+          </nav>
         </div>
 
         {isQuotaExhausted ? (
           <div className={`p-5 mb-8 border rounded-md ${themePreference === 'light' ? 'border-rose-200 bg-rose-50' : 'border-rose-400/30 bg-rose-500/10'}`}>
             <p className={`text-xs font-bold uppercase ${themePreference === 'light' ? 'text-rose-700' : 'text-rose-200'}`}>Plan limit reached</p>
             <p className={`text-sm mt-3 leading-7 ${themePreference === 'light' ? 'text-rose-900' : 'text-rose-100'}`}>
-              You have used all {usage.quota} try-ons in the current period. Pause internal preview and live rollout here, then upgrade the plan or contact sales before trying to push more traffic.
+              Your plan includes {usage.quota} try-ons this period. There are no automatic overage charges.
             </p>
             <div className="flex flex-wrap gap-3 mt-4">
-              <Link href="/subscription" className={`inline-flex items-center gap-2 ${actionClass}`}>
+              <Link prefetch={false} href="/subscription" className={`inline-flex items-center gap-2 ${actionClass}`}>
                 <ExternalLink className="w-4 h-4" />
                 Review plan
               </Link>
               <Link href="/pricing" className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 transition-colors ${themePreference === 'light' ? 'bg-rose-600 text-white hover:bg-rose-700' : 'bg-rose-500 text-white hover:bg-rose-400'}`}>
-                Upgrade now
+                Compare plans
               </Link>
               <a href="mailto:support@drapixai.com?subject=DrapixAI%20Quota%20Upgrade" className={`inline-flex items-center gap-2 ${actionClass}`}>
                 Contact sales
@@ -746,7 +724,7 @@ export default function Dashboard() {
                 <h2 className="text-xl font-bold">Brand launch checklist</h2>
               </div>
               <p className={`text-sm ${mutedTextClass}`}>
-                Use this as the brand onboarding gate before live customer traffic. It keeps the launch path simple and makes missing work visible.
+                Review outstanding items before enabling try-on for shoppers.
               </p>
             </div>
             <div className={`${panelClass} min-w-[180px]`}>
@@ -756,7 +734,7 @@ export default function Dashboard() {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
             {brandLaunchChecklist.map((item) => (
-              <Link key={item.label} href={item.href} className={`${panelClass} block transition-transform hover:-translate-y-0.5`}>
+              <Link prefetch={false} key={item.label} href={item.href} className={`${panelClass} block transition-transform hover:-translate-y-0.5`}>
                 <div className="flex items-start gap-3">
                   <CheckCircle2 className={`w-5 h-5 mt-0.5 ${item.done ? 'text-emerald-400' : 'text-gray-600'}`} />
                   <div>
@@ -802,7 +780,7 @@ export default function Dashboard() {
                   <p className={`text-sm ${mutedTextClass}`}>Progress</p>
                   <p className={`text-lg font-semibold ${strongTextClass}`}>{completedOnboardingSteps} of {onboardingSteps.length} launch steps complete</p>
                 </div>
-                <Link href={currentOnboardingStep.actionHref} className={`inline-flex items-center gap-2 ${actionClass}`}>
+                <Link prefetch={false} href={currentOnboardingStep.actionHref} className={`inline-flex items-center gap-2 ${actionClass}`}>
                   {currentOnboardingStep.actionLabel}
                   <ArrowRight className="w-4 h-4" />
                 </Link>
@@ -826,7 +804,7 @@ export default function Dashboard() {
                     </div>
                     <CheckCircle2 className={`w-5 h-5 shrink-0 ${step.done ? 'text-emerald-400' : 'text-slate-400'}`} />
                   </div>
-                  <Link href={step.actionHref} className={`mt-4 inline-flex items-center gap-2 text-sm ${themePreference === 'light' ? 'text-[#246048] hover:text-[#183f32]' : 'text-[#8fc4a8] hover:text-[#b4d8c3]'}`}>
+                  <Link prefetch={false} href={step.actionHref} className={`mt-4 inline-flex items-center gap-2 text-sm ${themePreference === 'light' ? 'text-[#246048] hover:text-[#183f32]' : 'text-[#8fc4a8] hover:text-[#b4d8c3]'}`}>
                     {step.actionLabel}
                     <ArrowRight className="w-4 h-4" />
                   </Link>
@@ -864,7 +842,7 @@ export default function Dashboard() {
               </div>
             </div>
             <div className="flex flex-wrap gap-3 mt-4">
-              <Link href="/settings" className={`inline-flex items-center gap-2 ${actionClass}`}>
+              <Link prefetch={false} href="/settings" className={`inline-flex items-center gap-2 ${actionClass}`}>
                 <Store className="w-4 h-4" />
                 Store Settings
               </Link>
@@ -934,7 +912,7 @@ export default function Dashboard() {
               </p>
             </div>
             <div className="flex flex-wrap gap-3 mt-4">
-              <Link href="/settings" className={`inline-flex items-center gap-2 ${actionClass}`}>
+              <Link prefetch={false} href="/settings" className={`inline-flex items-center gap-2 ${actionClass}`}>
                 <Store className="w-4 h-4" />
                 Store Settings
               </Link>
@@ -942,7 +920,7 @@ export default function Dashboard() {
                 <ExternalLink className="w-4 h-4" />
                 Full Help
               </Link>
-              <Link href="/subscription" className={`inline-flex items-center gap-2 ${actionClass}`}>
+              <Link prefetch={false} href="/subscription" className={`inline-flex items-center gap-2 ${actionClass}`}>
                 <ExternalLink className="w-4 h-4" />
                 Plans
               </Link>
@@ -965,7 +943,7 @@ export default function Dashboard() {
             </p>
           </div>
           <div className={subtleCardClass}>
-            {metered ? <Link className="underline" href="/subscription#metered-api">View monthly API usage and bills</Link> : <>
+            {metered ? <Link prefetch={false} className="underline" href="/subscription#metered-api">View monthly API usage and bills</Link> : <>
             <p className={`text-sm ${mutedTextClass}`}>Quota Remaining</p>
             <p className={`text-2xl font-bold ${isQuotaExhausted ? (themePreference === 'light' ? 'text-rose-700' : 'text-rose-300') : strongTextClass}`}>{usage.quotaRemaining}</p>
             {(usage.quotaReserved || 0) > 0 && <p className={`mt-2 text-xs ${mutedTextClass}`}>{usage.quotaReserved} try-on(s) are in progress or awaiting confirmation. They are not yet counted as completed usage. Contact support if they remain pending.</p>}
@@ -994,43 +972,8 @@ export default function Dashboard() {
 
         <div id="storefront-key-controls" className={`${cardClass} mb-8`}>
           <h2 className="text-xl font-bold mb-2">Technical install details</h2>
-          <p className={`mb-4 ${mutedTextClass}`}>The domain-bound storefront key is separate from your dashboard session, so signing in again will not break an installed widget. A new secret is shown only when it is created or rotated.</p>
-          <div className="flex flex-col md:flex-row gap-4">
-            <input
-              type="text"
-              aria-label="Storefront key" value={storefrontApiKey || (storefrontKeyExists ? 'Active storefront key hidden' : 'No storefront key created')}
-              readOnly
-              className={inputClass}
-            />
-            <button
-              type="button"
-              disabled={!storefrontApiKey}
-              onClick={() => runAction(async () => { await copyText(storefrontApiKey); setToast('Storefront key copied.', 'success'); })}
-              className={actionClass}
-            >
-              <span className="inline-flex items-center gap-2"><Copy className="w-4 h-4" />Copy</span>
-            </button>
-            <button
-              onClick={() => void runAction(async () => {
-                const res = await fetch(dashboardApiPath('analytics/api-key/rotate'), {
-                  method: 'POST'
-    });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok || !data?.apiKey) {
-                  if (data?.error === 'MFA_REQUIRED_OR_INVALID') { window.location.assign('/settings#server-key'); return; }
-                  setToast('Unable to create the storefront key right now.', 'error');
-                  return;
-                }
-                setStorefrontApiKey(data.apiKey);
-                setStorefrontKeyExists(true);
-                setToast('Copy the new key to your server’s secret settings.');
-              })}
-              disabled={actionBusy}
-              className={actionClass}
-            >
-              <span className="inline-flex items-center gap-2"><KeyRound className="w-4 h-4" />{storefrontKeyExists ? 'Rotate' : 'Create'}</span>
-            </button>
-          </div>
+          <p className={`mb-4 ${mutedTextClass}`}>{storefrontKeyExists ? 'Your store has an active server key.' : 'Create a server key to connect your store.'}</p>
+          <Link prefetch={false} href="/settings#server-key" className={actionClass}>Manage server key</Link>
         </div>
 
         <div className={`${cardClass} mb-8`}>
@@ -1039,7 +982,7 @@ export default function Dashboard() {
           <div className="flex gap-4">
             <div>
               <p>{usage.domain || 'No store domain saved yet.'}</p>
-              <Link href="/settings#store-basics" className="inline-flex min-h-11 items-center font-semibold underline">Edit and verify store domain in Settings</Link>
+              <Link prefetch={false} href="/settings#store-basics" className="inline-flex min-h-11 items-center font-semibold underline">Edit and verify store domain in Settings</Link>
             </div>
           </div>
         </div>
@@ -1084,7 +1027,7 @@ export default function Dashboard() {
                       {render.status}
                     </span>
                     {render.outputUrl ? (
-                      <Link href={dashboardApiPath(`sdk/result/${render.id}`)} className="text-sm text-[#8fc4a8] hover:text-[#b4d8c3]">
+                      <Link prefetch={false} href={dashboardApiPath(`sdk/result/${render.id}`)} className="text-sm text-[#8fc4a8] hover:text-[#b4d8c3]">
                         Open result
                       </Link>
                     ) : null}
@@ -1106,31 +1049,31 @@ export default function Dashboard() {
             ) : null}
           </div>
           <p className={`mb-4 ${mutedTextClass}`}>
-            Use approved tops for storefront previews. When the bottoms beta is enabled, you can also upload eligible bottoms for private testing and review.
+            Use approved tops for storefront previews.{canUploadBottoms && ' You can also upload eligible bottoms for private testing and review.'}
           </p>
           <div id="mapping-flow" className={`mb-6 ${panelClass}`}>
-            <p className={`text-sm font-medium mb-3 ${strongTextClass}`}>Confirmed mapping flow for brands</p>
+            <p className={`text-sm font-medium mb-3 ${strongTextClass}`}>From product photo to storefront</p>
             <div className="grid grid-cols-1 md:grid-cols-5 gap-3 text-sm">
               {[
                 {
-                  title: '1. Garment uploaded',
-                  body: 'Brands upload garment-only assets. DrapixAI stores the original so caches can be regenerated after model or resolution upgrades.',
+                  title: '1. Upload a photo',
+                  body: 'Use a photo of one garment. We keep the original so we can prepare it again if needed.',
                 },
                 {
-                  title: '2. Preprocessing complete',
-                  body: 'DrapixAI checks the image, cleans up the background when needed, and prepares the garment for try-on.',
+                  title: '2. Check the image',
+                  body: 'DrapixAI checks the photo and removes the background when needed.',
                 },
                 {
-                  title: '3. Try-on cache ready',
-                  body: 'A high-quality cached try-on asset is generated during onboarding, at 1024 × 1365 pixels, so shopper requests stay fast.',
+                  title: '3. Match the product',
+                  body: 'Once the photo is ready, check the product name, style and color before confirming the match.',
                 },
                 {
-                  title: '4. Approved or rejected',
-                  body: 'Admins can approve launch-ready garments or reject weak assets before they reach a brand storefront.',
+                  title: '4. Review the result',
+                  body: 'Run a private preview. Products need approval before shoppers can try them on.',
                 },
                 {
-                  title: '5. Regenerate cache when needed',
-                  body: 'After RunPod upgrades, use the cache regeneration command to rebuild stored garment assets and mark failures for review.',
+                  title: '5. Keep photos current',
+                  body: 'If you change the product photo, check its status and confirm the match again before using it in your store.',
                 },
               ].map((item) => (
                 <div key={item.title} className={`rounded-md border p-4 ${themePreference === 'light' ? 'border-sky-100 bg-white/80' : 'border-white/10 bg-black/20'}`}>
@@ -1184,7 +1127,7 @@ export default function Dashboard() {
                 className={`${inputClass} mt-3 w-full`}
               >
                 <option value="upper">Tops</option>
-                <option value="lower">Bottoms (private beta)</option>
+                {canUploadBottoms && <option value="lower">Bottoms (private beta)</option>}
               </select>
               {bulkGarmentFiles.length ? (
                 <p className={`text-xs mt-2 ${mutedTextClass}`}>
@@ -1245,7 +1188,7 @@ export default function Dashboard() {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4 text-sm">
               <div className={`rounded-md border p-4 ${themePreference === 'light' ? 'border-emerald-100 bg-emerald-50/70' : 'border-emerald-500/20 bg-emerald-500/10'}`}>
                 <p className={`font-medium mb-2 ${strongTextClass}`}>Launch-ready</p>
-                <p className={mutedTextClass}>Shirts, T-shirts, polos, blouses, and clean tops usually give the strongest 2D realism.</p>
+                <p className={mutedTextClass}>Recommended product types include {readyTops.join(', ')}.</p>
               </div>
               <div className={`rounded-md border p-4 ${themePreference === 'light' ? 'border-amber-100 bg-amber-50/70' : 'border-amber-500/20 bg-amber-500/10'}`}>
                 <p className={`font-medium mb-2 ${strongTextClass}`}>Beta</p>
@@ -1277,11 +1220,14 @@ export default function Dashboard() {
               </select>
               <select
                 aria-label="Garment type" value={garmentUploadType}
-                onChange={(e) => setGarmentUploadType(e.target.value === 'lower' ? 'lower' : 'upper')}
+                onChange={(e) => {
+                  setGarmentUploadCategory('');
+                  setGarmentUploadType(e.target.value === 'lower' && canUploadBottoms ? 'lower' : 'upper');
+                }}
                 className={inputClass}
               >
                 <option value="upper">Tops</option>
-                <option value="lower">Bottoms (private beta)</option>
+                {canUploadBottoms && <option value="lower">Bottoms (private beta)</option>}
               </select>
               <input aria-label="Garment photo"
                 type="file"
@@ -1347,7 +1293,7 @@ export default function Dashboard() {
                   <p className={`text-sm font-medium ${strongTextClass}`}>3. Suggested matches and 4. Manual confirmation</p>
                   <span className={`text-xs px-2 py-1 rounded-full ${themePreference === 'light' ? 'bg-sky-50 text-slate-900 border border-sky-100' : 'bg-white/10 text-gray-200 border border-white/10'}`}>
                     {catalogProducts.length
-                      ? `${catalogProducts.length} discovered products available`
+                      ? `${catalogProducts.length} discovered products loaded`
                       : 'Run catalog discovery to unlock suggestions'}
                   </span>
                 </div>
@@ -1383,16 +1329,28 @@ export default function Dashboard() {
                 {matchStatusMessage ? <p className={`text-xs mt-4 ${mutedTextClass}`}>{matchStatusMessage}</p> : null}
               </div>
 
+              <nav aria-label="Garment pages" className="mb-4 flex flex-wrap items-center gap-3">
+                <button className={actionClass} disabled={paging || garmentPage === 0} onClick={() => setGarmentPage(p => p - 1)}>Previous</button>
+                <span>Page {garmentPage + 1}</span>
+                <button className={actionClass} disabled={paging || ((garmentPage + 1) * 6 >= garments.length && !garmentCursor)} onClick={nextGarments}>Next</button>
+                {catalogCursor && <button className={actionClass} disabled={paging} onClick={async () => {
+                  setPaging(true);
+                  try { await refreshCatalog(catalogCursor); }
+                  catch (error) { setToast(userError(error, 'Could not load more products.'), 'error'); }
+                  finally { setPaging(false); }
+                }}>Load more product choices</button>}
+              </nav>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {garments.slice(0, 6).map((g) => (
+                {garments.slice(garmentPage * 6, (garmentPage + 1) * 6).map((g) => (
                   <div key={g.garmentId} className={panelClass}>
                     <div className="mb-3">
                       <img
-                        src={thumbs[g.garmentId] || ''}
+                        loading="lazy" decoding="async"
+                        src={dashboardApiPath(`sdk/garments/${encodeURIComponent(g.garmentId)}/thumbnail`)}
                         alt={g.garmentId}
                         className={`w-full h-40 object-contain rounded-md ${themePreference === 'light' ? 'bg-slate-50 border border-sky-100' : 'bg-white/5 border border-white/10'}`}
                         onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).style.display = 'none';
+                          e.currentTarget.hidden = true;
                         }}
                       />
                     </div>
@@ -1423,23 +1381,9 @@ export default function Dashboard() {
                     ) : null}
                     {g.matchReason ? <p className={`text-xs mt-2 ${mutedTextClass}`}>{g.matchReason}</p> : null}
                     <div className="mt-4 flex flex-col gap-3">
-                      <select
-                        aria-label="Product to match with this garment" value={selectedProducts[g.garmentId] || ''}
-                        onChange={(e) =>
-                          setSelectedProducts((current) => ({
-                            ...current,
-                            [g.garmentId]: e.target.value
-    }))
-                        }
-                        className={inputClass}
-                      >
-                        <option value="">Choose discovered product</option>
-                        {catalogProducts.map((product) => (
-                          <option key={product.productId} value={product.productId}>
-                            {product.productName ? `${product.productName} (${product.productId})` : product.productId}
-                          </option>
-                        ))}
-                      </select>
+                      <CatalogProductSelect products={catalogProducts} value={selectedProducts[g.garmentId] || ''}
+                        className={inputClass} onChange={productId =>
+                          setSelectedProducts(current => ({ ...current, [g.garmentId]: productId }))} />
                       <div className="flex flex-wrap gap-3">
                         <button
                           onClick={() => handleConfirmMatch(g.garmentId)}

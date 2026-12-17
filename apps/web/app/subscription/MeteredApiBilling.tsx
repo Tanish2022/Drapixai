@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { requestJson, userError } from '../lib/user-feedback';
-import catalog from '../../../api/src/lib/public-plan-catalog.json';
+import catalog from '../../../api/src/lib/product-catalog';
 
 type Bill = { id: string; periodStart: string; units: number; amountMinor: number; paidAt: string | null; refundedMinor: number };
 type Statement = {
+  currency: string; unitAmountMinor: number;
   enabled: boolean; enrolled: boolean; testPayments: boolean; customerId: string;
   current: { units: number; amountMinor: number }; bills: Bill[];
 };
@@ -22,7 +23,15 @@ export default function MeteredApiBilling() {
   useEffect(() => {
     const controller = new AbortController();
     requestJson<Statement>(endpoint, { cache: 'no-store', signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) setStatement(data); })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        if (data.currency !== catalog.apiMetered.currency || data.unitAmountMinor !== rate) {
+          setStatement(undefined);
+          setError('The API price has changed. Refresh to review the current offer.');
+          return;
+        }
+        setStatement(data);
+      })
       .catch(() => { if (!controller.signal.aborted) setError('Could not load your API billing details.'); });
     return () => controller.abort();
   }, [reload]);
@@ -46,7 +55,7 @@ export default function MeteredApiBilling() {
   }
 
   return <section id="metered-api" className="my-8 border border-black/15 bg-white p-6 text-[#172019]">
-    <h2 id="metered-heading" className="text-2xl font-bold">Pay-as-you-go API billing</h2>
+    <h2 id="metered-heading" className="text-2xl font-bold">{catalog.apiMetered.name} billing</h2>
     <p className="mt-2">{money(rate)} per successful API try-on. Bills are issued on the 1st of each month in India time.</p>
     {statement?.enrolled && <p className="mt-3 font-semibold">This month: {statement.current.units} successful try-ons · {money(statement.current.amountMinor)}</p>}
     {statement && !statement.enrolled && (statement.enabled ?

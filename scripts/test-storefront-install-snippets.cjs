@@ -43,6 +43,7 @@ test('HTML copy safely round-trips catalog IDs and calls the same-origin token e
   let init;
   let request;
   vm.runInNewContext(inlineScript(html), {
+    AbortSignal,
     window: { DrapixAI: { init: async settings => { init = settings; } } },
     fetch: async (url, options) => { request = { url, options }; return Response.json({ token: 'fixture' }); },
   });
@@ -51,6 +52,7 @@ test('HTML copy safely round-trips catalog IDs and calls the same-origin token e
   assert.equal(init.garmentType, 'upper');
   assert.equal(await init.tokenProvider(productId), 'fixture');
   assert.equal(request.url, '/api/drapixai-token');
+  assert.ok(request.options.signal instanceof AbortSignal);
   assert.equal(request.options.mode, 'same-origin');
   assert.equal(request.options.method, 'POST');
   assert.equal(JSON.parse(request.options.body).productId, productId);
@@ -66,6 +68,7 @@ test('WooCommerce initializes using the page product and the site-generated REST
   let init;
   let requested;
   vm.runInNewContext(inlineScript(html), {
+    AbortSignal,
     document: { getElementById: () => slot }, window: { DrapixAI: { init: async settings => { init = settings; } } },
     fetch: async url => { requested = url; return Response.json({ error: 'unready' }, { status: 409 }); },
   });

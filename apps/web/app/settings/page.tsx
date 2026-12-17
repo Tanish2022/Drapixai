@@ -72,7 +72,8 @@ const applyTheme = (theme: 'dark' | 'light') => {
 export default function SettingsPage() {
   const router = useRouter();
   const [apiKey, setApiKey] = useState('');
-  const [storefrontApiKey, setStorefrontApiKey] = useState('');
+  const [wrappingPublicKey, setWrappingPublicKey] = useState('');
+  const [encryptedKey, setEncryptedKey] = useState('');
   const [storefrontKeyExists, setStorefrontKeyExists] = useState(false);
   const [keyFactor, setKeyFactor] = useState('');
   const [usage, setUsage] = useState<UsageData | null>(null);
@@ -104,20 +105,6 @@ export default function SettingsPage() {
 
     const bootstrap = async () => {
       try {
-        const sessionResponse = await fetch('/api/dashboard/session', { cache: 'no-store' });
-        if (!sessionResponse.ok) {
-          if (sessionResponse.status === 401) { router.replace('/auth/login?next=/settings'); return; }
-          throw new WebsiteError(getApiErrorMessage(null, 'Account access is temporarily unavailable.', sessionResponse.status));
-        }
-
-        const sessionPayload = (await sessionResponse.json().catch(() => null)) as { ok?: boolean } | null;
-        if (!sessionPayload?.ok) {
-          throw new Error('INVALID_SESSION_RESPONSE');
-        }
-
-        if (!active) return;
-        setApiKey('dashboard-session');
-
         const [summaryResponse, profileResponse, keyStatusResponse] = await Promise.all([
           fetch(dashboardApiPath('analytics/summary')),
           fetch(dashboardApiPath('account/profile')),
@@ -130,6 +117,8 @@ export default function SettingsPage() {
         const failed = [summaryResponse, profileResponse, keyStatusResponse].find(response => !response.ok);
         if (failed) throw new WebsiteError(getApiErrorMessage(null, 'Account details are temporarily unavailable.', failed.status));
 
+        if (!active) return;
+        setApiKey('dashboard-session');
         const summaryPayload = (await summaryResponse.json().catch(() => null)) as UsageData | null;
         const profilePayload = (await profileResponse.json().catch(() => null)) as AccountProfile | null;
         const keyStatusPayload = (await keyStatusResponse.json().catch(() => null)) as { exists?: boolean } | null;
@@ -266,20 +255,20 @@ export default function SettingsPage() {
     if (!apiKey) return;
     if (storefrontKeyExists && !window.confirm('This disables the current server key and its API access tokens. Continue?')) return;
     const response = await fetch(dashboardApiPath('analytics/api-key/' + action), {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mfaCode: keyFactor }),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mfaCode: keyFactor, ...(action === 'rotate' && { publicKey: wrappingPublicKey.trim() }) }),
     }).catch(() => null);
 
-    const payload = (await response?.json().catch(() => null)) as { apiKey?: string; error?: string } | null;
-    const nextApiKey = payload?.apiKey?.trim() || '';
+    const payload = (await response?.json().catch(() => null)) as { encryptedKey?: string; error?: string } | null;
+    const nextApiKey = payload?.encryptedKey?.trim() || '';
     if (!response?.ok || (action === 'rotate' && !nextApiKey)) {
       setToast(getApiErrorMessage(payload, 'Unable to update the server key right now.', response?.status), 'error');
       return;
     }
 
     setKeyFactor('');
-    setStorefrontApiKey(nextApiKey);
+    setEncryptedKey(nextApiKey);
     setStorefrontKeyExists(action === 'rotate');
-    setToast(action === 'revoke' ? 'Server key revoked.' : 'Copy the new key into your server’s secret settings.');
+    setToast(action === 'revoke' ? 'Server key revoked.' : 'Decrypt the encrypted key on your server and store it in your secret settings.');
   };
 
   const handleSaveStoreConnection = async () => {
@@ -395,26 +384,10 @@ export default function SettingsPage() {
       return;
     }
 
-    const nowIso = new Date().toISOString();
-    setProfile((current) =>
-      current
-        ? {
-            ...current,
-            catalogLastSyncedAt: nowIso,
-            catalogLastSyncStatus: `SYNCED_${payload?.syncedCount || 0}_SKIPPED_${payload?.skippedCount || 0}`,
-          }
-        : current
-    );
-    setUsage((current) =>
-      current
-        ? {
-            ...current,
-            catalogLastSyncedAt: nowIso,
-            catalogLastSyncStatus: `SYNCED_${payload?.syncedCount || 0}_SKIPPED_${payload?.skippedCount || 0}`,
-          }
-        : current
-    );
-    setToast(`Catalog sync complete. ${payload?.syncedCount || 0} products refreshed.`);
+    setProfile(current => current ? { ...current, catalogLastSyncStatus: 'Queued' } : current);
+    setUsage(current => current ? { ...current, catalogLastSyncStatus: 'Queued' } : current);
+    setToast('Catalog sync queued. Refresh Settings to see the result.');
+
   };
 
   const handleRequestEmailChange = async () => {
@@ -506,7 +479,7 @@ export default function SettingsPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
-            <Link href="/dashboard" className="inline-flex items-center justify-center rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]">
+            <Link prefetch={false} href="/dashboard" className="inline-flex items-center justify-center rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]">
               Open Dashboard
             </Link>
             <Link href="/" className="inline-flex items-center justify-center rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]">
@@ -878,7 +851,7 @@ export default function SettingsPage() {
             </div>
             <div className={`${panelClass} mt-4`}>
               <p className={`text-sm mb-2 ${mutedTextClass}`}>Catalog sync status</p>
-              <p className={`font-medium ${strongTextClass}`}>{profile.catalogLastSyncStatus || 'No catalog sync has run yet.'}</p>
+              <p className={`font-medium ${strongTextClass}`}>{profile.catalogLastSyncStatus?.startsWith('FEED_QUEUED:') ? 'Queued' : profile.catalogLastSyncStatus || 'No catalog sync has run yet.'}</p>
               <p className={`text-sm mt-2 ${mutedTextClass}`}>
                 {profile.catalogLastSyncedAt ? `Last synced on ${new Date(profile.catalogLastSyncedAt).toLocaleString()}` : 'Sync your feed to refresh products in supported categories. To add products manually, open the dashboard.'}
               </p>
@@ -886,9 +859,19 @@ export default function SettingsPage() {
             <div className={`${panelClass} mt-4`}>
               <p id="server-key" className={`text-sm mb-2 ${mutedTextClass}`}>Server API key</p>
               <p className={`font-mono text-sm break-all ${strongTextClass}`}>
-                {storefrontApiKey || (storefrontKeyExists ? 'Active storefront key hidden' : 'No storefront key created')}
+                {encryptedKey || (storefrontKeyExists ? 'Active storefront key hidden' : 'No storefront key created')}
               </p>
-              <p className={`text-xs mt-2 ${mutedTextClass}`}>Dashboard sign-ins do not rotate this key. New key secrets are shown only once.</p>
+              <p className={`text-xs mt-2 ${mutedTextClass}`}>The encrypted key can be opened with the private key on your server.</p>
+              <details className="mt-3"><summary>How to provision a server key</summary>
+                <p>On your server, in a private directory, generate a new key pair. Paste the contents of public.pem below.</p>
+                <pre className="overflow-x-auto">{'umask 077\nopenssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out private.pem\nopenssl pkey -in private.pem -pubout -out public.pem'}</pre>
+                <p>Save the encrypted value from this page as sealed.txt on your server. Decrypt it into a private file and import that file into your secret manager as DRAPIXAI_SERVER_KEY.</p>
+                <pre className="overflow-x-auto">{'umask 077\nopenssl base64 -d -A -in sealed.txt -out sealed.bin\nopenssl pkeyutl -decrypt -inkey private.pem -in sealed.bin -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 -out storefront.key'}</pre>
+              </details>
+              <label className="mt-3 block text-sm">Server RSA public key (public.pem)
+                <textarea className="block w-full rounded border p-2" value={wrappingPublicKey} maxLength={2048}
+                  autoComplete="off" spellCheck={false} onChange={e => setWrappingPublicKey(e.target.value)} />
+              </label>
               <label className="mt-3 block text-sm">Authenticator or recovery code (if enabled)
                 <input className="mt-1 block rounded border bg-transparent p-2" autoComplete="one-time-code" spellCheck={false}
                   maxLength={48} value={keyFactor} onChange={e => setKeyFactor(e.target.value)} />
@@ -897,16 +880,16 @@ export default function SettingsPage() {
             <div className="flex flex-wrap gap-3 mt-4">
               <button
                 type="button"
-                onClick={() => runAction(async () => { await copyText(storefrontApiKey); setToast('Storefront key copied.', 'success'); })}
-                disabled={!storefrontApiKey}
+                onClick={() => runAction(async () => { await copyText(encryptedKey); setToast('Encrypted key copied.', 'success'); })}
+                disabled={!encryptedKey}
                 className="inline-flex items-center gap-2 rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]"
               >
                 <Copy className="w-4 h-4" />
-                Copy Key
+                Copy encrypted key
               </button>
               <button
                 type="button"
-                onClick={() => void runAction(() => manageApiKey('rotate'))} disabled={actionBusy}
+                onClick={() => void runAction(() => manageApiKey('rotate'))} disabled={actionBusy || !wrappingPublicKey.trim().startsWith('-----BEGIN PUBLIC KEY-----')}
                 className={`inline-flex items-center gap-2 rounded-md border border-[#77a08b] px-4 py-2 text-sm hover:bg-white/[0.05] transition-colors ${strongTextClass}`}
               >
                 <KeyRound className="w-4 h-4" />
@@ -914,7 +897,7 @@ export default function SettingsPage() {
               </button>
               {storefrontKeyExists && <button type="button" disabled={actionBusy} onClick={() => void runAction(() => manageApiKey('revoke'))}
                 className="rounded border px-4 py-2 text-sm">Revoke key</button>}
-              <Link href="/dashboard" className="inline-flex items-center gap-2 rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]">
+              <Link prefetch={false} href="/dashboard" className="inline-flex items-center gap-2 rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]">
                 <Store className="w-4 h-4" />
                 Back to Dashboard
               </Link>
@@ -951,7 +934,7 @@ export default function SettingsPage() {
               <p className={`text-sm ${mutedTextClass}`}>If you need guided rollout help, billing clarification, or custom volume, use pricing or contact sales before switching public traffic on.</p>
             </div>
             <div className="flex flex-wrap gap-3 mt-4">
-              <Link href="/subscription" className="inline-flex items-center gap-2 rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]">
+              <Link prefetch={false} href="/subscription" className="inline-flex items-center gap-2 rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]">
                 Open Subscription
               </Link>
               <Link href="/pricing" className={`inline-flex items-center gap-2 rounded-md border border-[#77a08b] px-4 py-2 text-sm hover:bg-white/[0.05] transition-colors ${strongTextClass}`}>

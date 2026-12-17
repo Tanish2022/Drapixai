@@ -106,7 +106,7 @@ export default function ShopifyConnectClient({ installation, token, error }: Pro
     <main className="min-h-screen bg-[#f4f6f2] text-[#172019]">
       <header className="border-b border-black/10 bg-[#fbfcf9]">
         <div className="mx-auto flex min-h-20 max-w-[1440px] items-center px-5 sm:px-8 lg:px-12">
-          <Link href="/dashboard" aria-label="DrapixAI dashboard"><BrandLogo className="h-9 w-auto" /></Link>
+          <Link prefetch={false} href="/dashboard" aria-label="DrapixAI dashboard"><BrandLogo className="h-9 w-auto" /></Link>
         </div>
       </header>
       <section className="mx-auto max-w-2xl px-5 py-14 sm:px-8 lg:py-20">
@@ -126,9 +126,9 @@ export default function ShopifyConnectClient({ installation, token, error }: Pro
         </div>
         {state.step === 'confirm' && <>
           <button type="button" onClick={confirmConnection} className="mt-6 inline-flex min-h-12 items-center justify-center bg-[#183f32] px-5 text-sm font-bold text-white hover:bg-[#245a48] focus-visible:outline-2 focus-visible:outline-offset-4">Connect this store to my workspace</button>
-          <p className="mt-4 text-sm">Wrong workspace? <Link href="/dashboard" className="underline">Return to your dashboard</Link>.</p>
+          <p className="mt-4 text-sm">Wrong workspace? <Link prefetch={false} href="/dashboard" className="underline">Return to your dashboard</Link>.</p>
         </>}
-        {state.step === 'error' && <Link href="/sdk-install" className="mt-6 inline-flex min-h-12 items-center justify-center bg-[#183f32] px-5 text-sm font-bold text-white hover:bg-[#245a48]">Open Shopify setup</Link>}
+        {state.step === 'error' && <Link prefetch={false} href="/sdk-install" className="mt-6 inline-flex min-h-12 items-center justify-center bg-[#183f32] px-5 text-sm font-bold text-white hover:bg-[#245a48]">Open Shopify setup</Link>}
       </section>
     </main>
   );

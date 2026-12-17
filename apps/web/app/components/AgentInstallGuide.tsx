@@ -56,7 +56,7 @@ export default function AgentInstallGuide() {
         <button type="button" onClick={() => copy(install, 'Install command copied.')} className="mt-3 min-h-11 border border-[#7b8d80] bg-white px-4 text-sm font-bold text-[#183f32]">Copy install command</button>
       </> : <p className="mt-4 text-sm leading-6">Open the guide on the DrapixAI website or download the installer to run it locally.</p>}
       <FeedbackMessage feedback={feedback} />
-      <p className="mt-4 text-sm leading-6 text-[#47554b]"><a href={release.archivePath} download className="font-semibold underline">Download installer v{release.version}</a><span className="mx-2" aria-hidden="true">·</span><Link className="font-semibold underline" href="/sdk-install">Shopify and manual setup</Link></p>
+      <p className="mt-4 text-sm leading-6 text-[#47554b]"><a href={release.archivePath} download className="font-semibold underline">Download installer v{release.version}</a><span className="mx-2" aria-hidden="true">·</span><Link prefetch={false} className="font-semibold underline" href="/sdk-install">Shopify and manual setup</Link></p>
     </div>
   </section>;
 }

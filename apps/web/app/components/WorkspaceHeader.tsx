@@ -35,18 +35,20 @@ export default function WorkspaceHeader({ active, onLogout }: WorkspaceHeaderPro
   return (
     <header className="border-b border-black/10 bg-[#fbfcf9] text-[#172019]">
       <div className="mx-auto flex min-h-20 max-w-[1440px] flex-wrap items-center justify-between gap-4 px-5 py-3 sm:px-8 lg:px-12">
-        <Link href="/dashboard" className="flex flex-col items-start gap-1" aria-label="DrapixAI Brand workspace">
+        <Link prefetch={false} href="/dashboard" className="flex flex-col items-start gap-1" aria-label="DrapixAI Brand workspace">
           <BrandLogo className="h-9 w-auto" />
           <span className="block text-[10px] font-semibold uppercase text-[#59665e]">Brand workspace</span>
         </Link>
 
-        <nav className="order-3 flex w-full items-center gap-1 overflow-x-auto border-t border-black/10 pt-3 sm:order-none sm:w-auto sm:border-0 sm:pt-0" aria-label="Workspace navigation">
+        <nav className="order-3 flex w-full flex-wrap items-center gap-1 border-t border-black/10 pt-3 sm:order-none sm:w-auto sm:border-0 sm:pt-0" aria-label="Workspace navigation">
+          {/* Each protected navigation checks current terms against the database. */}
           {links.map((link) => (
             <Link
+              prefetch={false}
               key={link.href}
               href={link.href}
               aria-current={active === link.id ? 'page' : undefined}
-              className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold ${active === link.id ? 'border-[#31725b] text-[#183f32]' : 'border-transparent text-[#667169] hover:text-[#172019]'}`}
+              className={`whitespace-nowrap border-b-2 px-1.5 py-2 text-sm font-semibold sm:px-3 ${active === link.id ? 'border-[#31725b] text-[#183f32]' : 'border-transparent text-[#667169] hover:text-[#172019]'}`}
             >
               {link.label}
             </Link>

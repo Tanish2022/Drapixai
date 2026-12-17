@@ -293,7 +293,7 @@ export default function AdminDashboard() {
             >
               Admin Logout
             </button>
-            <Link href="/dashboard" className="text-sm font-semibold text-[#667169] hover:text-[#172019]">Brand workspace</Link>
+            <Link prefetch={false} href="/dashboard" className="text-sm font-semibold text-[#667169] hover:text-[#172019]">Brand workspace</Link>
           </div>
         </div>
       </header>

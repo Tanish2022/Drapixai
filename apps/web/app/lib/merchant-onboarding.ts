@@ -1,3 +1,5 @@
+import { topInstructions } from './product-info';
+
 export type SetupGarment = {
   garmentId: string;
   displayName?: string | null;
@@ -11,6 +13,10 @@ export type SetupGarment = {
 
 export type SetupSummary = {
   companyName?: string | null;
+  planType?: string;
+  selectedPlan?: string | null;
+  planAccessActive?: boolean;
+  productPreparationEnabled?: boolean;
   quotaRemaining: number;
   storeVerified?: boolean;
   approvedTryOnResultCount?: number;
@@ -27,14 +33,16 @@ export function getMerchantSetup(summary: SetupSummary, garments: SetupGarment[]
     render.status === 'complete' && render.productId === garment.confirmedProductId));
   const reviewed = (summary.approvedTryOnResultCount || 0) > 0 &&
     (summary.warningFreeTryOnCount || 0) > 0;
+  const hasAllowance = summary.planAccessActive === true && summary.quotaRemaining > 0;
   return {
+    hasAllowance,
     ready,
     previewed,
     reviewed,
     stage: ready.length === 0 ? 0 : !previewed ? 1 : 2,
     // This is setup eligibility only. It is not evidence that a widget is installed
     // or that the company's public-launch gates have passed.
-    canInstall: ready.length > 0 && previewed && reviewed && Boolean(summary.storeVerified) && summary.quotaRemaining > 0,
+    canInstall: ready.length > 0 && previewed && reviewed && Boolean(summary.storeVerified) && hasAllowance,
   };
 }
 
@@ -45,7 +53,7 @@ export function setupErrorMessage(code?: string) {
     GARMENT_PRODUCT_TYPE_MISMATCH: 'Choose a catalog product that matches the type of garment in the photo.',
     AI_SERVICE_UNAVAILABLE: 'Image preparation is temporarily unavailable. Your saved product is safe; try again later.',
     TRYON_INTAKE_PAUSED: 'Product preparation is temporarily paused. Please try again later.',
-    UNSUPPORTED_GARMENT_CATEGORY: 'Start with a shirt, T-shirt, polo, blouse or top.',
+    UNSUPPORTED_GARMENT_CATEGORY: topInstructions,
     INVALID_IMAGE_CONTENT: 'Choose a valid JPG, PNG or WebP garment photo.',
     CLOTH_IMAGE_REQUIRED: 'Choose a garment photo before continuing.',
     AI_SERVICE_ERROR: 'Photo preparation could not finish. Please try again later or ask for setup help.',
@@ -56,7 +64,7 @@ export function setupErrorMessage(code?: string) {
     NO_BACKGROUND_REMOVAL: 'Use a plain background or a transparent garment photo.',
     MODEL_WORN_GARMENT: 'Choose a photo of the garment alone, without a person or mannequin wearing it.',
     GARMENT_TOO_LONG: 'Choose a shorter shirt or top for this setup.',
-    GARMENT_CATEGORY_UNSUPPORTED: 'Start with a shirt, T-shirt, polo, blouse or top.',
+    GARMENT_CATEGORY_UNSUPPORTED: topInstructions,
     'Garment upload failed': 'Photo preparation could not finish. Your product details are saved; try again later or ask for setup help.',
     GARMENT_NOT_FOUND: 'This image is no longer available. Refresh your products and try again.',
     PRODUCT_NOT_FOUND: 'This product is no longer available. Refresh your products and try again.',

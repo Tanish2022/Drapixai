@@ -30,7 +30,7 @@ function sdkOptions(product: string, container: string, tokenUrl: string, apiBas
     tokenProvider: async function (productId) {
       const response = await fetch(${tokenUrl}, {
         method: 'POST', mode: 'same-origin', credentials: 'same-origin',
-        cache: 'no-store', redirect: 'error',
+        cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ productId })
       });

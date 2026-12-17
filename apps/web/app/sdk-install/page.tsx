@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { readCatalogPages } from '@/app/lib/catalog-pages';
 import WorkspaceHeader from '@/app/components/WorkspaceHeader';
 import FeedbackMessage, { useFeedback } from '@/app/components/FeedbackMessage';
 import { getMerchantSetup, type SetupGarment, type SetupSummary } from '@/app/lib/merchant-onboarding';
@@ -21,7 +22,7 @@ async function loadProductSetup(signal: AbortSignal) {
   const opts = { cache: 'no-store', signal } as const;
   const [usage, garments] = await Promise.all([
     requestJson<SetupSummary>('/api/dashboard/proxy/analytics/summary', opts),
-    requestJson<{items: SetupGarment[]}>('/api/dashboard/proxy/sdk/garments', opts),
+    readCatalogPages<SetupGarment>('/api/dashboard/proxy/sdk/garments', url => requestJson(url, opts)),
   ]);
   if (typeof usage.quotaRemaining !== 'number' || !Array.isArray(garments.items)) throw new Error('Invalid product setup');
   return getMerchantSetup(usage, garments.items);
@@ -126,11 +127,11 @@ function ShopifyGuide() {
   } else if (counts.ready > 0) {
     title = 'Finish your private product preview';
     description = 'Your catalog has a confirmed product. Open its setup checklist to preview the result and see any remaining store or review requirements.';
-    action = <Link className={primary} href="/onboarding">Continue product setup</Link>;
+    action = <Link prefetch={false} className={primary} href="/onboarding">Continue product setup</Link>;
   } else if (counts.review_required > 0) {
     title = 'Review your product photos';
     description = 'DrapixAI reviews the prepared photos. Once a photo is approved, confirm which store product it belongs to.';
-    action = <Link className={primary} href="/dashboard#garment-onboarding">View product reviews</Link>;
+    action = <Link prefetch={false} className={primary} href="/dashboard#garment-onboarding">View product reviews</Link>;
   } else if (counts.queued > 0) {
     title = 'Prepare your first products';
     description = `${counts.queued} product photo(s) are queued. Prepare a batch to send them for review.`;
@@ -170,28 +171,15 @@ function ShopifyGuide() {
 function CustomGuide({ platform }: {platform: CustomStorePlatform}) {
   const { data, error, refresh } = useInstallData(loadCustom);
   const { feedback, notify, busy, run } = useFeedback();
-  const [newKey, setNewKey] = useState('');
   const [selectedId, setSelectedId] = useState('');
   if (!data) return <Loading error={error} retry={refresh} />;
   const { ready, canInstall } = data.setup;
   const productId = ready.find(row => row.confirmedProductId === selectedId)?.confirmedProductId || ready[0]?.confirmedProductId;
-  const keyExists = Boolean(newKey || data.keyExists);
+  const keyExists = data.keyExists;
   const copy = (value: string, name: string) => run(async () => {
     await copyText(value);
     notify(`${name} copied.`, 'success');
   });
-  const rotate = () => {
-    if (keyExists && !window.confirm('Replace the current key? Your server will need the new key to issue shopper tokens.')) return;
-    void run(async () => {
-      const result = await requestJson('/api/dashboard/proxy/analytics/api-key/rotate', { method: 'POST' }).catch(error => {
-        if (error instanceof WebsiteError && error.code === 'MFA_REQUIRED_OR_INVALID') window.location.assign('/settings#server-key');
-        throw error;
-      });
-      if (typeof result.apiKey !== 'string' || !result.apiKey.trim()) throw new Error('Invalid key response');
-      setNewKey(result.apiKey.trim());
-      notify('Copy the new key into your server’s secret settings now.', 'success');
-    });
-  };
   const snippet = buildStorefrontInstallSnippet(platform, { sdkUrl: getSdkScriptUrl(), apiBaseUrl: PUBLIC_API_BASE_URL, productId: productId || 'your-product-id' });
   const endpoint = buildStorefrontTokenRouteExample(PUBLIC_API_BASE_URL, platform);
   const copyAgentSetup = () => {
@@ -209,15 +197,14 @@ function CustomGuide({ platform }: {platform: CustomStorePlatform}) {
     <h2 className="font-serif text-3xl">{platform} store setup</h2>
     <p className={body}>Your developer connects two pieces. Your server issues short-lived shopper tokens, and the product page displays the try-on button.</p>
     <button type="button" className={secondary + ' mt-4'} disabled={busy} onClick={copyAgentSetup}>Copy {platform} setup for my agent</button>
-    {!canInstall && <p className={body}>Before testing with shoppers, <Link href="/onboarding" className="font-bold underline">finish your product and store checklist</Link>.</p>}
+    {!canInstall && <p className={body}>Before testing with shoppers, <Link prefetch={false} href="/onboarding" className="font-bold underline">finish your product and store checklist</Link>.</p>}
     <FeedbackMessage feedback={feedback} />
     <h3 className="mt-7 text-xl font-semibold">1. Set up the server</h3>
     <p className={body}>{platform === 'WooCommerce' ? 'Add the WordPress REST handler to a site plugin. Set DRAPIXAI_SERVER_KEY on the server as shown in the example.' : 'Provide POST /api/drapixai-token on your storefront origin. The example is a Next.js route handler. For another framework, mount it as a same-origin server function. Set DRAPIXAI_SERVER_KEY and STOREFRONT_ORIGIN on the server.'}</p>
     <details className="mt-3"><summary className="cursor-pointer font-semibold">Server-only storefront key</summary>
       <p className={body}>Your server exchanges the key for a five-minute token restricted to the requested DrapixAI-ready product. Never place this key in HTML, JavaScript, a mobile binary, logs, or analytics.</p>
       <p className={body}>{keyExists ? 'An active key exists. Use the copy already in your server settings.' : 'Create a key and store it in your server’s secret settings.'}</p>
-      {newKey && <div className="mt-3 flex flex-wrap gap-2"><input readOnly aria-label="New storefront key" value={newKey} className="min-w-0 max-w-full border p-2 font-mono" /><button className={secondary} disabled={busy} onClick={() => copy(newKey, 'Key')}>Copy key</button></div>}
-      <button className={secondary + ' mt-3'} onClick={rotate} disabled={busy}>{keyExists ? 'Rotate key' : 'Create key'}</button>
+      <Link prefetch={false} className={secondary + ' mt-3'} href="/settings#server-key">Manage server key</Link>
     </details>
     <details className="mt-4"><summary className="cursor-pointer font-semibold">View server example</summary>
       <pre tabIndex={0} className={code}><code>{endpoint}</code></pre>
@@ -239,7 +226,7 @@ export default function SdkInstallPage() {
   return <main className="min-h-screen bg-[#fbfcf9] text-[#172019]">
     <WorkspaceHeader active="sdk" />
     <div className="mx-auto max-w-4xl px-5 py-10 sm:px-8 lg:py-14">
-      <Link href="/dashboard" className="text-sm font-semibold underline">Back to dashboard</Link>
+      <Link prefetch={false} href="/dashboard" className="text-sm font-semibold underline">Back to dashboard</Link>
       <h1 className="mt-5 font-serif text-4xl leading-tight sm:text-5xl">Install DrapixAI on your store.</h1>
       <Link href="/docs#agent-install" className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-[#183f32] underline">Using a coding agent? Get the install command</Link>
       <fieldset className="my-6"><legend className="mb-2 text-sm font-semibold">Choose your store platform</legend>
