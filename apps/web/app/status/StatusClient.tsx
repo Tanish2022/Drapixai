@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, CheckCircle2, RefreshCw, TriangleAlert } from 'lucide-react';
 import MarketingFooter from '@/app/components/MarketingFooter';
 import MarketingNav from '@/app/components/MarketingNav';
@@ -18,8 +18,11 @@ export default function StatusClient() {
   const [states, setStates] = useState<Record<string, ServiceState>>({ storefront: 'checking', api: 'checking', data: 'checking', ai: 'checking' });
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
   const [checking, setChecking] = useState(true);
+  const inFlight = useRef(false);
 
   const checkServices = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setChecking(true);
     const next: Record<string, ServiceState> = { storefront: 'degraded', api: 'degraded', data: 'degraded', ai: 'degraded' };
     try {
@@ -39,6 +42,7 @@ export default function StatusClient() {
     }
     setStates(next);
     setChecking(false);
+    inFlight.current = false;
   }, []);
 
   useEffect(() => { void checkServices(); }, [checkServices]);
@@ -61,7 +65,7 @@ export default function StatusClient() {
             <h1 className="mt-5 font-serif text-5xl leading-[1.02] text-[#101712] sm:text-6xl">DrapixAI service status.</h1>
             <p className="mt-6 max-w-2xl text-lg leading-8 text-[#5d6961]">A direct readiness check of the storefront and API-managed data, queue, and AI services.</p>
           </div>
-          <button type="button" onClick={() => void checkServices()} disabled={checking} className="inline-flex h-12 w-fit items-center justify-center gap-2 border border-black/15 bg-white px-5 text-sm font-bold hover:bg-[#eef2ed] disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${checking ? 'animate-spin' : ''}`} />Refresh</button>
+          <button type="button" onClick={() => void checkServices()} disabled={checking} className="inline-flex h-12 w-fit items-center justify-center gap-2 border border-black/15 bg-white px-5 text-sm font-bold text-[#183f32] hover:bg-[#eef2ed] disabled:bg-[#eef2ed] disabled:text-[#364b40]"><RefreshCw className={`h-4 w-4 ${checking ? 'animate-spin' : ''}`} />Refresh</button>
         </div>
       </section>
 

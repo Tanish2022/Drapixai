@@ -130,3 +130,13 @@ progress.onboarding-progress::-moz-progress-bar {
 @media (forced-colors: active) {
   :focus-visible { outline-color: Highlight; box-shadow: none; }
 }
+
+.workspace-skeleton[aria-busy="true"] :is(h2, p, div.h-28) {
+  background-color: color-mix(in srgb, var(--foreground) 12%, var(--background));
+}
+@media (forced-colors: active) {
+  .workspace-skeleton[aria-busy="true"] :is(h2, p, div.h-28) {
+    background-color: GrayText;
+    forced-color-adjust: none;
+  }
+}

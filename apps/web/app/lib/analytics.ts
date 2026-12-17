@@ -65,5 +65,6 @@ export const trackEvent = (event: string, input: TrackEventInput = {}) => {
     headers: { 'Content-Type': 'application/json' },
     body: payload,
     keepalive: true,
+    signal: AbortSignal.timeout(8000),
   }).catch(() => undefined);
 };

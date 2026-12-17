@@ -80,7 +80,7 @@ async function get(origin, route, options = {}) {
 function meta(html, name, attr = 'name') {
   return new RegExp(`<meta ${attr}="${name}" content="([^"]*)"`).exec(html)?.[1];
 }
-const routes = ['/', '/virtual-try-on', '/pricing', '/docs', '/help', '/contact', '/privacy', '/terms', '/cookies', '/refund-policy'];
+const routes = ['/', '/virtual-try-on', '/pricing', '/docs', '/help', '/contact', '/trust', '/privacy', '/terms', '/cookies', '/refund-policy'];
 try {
   const valid = { NODE_ENV: 'production', DRAPIXAI_PUBLIC_INDEXING: '1', NEXT_PUBLIC_WEB_BASE_URL: 'https://drapixai.com' };
   assert.equal(publicIndexingEnabled(valid), true);
@@ -94,7 +94,7 @@ try {
     const taskEnv = { ...env, NEXT_DIST_DIR: `.next-review/task16-${mode}-${path.basename(evidence)}`, DRAPIXAI_PUBLIC_INDEXING: mode === 'public' ? '1' : '0' };
     report[`${mode}Dist`] = taskEnv.NEXT_DIST_DIR;
     console.log(`Building ${mode} local fixture`);
-    await run([path.join(web, 'node_modules/next/dist/bin/next'), 'build'], taskEnv, `${mode}-build.log`);
+    await run([path.join(web, 'node_modules/next/dist/bin/next'), 'build', '--webpack'], taskEnv, `${mode}-build.log`);
     check(`${mode}: production build`);
     const server = await start(taskEnv, `${mode}-server.log`);
     try {
@@ -124,15 +124,20 @@ try {
           assert.ok(!/AggregateRating|Review|Offer|FAQPage/.test(raw), 'No invented rating/offer/FAQ markup');
         }
         if (route === '/virtual-try-on') {
-          assert.equal((body.match(/<h2\b/g) || []).length, 9);
-          assert.match(body, /public Shopify App Store listing/);
-          assert.match(body, /does not measure the body/);
-          assert.match(body, /not a percentage accuracy guarantee/);
+          const article = body.match(/<article\b[^>]*>([\s\S]*?)<\/article>/)?.[1] ?? '';
+          assert.equal((article.match(/<h2\b/g) || []).length, 10, 'Ten answers in the merchant guide');
+          for (const id of ['examples','costs','what-is-virtual-try-on','supported-garments','shopify','custom-store','garment-images','quality','photos','pilot']) {
+            assert.ok(article.includes('id="' + id + '"') && body.includes('href="#' + id + '"'), 'Missing answer or contents link for ' + id);
+          }
+          assert.match(body, /public App Store listing and live installation are pending/);
+          assert.match(body, /size chart to choose a size/);
+          assert.match(body, /A check can miss a changed print or a missing cuff/);
+          for (const link of ['/demo#examples', '/pricing#calculator', '/trust']) assert.ok(body.includes('href="' + link + '"'));
           // Local HTML byte count is a diagnostic, not a Core Web Vitals score.
           report.measurements.push({ mode, route, htmlBytes: Buffer.byteLength(body) });
         }
       }
-      check(`${mode}: ten pages have distinct metadata, clean canonical/OG URLs, expected robots, server-rendered headings and nonce-safe scripts`);
+      check(`${mode}: ${routes.length} pages have distinct metadata, clean canonical/OG URLs, expected robots, server-rendered headings and nonce-safe scripts`);
       const home = await get(server.origin, '/');
       const graph = JSON.parse(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/.exec(home.body)[1]);
       assert.equal(graph['@graph'][0].legalName, 'DRAPIXAI SOFTWARE SOLUTIONS LLP');

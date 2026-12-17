@@ -1,11 +1,13 @@
 'use client';
 
+import { qualityName } from '../lib/product-info';
 import { trialDetailsUrl } from '@/app/lib/trial-offer';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ArrowRight, Check, Download, ImageIcon, Loader2, Play, ShieldCheck, Video } from 'lucide-react';
 import MarketingFooter from '@/app/components/MarketingFooter';
 import MarketingNav from '@/app/components/MarketingNav';
+import TryOnGallery from './TryOnGallery';
 import { DEMO_VIDEO_URL, PUBLIC_API_BASE_URL } from '@/app/lib/public-env';
 import { trackEvent } from '@/app/lib/analytics';
 import FeedbackMessage from '@/app/components/FeedbackMessage';
@@ -13,9 +15,9 @@ import { getApiErrorMessage, timedFetch as fetch, type FeedbackTone } from '@/ap
 
 const supportedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const walkthroughSteps = [
-  { icon: ImageIcon, title: 'Validate inputs', body: 'JPEG, PNG, or WebP person and garment images are checked before generation.' },
-  { icon: ShieldCheck, title: 'Protect quality', body: 'Standard generation keeps the launch quality path consistent for every evaluation.' },
-  { icon: Check, title: 'Review the result', body: 'Inspect an available output before considering a controlled store evaluation.' },
+  { icon: ImageIcon, title: 'Person photo', body: 'Face the camera in good light. Keep your shoulders, arms and waist in frame.' },
+  { icon: ShieldCheck, title: 'Garment photo', body: 'Show one top on a plain background. Include both sleeves and the entire hem.' },
+  { icon: Check, title: 'Preview', body: 'Compare the neckline, print and cuffs. Look for changes to the face and hands.' },
 ];
 
 type DemoVideoKind = 'embed' | 'video' | null;
@@ -67,7 +69,8 @@ export default function DemoClient() {
     setter: (value: File | null) => void
   ) => {
     setResultUrl(current => { if (current) URL.revokeObjectURL(current); return ''; });
-    if (file && (!supportedImageTypes.has(file.type) || file.size > 10 * 1024 * 1024)) {
+    if (label === 'person') setHasConsent(false);
+    if (file && (!supportedImageTypes.has(file.type) || !file.size || file.size > 10 * 1024 * 1024)) {
       setter(null);
       setFeedbackTone('error');
       setStatus(`Use a JPEG, PNG, or WebP ${label} image no larger than 10 MiB.`);
@@ -162,18 +165,19 @@ export default function DemoClient() {
       <section className="border-b border-black/10">
         <div className="mx-auto grid max-w-[1440px] gap-10 px-5 py-16 sm:px-8 md:py-24 lg:grid-cols-[1.05fr_0.95fr] lg:px-12">
           <div className="max-w-3xl">
-            <p className="text-xs font-bold uppercase text-[#31725b]">Public evaluation</p>
-            <h1 className="mt-5 font-serif text-5xl leading-[1.02] text-[#101712] sm:text-6xl">Judge the garment, not the claim.</h1>
+            <p className="text-xs font-bold uppercase text-[#31725b]">Virtual try-on demo</p>
+            <h1 className="mt-5 font-serif text-5xl leading-[1.02] text-[#101712] sm:text-6xl">Try a shirt or blouse.</h1>
             <p className="mt-6 max-w-2xl text-lg leading-8 text-[#5b665e]">
-              This demo previews tops. When the service is available, upload a clear photo of the person and a separate image of a shirt or blouse. The result illustrates appearance. Consult the product size chart for fit. Direct and storefront quality parity still requires release verification.
+              {available === false ? 'Live try-on is unavailable right now. You can still check your photos on this device without uploading them.' : 'See how a top looks in your photo. Use the product size chart for sizing and fit.'}
             </p>
-            <a href="#live-demo-form" className="mt-8 inline-flex h-12 items-center gap-2 bg-[#183f32] px-5 text-sm font-bold text-white hover:bg-[#245a48]">
-              Run a test <ArrowRight className="h-4 w-4" />
+            <a href="#examples" className="mr-4 mt-6 inline-flex min-h-12 items-center font-semibold text-[#183f32] underline underline-offset-4">Compare examples</a>
+            <a href="#live-demo-form" className="mt-6 inline-flex h-12 items-center gap-2 bg-[#183f32] px-5 text-sm font-bold text-white hover:bg-[#245a48]">
+              Choose photos <ArrowRight className="h-4 w-4" />
             </a>
           </div>
 
           <ol className="border-t border-black/10">
-            {['Upload a clear front-facing person', 'Add one garment-only product image', 'Review the Standard-quality result'].map((label, index) => (
+            {['Choose a photo of yourself', 'Add a photo of the top alone', 'Review the AI preview'].map((label, index) => (
               <li key={label} className="grid grid-cols-[3rem_1fr] border-b border-black/10 py-5 text-sm">
                 <span className="font-bold text-[#58665d]">0{index + 1}</span>
                 <span className="font-semibold">{label}</span>
@@ -183,12 +187,13 @@ export default function DemoClient() {
         </div>
       </section>
 
+      <TryOnGallery />
       <section className="mx-auto max-w-[1440px] px-5 py-14 sm:px-8 lg:px-12">
         <div className="grid gap-10 border-b border-black/10 pb-14 lg:grid-cols-[0.7fr_1.3fr]">
           <div>
             <Video className="h-5 w-5 text-[#31725b]" />
-            <h2 className="mt-5 text-2xl font-semibold">The controlled demo flow</h2>
-            <p className="mt-3 leading-7 text-[#68736b]">Inputs are validated first. Generation only runs through the launch Standard path, then the result is returned for your own inspection.</p>
+            <h2 className="mt-5 text-2xl font-semibold">Photo tips</h2>
+            <p className="mt-3 leading-7 text-[#68736b]">Good lighting and a clear view of the garment make it easier to spot differences.</p>
           </div>
           {demoVideoKind ? (
             !loadVideo ? (
@@ -221,20 +226,20 @@ export default function DemoClient() {
         <div className="mx-auto grid max-w-[1440px] lg:grid-cols-2">
           <div className="px-5 py-14 sm:px-8 lg:border-r lg:border-black/10 lg:px-12 lg:py-16">
             <p className="text-xs font-bold uppercase text-[#31725b]">Input</p>
-            <h2 className="mt-4 font-serif text-4xl">Evaluate a supported garment</h2>
-            <p className="mt-4 max-w-xl leading-7 text-[#5d6961]">Use a clear front-facing person and a garment-only product image on a plain background. Use garment-only photos; images of someone wearing the garment may fail preparation checks.</p>
+            <h2 className="mt-4 font-serif text-4xl">Select your photos</h2>
+            <p className="mt-4 max-w-xl leading-7 text-[#5d6961]">Use JPEG, PNG or WebP files up to 10 MiB each. Avoid product photos that show someone wearing the top.</p>
 
             <div className="mt-8 space-y-7">
               <label className="block">
                 <span className="mb-2 block text-sm font-bold">Person image</span>
                 <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => selectImage(event.target.files?.[0] || null, 'person', setPersonImage)} className="block w-full min-w-0 max-w-full border border-black/15 bg-white p-3 text-sm file:mr-4 file:border-0 file:bg-[#e3e9e3] file:px-4 file:py-2 file:font-semibold" />
-                {personPreviewUrl ? <img src={personPreviewUrl} alt="Person preview" className="mt-3 h-52 w-full border border-black/10 bg-white object-contain" /> : null}
+                {personPreviewUrl ? <img src={personPreviewUrl} alt="Selected person photo before virtual try-on" className="mt-3 h-52 w-full border border-black/10 bg-white object-contain" /> : null}
               </label>
 
               <label className="block">
                 <span className="mb-2 block text-sm font-bold">Garment image</span>
                 <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => selectImage(event.target.files?.[0] || null, 'garment', setClothImage)} className="block w-full min-w-0 max-w-full border border-black/15 bg-white p-3 text-sm file:mr-4 file:border-0 file:bg-[#e3e9e3] file:px-4 file:py-2 file:font-semibold" />
-                {clothPreviewUrl ? <img src={clothPreviewUrl} alt="Garment preview" className="mt-3 h-52 w-full border border-black/10 bg-white object-contain" /> : null}
+                {clothPreviewUrl ? <img src={clothPreviewUrl} alt="Selected garment reference photo" className="mt-3 h-52 w-full border border-black/10 bg-white object-contain" /> : null}
               </label>
 
               <label className="flex items-start gap-3 border-y border-black/10 py-4 text-sm leading-6 text-[#4f5d54]">
@@ -250,10 +255,10 @@ export default function DemoClient() {
                 </span>
               </label>
 
-              <p role="status" className="text-sm leading-6 text-[#415047]">{available === null ? 'Checking demo availability…' : available ? 'The service reports ready. Review each result before use.' : 'Demo generation is currently unavailable. You can select files for a local preview; they will not be uploaded until you run an available demo.'}</p>
+              <p role="status" className="text-sm leading-6 text-[#415047]">{available === null ? 'Checking demo availability…' : available ? 'Ready to create a preview.' : 'Generation is offline. Selected photos stay on this device.'}</p>
               <button type="button" onClick={runDemo} disabled={isSubmitting || !hasConsent || !available} className="inline-flex h-12 w-full items-center justify-center gap-2 bg-[#183f32] px-5 text-sm font-bold text-white hover:bg-[#245a48] disabled:cursor-not-allowed disabled:opacity-50">
                 {isSubmitting ? <Loader2 className="h-5 w-5 animate-spin" /> : <Play className="h-5 w-5" />}
-                {isSubmitting ? 'Running demo...' : 'Run Free Try-On'}
+                {isSubmitting ? 'Creating preview…' : available === false ? 'Try-on unavailable' : 'Create free preview'}
               </button>
 
               <FeedbackMessage feedback={status ? { message: status, tone: feedbackTone } : null} />
@@ -263,19 +268,19 @@ export default function DemoClient() {
           <div className="bg-white px-5 py-14 sm:px-8 lg:px-12 lg:py-16">
             <div className="flex items-center justify-between border-b border-black/10 pb-4">
               <div><p className="text-xs font-bold uppercase text-[#31725b]">Output</p><h2 className="mt-2 text-2xl font-semibold">Try-on result</h2></div>
-              <span className="text-xs font-semibold text-[#5d6961]">Standard</span>
+              <span className="text-xs font-semibold text-[#5d6961]">{qualityName}</span>
             </div>
             {resultUrl ? (
-              <img src={resultUrl} alt="DrapixAI demo result" className="mt-6 aspect-[3/4] w-full border border-black/10 bg-[#f4f5f2] object-contain" />
+              <img src={resultUrl} alt="Generated try-on preview of the selected person wearing the requested garment" className="mt-6 aspect-[3/4] w-full border border-black/10 bg-[#f4f5f2] object-contain" />
             ) : (
-              <div className="mt-6 flex aspect-[3/4] w-full items-center justify-center border border-dashed border-black/20 bg-[#f4f5f2] px-8 text-center text-sm leading-6 text-[#5d6961]">Your output will appear here after the AI service accepts and processes both images.</div>
+              <div className="mt-6 flex aspect-[3/4] w-full items-center justify-center border border-dashed border-black/20 bg-[#f4f5f2] px-8 text-center text-sm leading-6 text-[#5d6961]">Your try-on will appear here.</div>
             )}
 
             <div className="mt-6 border-t border-black/10 pt-6">
               {resultUrl ? (
                 <a href={resultUrl} download="drapixai-demo-result.png" className="mb-5 inline-flex items-center gap-2 text-sm font-bold text-[#183f32] hover:text-[#31725b]"><Download className="h-4 w-4" /> Download result</a>
               ) : null}
-              <p className="text-sm leading-6 text-[#68736b]">A workspace helps prepare products and review your setup. Generation and storefront access require service availability and approval.</p>
+              <p className="text-sm leading-6 text-[#68736b]">Want to try your own catalog? Review the trial terms and availability.</p>
               <div className="mt-5 flex flex-wrap gap-3">
                 <Link href={trialDetailsUrl} onClick={() => trackEvent('cta_click', { metadata: { target: 'demo_start_trial' } })} className="inline-flex h-11 items-center bg-[#183f32] px-4 text-sm font-bold text-white hover:bg-[#245a48]">View trial details</Link>
                 <Link href="/help" onClick={() => trackEvent('cta_click', { metadata: { target: 'demo_read_help' } })} className="inline-flex h-11 items-center border border-black/15 px-4 text-sm font-bold hover:bg-[#f1f4f0]">Open help</Link>

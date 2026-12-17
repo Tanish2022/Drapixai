@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import BrandLogo from './BrandLogo';
+import { CookiePreferencesSlot } from './PrivacyPreferences';
 import { BUSINESS_DETAILS } from '@/app/lib/business-details';
 
 export default function MarketingFooter() {
@@ -12,7 +13,8 @@ export default function MarketingFooter() {
             <p className="mt-4 max-w-md text-sm leading-6 text-[#9fac9f]">Virtual try-on for fashion storefronts.</p>
             <address className="mt-4 max-w-md space-y-1 text-sm not-italic leading-6 text-[#bdc7bf]">
               <p className="font-semibold">{BUSINESS_DETAILS.legalName}</p>
-              <p>{BUSINESS_DETAILS.address}</p>
+              <p>Registered in India with limited liability · LLPIN {BUSINESS_DETAILS.llpin}</p>
+              <p>Registered office: {BUSINESS_DETAILS.address}</p>
               <p><a href={`mailto:${BUSINESS_DETAILS.email}`} className="inline-flex min-h-10 items-center underline underline-offset-4">{BUSINESS_DETAILS.email}</a></p>
               <p><a href={BUSINESS_DETAILS.phoneHref} className="inline-flex min-h-10 items-center underline underline-offset-4">{BUSINESS_DETAILS.phone}</a></p>
             </address>
@@ -20,6 +22,7 @@ export default function MarketingFooter() {
           <div className="flex flex-wrap gap-x-6 gap-y-3 text-sm text-[#bdc7bf]">
             <Link href="/virtual-try-on" className="inline-flex min-h-10 items-center hover:text-white">Merchant guide</Link>
             <Link href="/help" className="inline-flex min-h-10 items-center hover:text-white">Help</Link>
+            <Link href="/trust" className="inline-flex min-h-10 items-center hover:text-white">Trust Center</Link>
             <Link href="/docs" className="inline-flex min-h-10 items-center hover:text-white">Developers</Link>
             <Link href="/status" className="inline-flex min-h-10 items-center hover:text-white">Status</Link>
             <Link href="/changelog" className="inline-flex min-h-10 items-center hover:text-white">Changelog</Link>
@@ -34,6 +37,7 @@ export default function MarketingFooter() {
               <Link href="/terms" className="inline-flex min-h-10 items-center hover:text-white">Terms</Link>
               <Link href="/refund-policy" className="inline-flex min-h-10 items-center hover:text-white">Refunds</Link>
               <Link href="/cookies" className="inline-flex min-h-10 items-center hover:text-white">Cookies</Link>
+              <CookiePreferencesSlot />
           </div>
         </div>
       </div>

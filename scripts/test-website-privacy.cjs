@@ -55,6 +55,14 @@ function fixture() {
 }
 
 (async () => {
+  const choices = fixture();
+  choices.storage.set(choices.prefs.PRIVACY_STORAGE_KEY, JSON.stringify({
+    version:1, analytics:true, updatedAt:Date.now()-1, expiresAt:Date.now()-1+choices.prefs.PRIVACY_MAX_AGE_MS,
+  }));
+  assert.ok(!choices.prefs.readPrivacyPreferences()?.performance, 'old analytics choices cannot opt into performance');
+  choices.prefs.savePrivacyPreferences(false, true);
+  assert.equal(choices.prefs.readPrivacyPreferences().performance, true);
+  assert.equal(choices.prefs.hasAnalyticsConsent(), false);
   const f = fixture();
   f.storage.set(f.prefs.VISITOR_STORAGE_KEY, 'legacy-id');
   f.analytics.trackEvent('page_view');
@@ -69,7 +77,7 @@ function fixture() {
   const payload = JSON.parse(await f.requests[0].body.text());
   assert.equal(payload.referrer, '', 'private referrer is not transmitted');
   assert.equal(payload.visitorId, '081e0a76-3fb5-4606-9d84-4e02e0d456ab');
-  assert.deepEqual(Object.keys(JSON.parse(f.storage.get(f.prefs.PRIVACY_STORAGE_KEY))).sort(), ['analytics', 'expiresAt', 'updatedAt', 'version']);
+  assert.deepEqual(Object.keys(JSON.parse(f.storage.get(f.prefs.PRIVACY_STORAGE_KEY))).sort(), ['analytics', 'expiresAt', 'performance', 'updatedAt', 'version']);
   f.prefs.savePrivacyPreferences(false);
   f.analytics.trackEvent('page_view');
   assert.equal(f.requests.length, 1, 'withdrawal stops future tracking');

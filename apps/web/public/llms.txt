@@ -4,6 +4,10 @@
 
 ## Public documentation
 
+- Trust Center and photo handling: https://drapixai.com/trust
+- Monthly plans and INR usage calculator: https://drapixai.com/pricing#calculator
+- What counts as a successful try-on: https://drapixai.com/virtual-try-on#costs
+
 - Developer quickstart: /docs
 - Coding-agent installer for Next.js App Router storefronts: /docs#agent-install
 - Merchant guide and answers: /virtual-try-on
@@ -15,8 +19,8 @@
 
 ## Intended launch scope
 
-The demo and Standard storefront workflow are configured for eligible tops, including shirts, T-shirts, polos and blouses. Selected bottoms require private beta access and individual garment approval. Dresses and other one-piece garments are in development. Each product and its preview must be reviewed before publication.
-The intended shopper pipeline uses Standard quality only. A development Shopify integration is not evidence of an App Store listing or live-store acceptance.
+See https://drapixai.com/virtual-try-on#supported-garments for current garment availability and https://drapixai.com/pricing for the current offer. Each product and its preview must be reviewed before publication.
+A development Shopify integration is not evidence of an App Store listing or live-store acceptance.
 
 ## Browser SDK
 

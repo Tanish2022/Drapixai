@@ -14,6 +14,8 @@ const out=path.join(root,'runtime/launch-evidence',`website-experience-${id}`);f
 const require=createRequire(import.meta.url);
 const playwrightModule=process.env.DRAPIXAI_PLAYWRIGHT_MODULE||'playwright';const {chromium}=require(playwrightModule);
 const axe=fs.readFileSync(process.env.DRAPIXAI_AXE_PATH||path.join(root,'runtime/compliance-tools/node_modules/axe-core/axe.min.js'),'utf8');
+const products = require('../apps/api/src/lib/public-plan-catalog.json');
+const { starter, growth, trial, apiMetered } = products;
 const terms=JSON.parse(fs.readFileSync(path.join(root,'apps/api/src/legal/terms-metadata.json')));
 const report={passed:false,scope:'Owned local production Next/BFF and Chromium; synthetic API, no live provider/DB/GPU/rights/screen-reader certification',checks:[],accessibility:[],reflow:[],externalRequestsBlocked:[],errors:[],sourceSha256:{},tools:{node:process.version,playwright:require(playwrightModule+'/package.json').version,axe:(axe.match(/axe v([0-9.]+)/)||[])[1]||'see installed axe-core'}};
 const before=new Map(['tsconfig.json','next-env.d.ts'].map(f=>[f,fs.readFileSync(path.join(web,f))]));let generated;
@@ -22,20 +24,28 @@ env.PATH=path.dirname(process.execPath)+path.delimiter+(process.env.PATH||proces
 for(const file of ['.env','.env.local','.env.production','.env.production.local']){const p=path.join(web,file);if(fs.existsSync(p))for(const [,key]of fs.readFileSync(p,'utf8').matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm))env[key]='';}
 const reserve=net.createServer();await new Promise(r=>reserve.listen(0,'127.0.0.1',r));const port=reserve.address().port;await new Promise(r=>reserve.close(r));const origin=`http://127.0.0.1:${port}`;
 const overrides=new Map();let loginStatus=200,loginError='INVALID_CREDENTIALS',termsDown=false,ready=true;
-const summary={customerId:'DPX-17BEBB098A6D555F',email:'merchant@fixture.invalid',companyName:'Synthetic Merchant',planType:'trial',planName:'Trial',rendersUsed:0,quota:120,quotaRemaining:120,trialDaysLeft:10,storeConnected:false,storeVerified:false,uploadedGarmentCount:0,cacheReadyGarmentCount:0,discoveredProductCount:0,confirmedMatchCount:0,dailyUsage:[],recentRenders:[]};
+const summary={customerId:'DPX-17BEBB098A6D555F',email:'merchant@fixture.invalid',companyName:'Synthetic Merchant',planType:'trial',productPreparationEnabled:true,planAccessActive:true,planName:trial.name,rendersUsed:0,quota:trial.quota,quotaRemaining:trial.quota,trialDaysLeft:trial.days,storeConnected:false,storeVerified:false,uploadedGarmentCount:0,cacheReadyGarmentCount:0,discoveredProductCount:0,confirmedMatchCount:0,dailyUsage:[],recentRenders:[]};
 const profile={...summary,mobileNumber:null,themePreference:'light',catalogSyncSource:'manual',storeVerificationMetaTag:'synthetic-verification-tag'};
+let speedProbe = false;
 const requests=[];
 const api=http.createServer(async(req,res)=>{
   res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Access-Control-Allow-Headers','Content-Type,Authorization');res.setHeader('Access-Control-Allow-Methods','GET,POST,DELETE,OPTIONS');
   if(req.method==='OPTIONS'){res.writeHead(204).end();return;}
   const pathname=new URL(req.url,'http://127.0.0.1').pathname;requests.push({method:req.method,path:pathname});
-  let size=0;for await(const chunk of req){size+=chunk.length;if(size>1024*1024){res.writeHead(413).end();return;}}
+  const registration = [];
+  if (speedProbe) await delay(100);
+  let size=0;for await(const chunk of req){if(pathname==='/auth/register')registration.push(chunk);size+=chunk.length;if(size>1024*1024){res.writeHead(413).end();return;}}
+  if(pathname==='/auth/register' && loginStatus===200){
+    const {selectedPlan}=JSON.parse(Buffer.concat(registration).toString('utf8'));
+    overrides.set('GET /analytics/summary',{body:{...summary,selectedPlan,planType:'none',planName:'No plan',quota:0,quotaRemaining:0,planAccessActive:false,productPreparationEnabled:false}});
+  }
   const custom=overrides.get(`${req.method} ${pathname}`)||overrides.get(pathname);
   if(custom){if(custom.delay)await delay(custom.delay);res.writeHead(custom.status||200,{'Content-Type':custom.raw?'text/html':'application/json'});res.end(custom.raw||JSON.stringify(custom.body));return;}
   let status=200,data={ok:true};
   if((pathname==='/auth/login'||pathname==='/auth/register')) {status=loginStatus;data=status===200?{apiKey:'synthetic-website-session-key',adminAuthorized:true}:{error:loginError};}
   else if(pathname==='/auth/terms') {status=termsDown?503:200;data=termsDown?{error:'SYNTHETIC_PRIVATE_DATABASE_DETAILS'}:{accepted:true,...terms};}
   else if(pathname==='/admin/verify')data={ok:true};
+  else if(pathname==='/analytics/identity')data={companyName:summary.companyName,email:summary.email};
   else if(pathname==='/analytics/summary')data=summary;
   else if(pathname==='/account/profile')data=profile;
   else if(pathname==='/sdk/garments'||pathname==='/sdk/catalog')data={items:[]};
@@ -52,21 +62,45 @@ const api=http.createServer(async(req,res)=>{
   res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data));
 });
 await new Promise(r=>api.listen(0,'127.0.0.1',r));const apiOrigin=`http://127.0.0.1:${api.address().port}`;
-Object.assign(env,{NODE_ENV:'production',NEXT_TELEMETRY_DISABLED:'1',NEXT_DIST_DIR:`.next-review/website-${id}`,DRAPIXAI_PUBLIC_INDEXING:'0',NEXT_PUBLIC_WEB_BASE_URL:origin,NEXT_PUBLIC_API_BASE_URL:apiOrigin,DRAPIXAI_API_URL:apiOrigin,NEXTAUTH_URL:origin,NEXTAUTH_SECRET:crypto.randomBytes(48).toString('hex'),ADMIN_SESSION_SECRET:crypto.randomBytes(48).toString('hex'),DASHBOARD_SESSION_SECRET:crypto.randomBytes(48).toString('hex'),DRAPIXAI_DASHBOARD_PROXY_TOKEN:'synthetic-website-proxy',DRAPIXAI_AUTH_SYNC_TOKEN:'synthetic-website-sync',NEXT_PUBLIC_GOOGLE_AUTH_ENABLED:'0',GOOGLE_CLIENT_ID:'',GOOGLE_CLIENT_SECRET:'',NEXT_PUBLIC_DEMO_VIDEO_URL:'',NEXT_PUBLIC_SHOPIFY_APP_INSTALL_URL:''});
+Object.assign(env,{NODE_ENV:'production',CIRCLE_NODE_TOTAL:'3',NEXT_TELEMETRY_DISABLED:'1',NEXT_DIST_DIR:`.next-review/website-${id}`,DRAPIXAI_PUBLIC_INDEXING:'0',NEXT_PUBLIC_WEB_BASE_URL:origin,NEXT_PUBLIC_API_BASE_URL:apiOrigin,DRAPIXAI_API_URL:apiOrigin,NEXTAUTH_URL:origin,NEXTAUTH_SECRET:crypto.randomBytes(48).toString('hex'),ADMIN_SESSION_SECRET:crypto.randomBytes(48).toString('hex'),DASHBOARD_SESSION_SECRET:crypto.randomBytes(48).toString('hex'),DRAPIXAI_DASHBOARD_PROXY_TOKEN:'synthetic-website-proxy',DRAPIXAI_AUTH_SYNC_TOKEN:'synthetic-website-sync',NEXT_PUBLIC_GOOGLE_AUTH_ENABLED:'0',GOOGLE_CLIENT_ID:'',GOOGLE_CLIENT_SECRET:'',NEXT_PUBLIC_DEMO_VIDEO_URL:'https://www.youtube-nocookie.com/embed/local-fixture',NEXT_PUBLIC_SHOPIFY_APP_INSTALL_URL:''});
 let next,browser,page;let serverLog='';const pending=new Set();const pass=s=>{report.checks.push(s);console.log('PASS '+s);};
-const child=async(args,name)=>{const log=fs.openSync(path.join(out,name+'.log'),'w');const p=spawn(process.execPath,args,{cwd:web,env,windowsHide:true,stdio:['ignore',log,log]});let timer;try{const code=await Promise.race([new Promise(r=>p.on('exit',r)),new Promise((_,reject)=>{timer=setTimeout(()=>{p.kill();reject(Error('Owned build deadline exceeded'));},180000);})]);generated=new Map([...before].map(([name])=>[name,fs.readFileSync(path.join(web,name))]));assert.equal(code,0,name+' failed; inspect log');}finally{clearTimeout(timer);fs.closeSync(log);}};
+const child=async(args,name)=>{const log=fs.openSync(path.join(out,name+'.log'),'w');const p=spawn(process.execPath,args,{cwd:web,env,windowsHide:true,stdio:['ignore',log,log]});let timer;try{const code=await Promise.race([new Promise(r=>p.on('exit',r)),new Promise((_,reject)=>{timer=setTimeout(()=>{p.kill();reject(Error('Owned build deadline exceeded'));},300000);})]);generated=new Map([...before].map(([name])=>[name,fs.readFileSync(path.join(web,name))]));assert.equal(code,0,name+' failed; inspect log');}finally{clearTimeout(timer);fs.closeSync(log);}};
 const run = async () => {
   await child(['node_modules/next/dist/bin/next','build','--webpack'],'build');generated=new Map([...before].map(([name])=>[name,fs.readFileSync(path.join(web,name))]));
+  const clientDir=path.join(root,'apps/web',env.NEXT_DIST_DIR,'static');
+  const clientScripts=fs.readdirSync(clientDir,{recursive:true}).filter(file=>file.endsWith('.js'));
+  assert.ok(clientScripts.length>0);
+  for(const file of clientScripts){
+    const bytes=fs.readFileSync(path.join(clientDir,file));
+    for(const value of [env.NEXTAUTH_SECRET,env.ADMIN_SESSION_SECRET,env.DASHBOARD_SESSION_SECRET,env.DRAPIXAI_DASHBOARD_PROXY_TOKEN,env.DRAPIXAI_AUTH_SYNC_TOKEN]){
+      assert.ok(!bytes.includes(value),'Server secret embedded in a client script');
+    }
+  }
   pass('Isolated private production build completed with synthetic configuration');
+  Object.assign(env,{DRAPIXAI_GOOGLE_AUTH_ENABLED:'1', GOOGLE_CLIENT_ID:'fixture.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET:'synthetic-runtime-only-secret'});
   next=spawn(process.execPath,['node_modules/next/dist/bin/next','start','-H','127.0.0.1','-p',String(port)],{cwd:web,env,windowsHide:true,stdio:['ignore','pipe','pipe']});next.stdout.on('data',d=>serverLog=(serverLog+d).slice(-32768));next.stderr.on('data',d=>serverLog=(serverLog+d).slice(-32768));
   let live=false;for(let i=0;i<80;i++){assert.equal(next.exitCode,null);if((await fetch(origin+'/auth/login').catch(()=>null))?.ok){live=true;break;}await delay(250);}assert.ok(live);
   browser=await chromium.launch({channel:'chrome',headless:true});const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
   await context.route('**/*',route=>{const url=new URL(route.request().url());if([origin,apiOrigin].includes(url.origin)||['data:','blob:'].includes(url.protocol))return route.continue();report.externalRequestsBlocked.push(url.origin);return route.abort();});
+  const embedRequests = [];
+  await context.route(env.NEXT_PUBLIC_DEMO_VIDEO_URL, async route => {
+    embedRequests.push(await route.request().allHeaders());
+    await route.fulfill({contentType:'text/html', body:'<title>Local video fixture</title>'});
+  });
   page=await context.newPage();page.on('pageerror',error=>report.errors.push(error.message));page.setDefaultTimeout(15000);page.setDefaultNavigationTimeout(30000);
   page.on('request',r=>pending.add(r));page.on('requestfinished',r=>pending.delete(r));page.on('requestfailed',r=>pending.delete(r));
   const go=async route=>{await page.goto(origin+route,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.documentElement.dataset.theme||document.title.startsWith('Terms version not found')||document.title.startsWith('Account access temporarily'));};
   const scan=async(label)=>{const regular=label.replace(' [dark]','');const headings={'/settings':'Keep the workspace simple and launch-ready.','/subscription':'Manage rollout capacity and commercial access.','/sdk-install':'Install DrapixAI on your store.'};if(headings[regular])await page.getByRole('heading',{name:headings[regular],exact:true}).waitFor();if(label.endsWith(' [dark]')&&regular!=='/sdk-install')await page.waitForFunction(()=>{const main=[...document.querySelectorAll('main')].find(el=>el.getClientRects().length>0);return main&&getComputedStyle(main).color==='rgb(237, 242, 237)';});await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});await page.waitForFunction(()=>document.title.trim().length>0,{},{timeout:5000});await page.evaluate(axe);const result=await page.evaluate(async()=>await window.axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}}));report.accessibility.push({route:label,violations:result.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))})),manualReview:result.incomplete.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))});};
-  await go('/');await page.getByRole('button',{name:'Reject optional',exact:true}).click();
+  await page.setViewportSize({width:390,height:844});
+  await go('/auth/register?plan=starter');
+  await page.getByRole('button',{name:'Reject optional',exact:true}).click();
+  await page.getByRole('heading',{name:'Your privacy choices'}).waitFor({state:'hidden'});
+  assert.ok(await page.getByRole('heading',{name:'Create your workspace.'}).evaluate(el=>{
+    const rect=el.getBoundingClientRect();
+    return rect.top>=0 && rect.bottom<=innerHeight;
+  }), 'First consent choice should leave the start of registration in view');
+  await page.setViewportSize({width:1440,height:1000});
+  await go('/');
   const submitAndCheckNavigation = async (sessionPath, destination, buttonName) => {
     const [session, document] = await Promise.all([
       page.waitForResponse(res => res.url() === origin + sessionPath && res.request().method() === 'POST'),
@@ -84,11 +118,11 @@ const run = async () => {
     assert.equal(entry.searchParams.get('next'), '/dashboard');
     await page.getByLabel('Email', {exact:true}).fill(summary.email);
     await page.getByLabel('Password', {exact:true}).fill('synthetic-fixture-password');
-    const [sessionCheck] = await Promise.all([
-      page.waitForResponse(res => res.url() === origin + '/api/dashboard/session' && res.request().method() === 'GET'),
+    const [summaryCheck] = await Promise.all([
+      page.waitForResponse(res => res.url() === origin + '/api/dashboard/proxy/analytics/summary' && res.request().method() === 'GET'),
       submitAndCheckNavigation('/api/dashboard/session', '/dashboard', 'Sign in'),
     ]);
-    assert.equal(sessionCheck.status(), 200);
+    assert.equal(summaryCheck.status(), 200);
     await page.getByText(summary.customerId, {exact:true}).waitFor();
     assert.equal(new URL(page.url()).pathname, '/dashboard');
     pass('A signed-out merchant reaches the original dashboard and sees the correct customer ID immediately after signing in');
@@ -106,15 +140,219 @@ const run = async () => {
     assert.equal(new URL(page.url()).pathname, '/admin');
     pass('Signing in after the protected admin redirect loads a fresh admin document and customer lookup without a manual refresh');
   };
+  const publicRoutes=['/','/trust','/pricing','/demo','/virtual-try-on','/docs','/help','/contact','/privacy','/cookies','/refund-policy','/terms','/terms/2026-10-19','/terms/2026-10-21','/terms/2026-12-08','/terms/invalid','/status','/changelog','/auth/login','/auth/register','/auth/forgot-password','/auth/terms','/admin-access','/missing-task3-page'];
+  if (process.argv.includes('--speed') || process.argv.includes('--speed-mobile') || process.argv.includes('--with-speed')) {
+    speedProbe = true;
+    const guest = await context.storageState();
+    await verifyMerchantSignIn();
+    const merchant = await context.storageState();
+    await verifyAdminSignIn();
+    const admin = await context.storageState();
+    const {measureWebsite} = await import('./measure-website-speed.mjs');
+    await measureWebsite({browser, guest, merchant, admin, origin, out, requests, publicRoutes, mobile:process.argv.includes('--speed-mobile'), customerId:summary.customerId});
+    pass('Production page timings with synthetic API latency');
+    speedProbe = false;
+    if (!process.argv.includes('--with-speed')) return;
+    await context.clearCookies();
+    await go('/');
+  }
   if (process.argv.includes('--account-sign-in') || process.argv.includes('--admin-sign-in')) {
     if (process.argv.includes('--account-sign-in')) await verifyMerchantSignIn();
     await verifyAdminSignIn();
     assert.deepEqual(report.errors, []);
     return;
   }
-  const publicRoutes=['/','/pricing','/demo','/virtual-try-on','/docs','/help','/contact','/privacy','/cookies','/refund-policy','/terms','/terms/2026-10-19','/terms/2026-10-21','/terms/invalid','/status','/changelog','/auth/login','/auth/register','/auth/forgot-password','/auth/terms','/admin-access','/missing-task3-page'];
+  const mobile = await browser.newContext({
+    viewport:{width:390,height:844}, deviceScaleFactor:2, isMobile:true, hasTouch:true,
+  });
+  try {
+    const vitals = [];
+    await mobile.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.href === apiOrigin + '/performance/home' && request.method() === 'POST') {
+        vitals.push({data:request.postDataJSON(),headers:await request.allHeaders()});
+        return route.fulfill({status:204, headers:{'Access-Control-Allow-Origin':origin}});
+      }
+      if ([origin,apiOrigin].includes(url.origin)) return route.continue();
+      return route.abort();
+    });
+    const phone = await mobile.newPage();
+    const cdp = await mobile.newCDPSession(phone);
+    await cdp.send('Network.enable');
+    await cdp.send('Network.emulateNetworkConditions', {
+      offline:false,latency:150,downloadThroughput:1600000/8,uploadThroughput:750000/8,
+    });
+    await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
+    await phone.addInitScript(() => {
+      window.fixtureLcp = 0;
+      new PerformanceObserver(list => {
+        for (const entry of list.getEntries()) window.fixtureLcp = entry.startTime;
+      }).observe({type:'largest-contentful-paint',buffered:true});
+    });
+    await phone.goto(origin,{waitUntil:'load'});
+    await phone.getByRole('heading',{name:'DrapixAI virtual try-on',exact:true}).waitFor();
+    await phone.getByRole('button',{name:'Customize',exact:true}).click();
+    const metric = await phone.evaluate(() => ({
+      firstPaintMs:Math.round(performance.getEntriesByName('first-contentful-paint')[0]?.startTime || 0),
+      observedLcpMs:Math.round(window.fixtureLcp), loadMs:Math.round(performance.getEntriesByType('navigation')[0].loadEventEnd),
+      documentWidth:document.documentElement.scrollWidth, viewport:innerWidth,
+    }));
+    assert.ok(metric.firstPaintMs>0 && metric.loadMs>0 && metric.documentWidth<=metric.viewport);
+    assert.equal(vitals.length,0);
+    const scriptPath = await phone.locator('script[src*="/_next/static/"]').first().getAttribute('src');
+    const scriptResponse = await fetch(new URL(scriptPath,origin), {headers:{'Accept-Encoding':'gzip'}});
+    assert.equal(scriptResponse.status,200);
+    assert.match(scriptResponse.headers.get('cache-control') || '', /immutable/);
+    assert.match(scriptResponse.headers.get('content-encoding') || '', /gzip|br/);
+    await scriptResponse.arrayBuffer();
+    await phone.getByLabel('Measure homepage speed on future visits').check();
+    await phone.getByRole('button',{name:'Save choices',exact:true}).click();
+    await phone.reload({waitUntil:'load'});
+    await phone.getByRole('button',{name:'Open navigation'}).click();
+    await phone.getByRole('button',{name:'Close navigation'}).waitFor();
+    const mobileTrust=phone.getByRole('navigation',{name:'Mobile navigation'}).getByRole('link',{name:'Trust Center'});
+    await mobileTrust.focus();
+    await mobileTrust.press('Escape');
+    assert.ok(await phone.getByRole('button',{name:'Open navigation'}).evaluate(el=>document.activeElement===el));
+    await phone.goto(origin+'/privacy');
+    await phone.waitForTimeout(250);
+    assert.ok(vitals.some(item=>item.data.metric==='LCP'),'expected an opted-in LCP measurement');
+    for (const item of vitals) {
+      assert.deepEqual(Object.keys(item.data).sort(),['consent','metric','rating']);
+      assert.equal(item.headers.cookie,undefined);
+      assert.equal(item.headers.referer,undefined);
+    }
+    await phone.goto(origin,{waitUntil:'load'});
+    const seeExample = phone.getByRole('link',{name:'See before and after',exact:true});
+    assert.equal(await seeExample.getAttribute('href'),'/demo#examples');
+    await seeExample.tap();
+    await phone.waitForURL(origin+'/demo#examples');
+    await phone.waitForFunction(()=>document.documentElement.dataset.theme);
+    const phoneSlider = phone.getByRole('slider');
+    await phoneSlider.waitFor();
+    await phoneSlider.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+    assert.ok(await phoneSlider.evaluate(el=>{
+      const rect=el.getBoundingClientRect();
+      return document.elementFromPoint(rect.right-6,rect.top+rect.height/2)===el;
+    }), 'The right end of the comparison slider must accept touch input');
+    const support=phone.getByRole('button',{name:'Open support assistant'});
+    assert.equal(await support.evaluate(el=>getComputedStyle(el).position),'static');
+    await support.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+    await support.tap();
+    await phone.getByRole('dialog').waitFor();
+    await phone.keyboard.press('Escape');
+    await phone.getByRole('dialog').waitFor({state:'hidden'});
+    report.mobilePerformance = {downloadMbps:1.6,uploadMbps:0.75,latencyMs:150,cpuSlowdown:4,...metric};
+    pass('Cold mobile homepage and navigation work with slow network and CPU; field ratings require a separate opt-in');
+  } catch (error) {
+    const phone = mobile.pages()[0];
+    if (phone) {
+      report.mobileFailurePath = new URL(phone.url()).pathname;
+      await phone.screenshot({path:path.join(out,'mobile-failure.png')}).catch(()=>undefined);
+    }
+    throw error;
+  } finally { await mobile.close(); }
   for(const route of publicRoutes){await go(route);await scan(route);}
   pass('All public pages, archived/current terms, account forms and 404 states scanned');
+  await go('/');
+  const price = (minor, locale) => (minor / 100).toLocaleString(locale, { minimumFractionDigits: minor % 100 ? 2 : 0 });
+  const pair = rates => '₹' + price(rates.INR, 'en-IN') + ' or US$' + price(rates.USD, 'en-US');
+  await page.getByRole('heading',{name:'Try one product for '+trial.days+' days.',exact:true}).waitFor();
+  await page.locator('main:visible').getByText('The trial costs '+pair(trial.amountMinor),{exact:false}).waitFor();
+  const home = await page.locator('main:visible').innerText();
+  assert.ok(home.includes(pair(trial.amountMinor)) && home.includes('for ' + trial.days + ' days'));
+  const sdkDisclosure = page.locator('details:visible').filter({hasText:'Storefront SDK example'});
+  assert.equal(await sdkDisclosure.evaluate(el=>el.open),false);
+  await sdkDisclosure.locator('summary').press('Enter');
+  await sdkDisclosure.getByRole('region',{name:'SDK installation example'}).waitFor();
+  await page.getByRole('link',{name:'Compare plans',exact:true}).click();
+  await page.waitForURL(origin+'/pricing#monthly-plans');
+  const monthly = page.getByRole('region',{name:'Compare monthly plans.'});
+  for (const plan of [starter, growth]) {
+    const card = monthly.locator('article').filter({has:page.getByRole('heading',{name:plan.name,exact:true})});
+    const details = await card.innerText();
+    assert.ok(details.includes(pair(plan.monthlyAmountMinor)));
+    assert.ok(details.includes(plan.quota.toLocaleString('en-US') + ' successful try-ons'));
+    for (const benefit of plan.features) assert.ok(details.includes(benefit));
+  }
+  assert.ok((await page.locator('#pay-as-you-go-api:visible').innerText()).includes('₹' + price(apiMetered.unitAmountMinor, 'en-IN') + ' per successful'));
+  const paidTrial = await page.locator('#paid-trial:visible').innerText();
+  assert.ok(paidTrial.includes(pair(trial.amountMinor)) && paidTrial.includes(trial.quota + ' successful'));
+  pass('Home, trial, both subscription cards, plan features and API price agree with the public catalog');
+  assert.ok((await monthly.innerText()).includes('Trial enrollment is currently closed.'));
+  await monthly.getByRole('link',{name:'Read trial terms'}).click();
+  await page.waitForURL(origin+'/pricing#paid-trial');
+  await page.locator('#paid-trial:visible').getByText(trial.days + '-day paid trial').waitFor();
+  pass('Homepage SDK disclosure, monthly plan comparison and separate paid trial terms work for guests');
+  const volume=page.getByLabel('Successful try-ons per month');
+  for (const count of [0, starter.quota, starter.quota + 1, growth.quota, growth.quota + 1]) {
+    const amount = '₹' + price(count * apiMetered.unitAmountMinor, 'en-IN');
+    const exceeded = [starter, growth].filter(plan => count > plan.quota).length;
+    await volume.fill(String(count));
+    await page.locator('#calculator output').getByText(amount, {exact:true}).last().waitFor();
+    const fit = page.locator('#calculator a');
+    if(count===0) assert.equal(await fit.count(),0);
+    else if(count>growth.quota) await fit.filter({hasText:'Enterprise'}).waitFor();
+    else assert.equal(await fit.getAttribute('href'),'/auth/register?plan='+(count<=starter.quota?'starter':'growth'));
+    assert.equal(await page.locator('#calculator output strong').last().innerText(),amount);
+    assert.equal(await page.locator('#calculator output').getByText('Exceeds plan limit').count(),exceeded);
+  }
+  for(const invalid of ['-1','1.2','1e6','99999999']){
+    await volume.fill(invalid);
+    assert.equal(await volume.getAttribute('aria-invalid'),'true');
+    assert.equal((await page.locator('#calculator output').innerText()).includes('₹'),false);
+  }
+  pass('INR estimates, monthly plan boundaries and invalid quantities checked');
+  await go('/');
+  await page.getByRole('link',{name:'See before and after',exact:true}).click();
+  await page.waitForURL(origin+'/demo#examples');
+  const comparison=page.getByRole('slider');
+  await page.waitForFunction(()=> {
+    const rect = [...document.querySelectorAll('#example-photo')].find(el=>el.getClientRects().length)?.getBoundingClientRect();
+    return rect && rect.top >= 0 && rect.top < window.innerHeight / 2;
+  });
+  assert.equal(requests.filter(r=>r.path==='/demo/tryon').length,0);
+  await comparison.press('End');
+  assert.equal(await comparison.inputValue(),'100');
+  await comparison.press('Home');
+  assert.equal(await comparison.inputValue(),'0');
+  await page.getByRole('button',{name:'Teal blouse',exact:true}).click();
+  assert.equal(await comparison.count(),0);
+  await page.getByRole('button',{name:'Green shirt',exact:true}).click();
+  await comparison.waitFor();
+  pass('Keyboard comparison and result-only example work without generation');
+  const gallery = page.locator('#examples:visible');
+  await gallery.getByRole('button',{name:'Split view',exact:true}).click();
+  assert.equal(await comparison.inputValue(),'50');
+  await gallery.locator('img').evaluateAll(images=>Promise.all(images.map(img=>img.decode())));
+  await gallery.screenshot({path:path.join(out,'01-demo.png')});
+  await gallery.getByRole('link',{name:'Compare plans',exact:true}).click();
+  await page.waitForURL(origin+'/pricing#monthly-plans');
+  await monthly.getByRole('link',{name:'Continue with '+starter.name}).waitFor();
+  await page.evaluate(()=>document.fonts.ready);
+  await monthly.evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
+  await page.screenshot({path:path.join(out,'02-plans.png')});
+  assert.equal(await monthly.getByRole('link',{name:'Create a workspace without choosing a plan'}).getAttribute('href'),'/auth/register');
+  await monthly.getByRole('link',{name:'Continue with '+starter.name}).click();
+  const preference = page.getByRole('combobox',{name:'Plan preference'});
+  await preference.waitFor();
+  assert.equal(await preference.inputValue(),'starter');
+  await preference.selectOption('');
+  await page.getByText('You can choose a plan after signup.').waitFor();
+  await go('/auth/register?plan=pro');
+  assert.equal(await preference.count(),0);
+  pass('Saved comparison leads to monthly plans, optional signup and changeable preferences. Retired plans are ignored.');
+  await go('/demo');
+  const loadVideo = page.getByRole('button', {name:'Load external video', exact:true});
+  await loadVideo.waitFor();
+  assert.equal(embedRequests.length, 0);
+  assert.equal(await page.locator('iframe').count(), 0);
+  await Promise.all([page.waitForResponse(env.NEXT_PUBLIC_DEMO_VIDEO_URL), loadVideo.click()]);
+  assert.equal(embedRequests.length, 1);
+  assert.equal(embedRequests[0].referer, undefined);
+  assert.equal(await page.evaluate(() => localStorage.getItem('drapixaiVisitorId')), null);
+  pass('Optional video contacted its simulated provider only after its separate load button, without a referrer or analytics identifier');
   await go('/docs#agent-install');
   const agentGuide = page.getByRole('region', {name: 'Install with your coding agent', exact: true});
   const release = JSON.parse(fs.readFileSync(path.join(web,'app/lib/storefront-installer-release.json'),'utf8'));
@@ -135,13 +373,95 @@ const run = async () => {
   loginStatus=503;await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.locator('[role="alert"]:not(#__next-route-announcer__)').filter({hasText:'temporarily unavailable'}).waitFor();assert.ok(!await page.locator('[role="alert"]:not(#__next-route-announcer__)').innerText().then(s=>s.includes('INVALID_CREDENTIALS')));
   await delay(2800);assert.ok(await page.locator('[role="alert"]:not(#__next-route-announcer__)').isVisible());
   pass('Login distinguishes invalid credentials from outage; identifies fields and retains the error message');
-  await go('/auth/register');await page.getByLabel('Brand or company name').fill('Synthetic Merchant');await page.getByLabel('Work email',{exact:true}).fill('merchant@fixture.invalid');await page.getByLabel('Password',{exact:true}).fill('synthetic-fixture-password');await page.getByRole('checkbox').check();
+  await go('/pricing#monthly-plans');
+  await monthly.getByRole('link',{name:'Continue with '+growth.name}).click();
+  await preference.waitFor();
+  assert.equal(await preference.inputValue(),'growth');
+  assert.ok((await page.locator('main').innerText()).includes(pair(growth.monthlyAmountMinor)));
+  const googleButton = page.getByRole('button',{name:'Continue with Google',exact:true});
+  await googleButton.waitFor();
+  const privacy = page.getByRole('link',{name:'Privacy Policy',exact:true});
+  assert.ok(await privacy.evaluate(el=>{
+    const rect=el.getBoundingClientRect();
+    const cookie=document.querySelector('button[aria-controls="privacy-preferences-heading"]') ||
+      [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Cookie preferences');
+    return cookie.getBoundingClientRect().top >= rect.bottom;
+  }), 'Cookie preferences must stay clear of signup disclosures');
+  await page.screenshot({path:path.join(out,'03-registration.png'),fullPage:true});
+  assert.ok(await googleButton.isDisabled());
+  const providers = await (await context.request.get(origin+'/api/auth/providers')).json();
+  assert.equal(providers.google.callbackUrl,origin+'/api/auth/callback/google');
+  assert.ok(!JSON.stringify(providers).includes(env.GOOGLE_CLIENT_SECRET));
+  await page.getByRole('checkbox').check();
+  assert.ok(await googleButton.isEnabled());
+  assert.equal(await page.getByLabel('Work email',{exact:true}).inputValue(),'');
+  pass('Google signup is enabled by runtime credentials and the terms choice without filling the email form');
+  await page.getByLabel('Brand or company name').fill('Synthetic Merchant');
+  await page.getByLabel('Work email',{exact:true}).fill('merchant@fixture.invalid');
+  await page.getByRole('checkbox').check();
+  const signupPassword = page.getByLabel('Password',{exact:true});
+  const otpRequests = () => requests.filter(r => r.path === '/auth/register/request-otp').length;
+  const beforeWeakPasswords = otpRequests();
+  for (const weak of ['Short1!a', 'longlowercase!123', 'NOLOWERCASE!123', 'MissingDigitsHere!', 'MissingSymbol123']) {
+    await signupPassword.fill(weak);
+    await page.getByRole('button',{name:'Send verification code',exact:true}).click();
+    assert.equal(await signupPassword.evaluate(input => input.validity.valid),false);
+    assert.equal(otpRequests(),beforeWeakPasswords);
+  }
+  await signupPassword.fill('Synthetic-Fixture-123!');
+  pass('Registration enforces password requirements before requesting an OTP');
   overrides.set('/auth/register/request-otp',{status:429,body:{error:'SYNTHETIC_PRIVATE'}});await page.getByRole('button',{name:'Send verification code',exact:true}).click();await page.locator('#register-feedback[role="alert"]').filter({hasText:'Too many requests'}).waitFor();
   overrides.delete('/auth/register/request-otp');await page.getByRole('button',{name:'Send verification code',exact:true}).click();await page.getByLabel('Email verification code',{exact:true}).fill('123456');
   loginStatus=400;loginError='INVALID_OR_EXPIRED_OTP';await page.getByRole('button',{name:'Verify and create workspace',exact:true}).click();await page.locator('#register-feedback[role="alert"]').filter({hasText:'invalid or has expired'}).waitFor();assert.equal(await page.getByLabel('Email verification code',{exact:true}).getAttribute('aria-invalid'),'true');await scan('/auth/register [invalid code]');
   pass('Registration handles request throttling and an invalid verification code with corrective field-linked errors');
+  loginStatus=200;
+  await page.getByLabel('Email verification code',{exact:true}).fill('654321');
+  await submitAndCheckNavigation('/api/dashboard/session','/onboarding','Verify and create workspace');
+  await page.waitForURL(origin+'/onboarding');
+  await page.getByText('Photo preparation is paused.').waitFor();
+  await page.locator('p').filter({hasText:growth.name+' is your saved preference.'}).waitFor();
+  assert.equal(await page.locator('input[type=file]').count(),0);
+  assert.equal(requests.filter(r=>r.method==='POST' && r.path==='/sdk/catalog/sync').length,0);
+  await scan('/onboarding [paused, preference only]');
+  await page.screenshot({path:path.join(out,'04-paused.png'),fullPage:true});
+  const newAccount = overrides.get('GET /analytics/summary').body;
+  assert.equal(newAccount.selectedPlan,'growth');
+  overrides.set('GET /analytics/summary',{body:{...newAccount,productPreparationEnabled:true}});
+  await page.getByRole('button',{name:'Check availability'}).click();
+  await page.getByRole('heading',{name:'Add a product manually'}).waitFor();
+  await page.screenshot({path:path.join(out,'05-onboarding.png'),fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  const workspaceNav = page.getByRole('navigation',{name:'Workspace navigation'});
+  for (const width of [320,390]) {
+    await page.setViewportSize({width,height:844});
+    assert.ok(await workspaceNav.evaluate(el=>el.scrollWidth<=el.clientWidth),'Workspace links must fit on phones');
+  }
+  await page.screenshot({path:path.join(out,'06-phone.png'),fullPage:true});
+  await page.setViewportSize({width:1440,height:1000});
+  const firstProduct = {productId:'tee-010',productName:'Green shirt',garmentType:'upper'};
+  const photo = {garmentId:'shirt-image',status:'ready',cacheKey:'fixture-ready',garmentType:'upper',productName:firstProduct.productName};
+  overrides.set('POST /sdk/catalog/sync',{body:{items:[firstProduct]}});
+  overrides.set('GET /sdk/catalog',{body:{items:[firstProduct]}});
+  overrides.set('POST /sdk/garments',{body:photo});
+  overrides.set('GET /sdk/garments',{body:{items:[photo]}});
+  await page.getByLabel('Product name').fill(firstProduct.productName);
+  await page.getByLabel('Product ID or SKU').fill(firstProduct.productId);
+  await page.getByLabel('Garment photo').setInputFiles(path.join(web,'app/demo/examples/green-shirt.webp'));
+  await page.getByRole('button',{name:'Add product and check photo'}).click();
+  const confirmPhoto=page.getByRole('button',{name:'Confirm product and photo'});
+  await confirmPhoto.waitFor();
+  assert.ok(await confirmPhoto.isEnabled());
+  assert.ok(await page.getByRole('button',{name:'Add product and check photo'}).isDisabled());
+  overrides.set('GET /sdk/garments',{body:{items:[{...photo,confirmedProductId:firstProduct.productId}]}});
+  await confirmPhoto.click();
+  await page.getByRole('link',{name:'Review your try-on allowance'}).waitFor();
+  assert.equal(await page.getByRole('link',{name:'Open private try-on'}).count(),0);
+  for(const key of ['GET /analytics/summary','POST /sdk/catalog/sync','GET /sdk/catalog','POST /sdk/garments','GET /sdk/garments']) overrides.delete(key);
+  assert.equal(await page.evaluate(async()=> (await fetch('/api/dashboard/session',{method:'DELETE'})).status),200);
+  pass('Email signup carries the plan key through the BFF. Paused intake blocks uploads. A first product can be confirmed without unlocking paid previews.');
   await go('/auth/forgot-password');await page.getByLabel('Work email',{exact:true}).fill('merchant@fixture.invalid');await page.getByRole('button',{name:'Send reset code',exact:true}).click();await page.locator('#reset-feedback').filter({hasText:'If an account exists'}).waitFor();
-  await page.getByLabel('Reset code',{exact:true}).fill('123456');await page.getByLabel('New password',{exact:true}).fill('synthetic-fixture-password');overrides.set('/auth/password-reset/confirm',{status:400,body:{error:'INVALID_OR_EXPIRED_OTP'}});await page.getByRole('button',{name:'Reset password',exact:true}).click();await page.locator('#reset-feedback[role="alert"]').filter({hasText:'invalid or has expired'}).waitFor();await scan('/auth/forgot-password [invalid code]');overrides.delete('/auth/password-reset/confirm');
+  await page.getByLabel('Reset code',{exact:true}).fill('123456');await page.getByLabel('New password',{exact:true}).fill('Synthetic-Fixture-123!');overrides.set('/auth/password-reset/confirm',{status:400,body:{error:'INVALID_OR_EXPIRED_OTP'}});await page.getByRole('button',{name:'Reset password',exact:true}).click();await page.locator('#reset-feedback[role="alert"]').filter({hasText:'invalid or has expired'}).waitFor();await scan('/auth/forgot-password [invalid code]');overrides.delete('/auth/password-reset/confirm');
   pass('Password recovery gives a neutral account-existence response and identifies an invalid reset code');
   await go('/auth/login');await page.getByLabel('Email',{exact:true}).fill('merchant@fixture.invalid');await page.getByLabel('Password',{exact:true}).fill('synthetic-fixture-password');await page.getByLabel('Password',{exact:true}).focus();await page.keyboard.press('Tab');assert.equal(await page.getByRole('button',{name:'Show password',exact:true}).evaluate(el=>el===document.activeElement),true);await page.keyboard.press('Enter');assert.equal(await page.getByLabel('Password',{exact:true}).getAttribute('type'),'text');await page.keyboard.press('Enter');
   await page.getByRole('button',{name:'Cookie preferences',exact:true}).focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>document.activeElement?.id==='privacy-preferences-heading');await scan('/auth/login [cookie preferences]');await page.getByRole('button',{name:'Reject optional',exact:true}).focus();await page.keyboard.press('Enter');assert.equal(await page.getByRole('button',{name:'Cookie preferences',exact:true}).evaluate(el=>el===document.activeElement),true);
@@ -251,7 +571,7 @@ const run = async () => {
   overrides.set('/ready',{status:503,body:{status:'not_ready',checks:{database:false,redis:true,ai:false,inferenceEnabled:false}}});
   assert.equal(await page.evaluate(async()=>(await fetch('/api/health')).status),503);
   overrides.delete('/ready');pass('Paused inference preserves healthy CPU readiness and still reports dependency failures');
-  ready=false;await go('/demo');await page.getByRole('status').filter({hasText:'Demo generation is currently unavailable'}).waitFor();await page.locator('label:has-text("Person image") input[type="file"]:visible').setInputFiles({name:'synthetic.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic invalid image')});await page.locator('[role="alert"]:not(#__next-route-announcer__)').filter({hasText:'JPEG, PNG, or WebP'}).waitFor();await page.getByRole('checkbox').check();assert.equal(await page.getByRole('button',{name:'Run Free Try-On',exact:true}).isDisabled(),true);assert.equal(requests.filter(r=>r.path==='/demo/tryon').length,0);await scan('/demo [unavailable and invalid file]');ready=true;
+  ready=false;await go('/demo');await page.getByRole('status').filter({hasText:'Generation is offline'}).waitFor();await page.locator('label:has-text("Person image") input[type="file"]:visible').setInputFiles({name:'synthetic.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic invalid image')});await page.locator('[role="alert"]:not(#__next-route-announcer__)').filter({hasText:'JPEG, PNG, or WebP'}).waitFor();await page.getByRole('checkbox').check();assert.equal(await page.getByRole('button',{name:'Try-on unavailable',exact:true}).isDisabled(),true);assert.equal(requests.filter(r=>r.path==='/demo/tryon').length,0);await scan('/demo [unavailable and invalid file]');ready=true;
   pass('An HTTP 500 readiness body cannot claim healthy service; unavailable demo and invalid files send no generation request');
   await page.evaluate(()=>localStorage.setItem('drapixai-theme','dark'));overrides.set('/account/profile',{body:{...profile,themePreference:'dark'}});
   for(const route of ['/dashboard','/settings','/subscription','/sdk-install']){await go(route);await page.locator('h1').first().waitFor();await scan(route+' [dark]');}overrides.delete('/account/profile');await page.evaluate(()=>localStorage.setItem('drapixai-theme','light'));
@@ -264,14 +584,14 @@ const run = async () => {
   const lookupPath = '/admin/customers/lookup';
   overrides.set('POST ' + lookupPath, {body: {
     customerId: summary.customerId, companyName: summary.companyName, email: summary.email,
-    mobileNumber: null, planName: 'Starter', active: true, subscriptionStatus: 'active', validUntil: '2027-01-10T00:00:00Z',
+    mobileNumber: null, planName: starter.name, active: true, subscriptionStatus: 'active', validUntil: '2027-01-10T00:00:00Z',
   }});
   const lookupRequest = page.waitForRequest(req => req.url() === origin + '/api/admin/proxy/customers/lookup' && req.method() === 'POST');
   await lookup.getByLabel('Customer ID').fill(summary.customerId);
   await lookup.getByRole('button', {name: 'Find customer'}).click();
   assert.deepEqual((await lookupRequest).postDataJSON(), {customerId: summary.customerId});
   await lookup.getByText(summary.companyName, {exact:true}).waitFor();
-  await lookup.getByText('Starter', {exact:true}).waitFor();
+  await lookup.getByText(starter.name, {exact:true}).waitFor();
   overrides.set('POST ' + lookupPath, {status:404, body:{error:'CUSTOMER_NOT_FOUND'}});
   await lookup.getByLabel('Customer ID').fill('DPX-0000000000000000');
   await lookup.getByRole('button', {name:'Find customer'}).click();
@@ -294,9 +614,9 @@ const run = async () => {
   for (const role of ['admin','dashboard']) {
     assert.equal(await sessionCall(role,'POST',{password:'x'.repeat(9000)}),413);
   }
-  overrides.set('/analytics/summary',{status:503,body:{error:'UNAVAILABLE'}});
+  overrides.set('/analytics/identity',{status:503,body:{error:'UNAVAILABLE'}});
   assert.equal(await sessionCall('dashboard','POST',{apiKey:'synthetic-direct'}),503);
-  overrides.delete('/analytics/summary');
+  overrides.delete('/analytics/identity');
   for (const role of ['admin','dashboard']) {
     overrides.set('/auth/logout',{status:503,body:{error:'UNAVAILABLE'}});
     assert.equal(await sessionCall(role,'DELETE'),503);
@@ -320,6 +640,6 @@ finally{
   api.closeAllConnections();await new Promise(r=>api.close(r));
   for(const[name,bytes]of before){const file=path.join(web,name);if(generated&&fs.readFileSync(file).equals(generated.get(name)))fs.writeFileSync(file,bytes);}
   const websiteSources=[];const inventory=dir=>{for(const entry of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);if(entry.isDirectory())inventory(file);else if(/\.(tsx?|css)$/.test(file))websiteSources.push(path.relative(root,file).replaceAll('\\','/'));}};inventory(path.join(web,'app'));
-  for(const file of ['scripts/verify-website-experience.mjs',...websiteSources,'apps/web/proxy.ts','apps/web/next.config.js','apps/web/package.json','apps/web/package-lock.json','apps/api/src/legal/terms-metadata.json'])if(fs.existsSync(path.join(root,file)))report.sourceSha256[file]=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex');
+  for(const file of ['scripts/verify-website-experience.mjs','scripts/measure-website-speed.mjs',...websiteSources,'apps/api/src/lib/public-plan-catalog.json','apps/api/src/lib/product-catalog.ts','apps/web/proxy.ts','apps/web/next.config.js','apps/web/package.json','apps/web/package-lock.json','apps/api/src/legal/terms-metadata.json'])if(fs.existsSync(path.join(root,file)))report.sourceSha256[file]=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex');
   report.completedAt=new Date().toISOString();fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify({passed:report.passed,checks:report.checks.length,auditedStates:report.accessibility.length,violations:report.accessibility.flatMap(r=>r.violations).length,evidence:path.relative(root,path.join(out,'report.json')),failure:report.failure}));
 }

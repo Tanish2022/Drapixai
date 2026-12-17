@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { DISCOVERY_PAGES } from '@/app/lib/discovery-pages';
+import { BUSINESS_DETAILS } from '@/app/lib/business-details';
 import LegalPage from '@/app/components/LegalPage';
 
 export const metadata: Metadata = DISCOVERY_PAGES['/privacy'];
@@ -9,21 +10,23 @@ export default function PrivacyPage() {
     <LegalPage
       eyebrow="Privacy Policy"
       title="Privacy Policy"
-      updatedLabel="Privacy notice version: 2026-10-18 · Business details updated October 19, 2026"
+      updatedLabel="Notice updated December 8, 2026 · Shopper photo consent version 2026-10-18"
       summary="This policy explains what information DrapixAI collects when merchants and shoppers use virtual try-on, how we use it, and how we protect it."
       sections={[
         {
           heading: 'Who Operates DrapixAI',
           body: [
-            'DrapixAI is operated by DRAPIXAI SOFTWARE SOLUTIONS LLP, registered in India. Our business postal address is A-104, Avadh highland, S.P. Ring road, Bhadaj, Ahmedabad, Gujarat, 380060, India.',
+            `DrapixAI is operated by ${BUSINESS_DETAILS.legalName}, registered in India with limited liability (LLPIN ${BUSINESS_DETAILS.llpin}). Our registered office is ${BUSINESS_DETAILS.address}.`,
             'Email support@drapixai.com or call +91 63510 79022 for enquiries, privacy requests or grievances. See /contact for the business contact details.',
           ],
         },
         {
           heading: 'Information We Collect',
           body: [
-            'For a merchant workspace we process the account email, brand or company name, protected authentication credentials, selected plan, usage records and messages you send us. Optional profile details are not required by the registration form. Hosted checkout providers process payment details; do not send payment-card numbers to support.',
-            'When shoppers use try-on features, DrapixAI transiently processes the submitted person photo and generated preview only to complete that requested try-on. Brand garment images and product mappings are processed separately as merchant-owned catalog assets.',
+            'For a merchant workspace we process the account email, brand or company name, protected authentication credentials, selected plan, usage records and messages you send us. We assign a Customer ID. If you add a phone number or store domain, we use those details for your account and store setup. We store a password hash. If you enable two-factor authentication, we store an encrypted authenticator secret and recovery-code hashes. Hosted checkout providers process payment details; do not send payment-card numbers to support.',
+            'For billing we keep the plan or usage period, bill or invoice reference, payment-provider references, billable units, amount and status. We use these records to calculate charges and resolve disputes. A successful pay-as-you-go try-on can count towards the merchant’s monthly API bill.',
+            'For security and account terms we record events such as sign-in and key changes, agreement version and acceptance time. Some security records contain a hashed IP address. The on-page support assistant matches questions in your browser. If you email support, we receive the information you include in that email.',
+            'When shoppers use try-on features, DrapixAI transiently processes the submitted person photo and generated preview only to complete that requested try-on. We also process the selected product, the permission decision, result status, timing and any feedback you submit about the preview. Merchants supply garment images and product mappings for their catalogs.',
           ],
         },
         {
@@ -54,6 +57,7 @@ export default function PrivacyPage() {
           heading: 'Optional Analytics and External Media',
           body: [
             'Optional website analytics is off until you choose Accept analytics. It records a random browser identifier, public page names and a limited set of interaction labels; it does not need your account email, full referring URL, page title, form contents or photo. Private workspace and authentication pages are excluded from this website analytics path.',
+            'In Customize, you may separately allow speed measurement on future homepage visits. Your browser sends only the metric name and a coarse rating for loading, interaction or layout stability. The API counts those ratings without a visitor ID, account ID or page URL. Turn the choice off at any time.',
             'Use Cookie preferences to reject or withdraw optional analytics without losing core service access. Withdrawal stops subsequent events and removes the browser identifier when storage is writable; it does not automatically erase earlier server records. Read /cookies for storage names, durations and choices.',
             'An external demo video connects to its displayed provider only after you choose Load external video. That provider receives connection data such as your IP address and browser details and may use its own storage. Loading a video is optional and separate from analytics consent.',
           ],
@@ -68,7 +72,7 @@ export default function PrivacyPage() {
         {
           heading: 'Your Rights and Contact',
           body: [
-            'Depending on your location, you may have rights to access, correct, delete, or restrict certain personal information. You may also have the right to object to certain processing or request a copy of your data.',
+            'Depending on your location, you may have rights to access, correct, delete, or restrict certain personal information. You may also have the right to object, request a portable copy of your data, or complain to your local data protection authority.',
             'For access, correction, deletion, withdrawal or a privacy grievance, contact support@drapixai.com with a brief description and an account reference only if needed. We may need proportionate identity or merchant-authority checks; do not send a photo ID or shopper image by default. Financial, security or legal obligations may limit erasure and should be explained in the response.',
             'For a try-on embedded in a merchant store, contact that merchant as well: it controls its storefront and may hold separate records. Legal operator and business-contact information is published on /contact. Support requests can be sent to support@drapixai.com.',
           ],

@@ -3,7 +3,7 @@ import DemoClient from './DemoClient';
 
 export const metadata: Metadata = {
   title: 'Virtual Try-On Demo',
-  description: 'Explore the DrapixAI evaluation interface. Try-on availability depends on the current environment and launch approval.',
+  description: 'See how to try a shirt or blouse with a personal photo, prepare both images and check the AI preview for changes.'
 };
 
 export default function DemoPage() {

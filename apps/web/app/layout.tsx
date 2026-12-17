@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { connection } from 'next/server';
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import './globals.css';
 import Providers from './providers';
 import SupportAssistant from './components/SupportAssistant';
@@ -80,13 +80,16 @@ export default async function RootLayout({
   // attach that nonce to Next.js bootstrap scripts and would block hydration.
   await connection();
   const pathname = (await headers()).get('x-drapixai-pathname');
+  // Pass only a hint. NextAuth still validates any session, including chunked cookies.
+  const hasOAuthCookie = (await cookies()).getAll().some(({ name }) =>
+    /^(?:__Secure-)?next-auth[.]session-token(?:[.]\d+)?$/.test(name));
   return (
     <html lang="en" data-scroll-behavior="smooth">
       <body className="bg-background text-foreground antialiased">
         {pathname === '/' && <StructuredData data={{
           '@context': 'https://schema.org', '@graph': [
             { '@type': 'Organization', '@id': `${discoveryPolicy.PUBLIC_ORIGIN}/#organization`,
-              name: 'DrapixAI', legalName: BUSINESS_DETAILS.legalName, url: discoveryPolicy.PUBLIC_ORIGIN,
+              name: 'DrapixAI', legalName: BUSINESS_DETAILS.legalName, identifier: BUSINESS_DETAILS.llpin, url: discoveryPolicy.PUBLIC_ORIGIN,
               email: BUSINESS_DETAILS.email, telephone: '+916351079022', address: BUSINESS_DETAILS.address },
             { '@type': 'WebSite', '@id': `${discoveryPolicy.PUBLIC_ORIGIN}/#website`,
               url: discoveryPolicy.PUBLIC_ORIGIN, name: 'DrapixAI',
@@ -94,9 +97,9 @@ export default async function RootLayout({
           ],
         }} />}
         <SkipToContent />
-        <Providers>
-          <SupportAssistant />
+        <Providers hasOAuthCookie={hasOAuthCookie}>
           {children}
+          <SupportAssistant />
         </Providers>
       </body>
     </html>

@@ -2,6 +2,7 @@
 
 import { SessionProvider, useSession } from 'next-auth/react';
 import { useEffect } from 'react';
+import HomePerformance from './components/HomePerformance';
 import SiteAnalytics from './components/SiteAnalytics';
 import PrivacyPreferences from './components/PrivacyPreferences';
 
@@ -31,14 +32,14 @@ function SessionSync() {
   return null;
 }
 
-export default function Providers({ children }: { children: React.ReactNode }) {
+export default function Providers({ children, hasOAuthCookie }: { children: React.ReactNode; hasOAuthCookie: boolean }) {
   return (
-    <SessionProvider>
+    <SessionProvider session={hasOAuthCookie ? undefined : null}>
       <ThemeSync />
       <SiteAnalytics />
-      <PrivacyPreferences />
+      <HomePerformance />
       <SessionSync />
-      {children}
+      <PrivacyPreferences>{children}</PrivacyPreferences>
     </SessionProvider>
   );
 }

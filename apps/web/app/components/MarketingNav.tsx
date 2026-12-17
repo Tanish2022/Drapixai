@@ -21,7 +21,7 @@ export default function MarketingNav({ active }: MarketingNavProps) {
           <BrandLogo />
         </Link>
 
-        <nav className="order-3 flex w-full items-center justify-between border-t border-black/10 pt-3 md:order-none md:w-auto md:gap-4 md:border-0 md:pt-0 lg:gap-7" aria-label="Primary navigation">
+        <nav className="order-3 flex w-full flex-wrap items-center justify-between border-t border-black/10 pt-3 md:order-none md:w-auto md:gap-4 md:border-0 md:pt-0 lg:gap-7" aria-label="Primary navigation">
           {links.map((link) => (
             <Link
               key={link.href}
@@ -32,6 +32,7 @@ export default function MarketingNav({ active }: MarketingNavProps) {
               {link.label}
             </Link>
           ))}
+          <Link href="/auth/login" className="inline-flex min-h-11 items-center px-1 text-sm font-semibold text-[#183f32] sm:hidden">Sign in</Link>
         </nav>
 
         <div className="flex items-center gap-2">

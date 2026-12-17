@@ -9,6 +9,7 @@ let storageWriteFailed = false;
 export type PrivacyPreferences = {
   version: 1;
   analytics: boolean;
+  performance?: boolean;
   updatedAt: number;
   expiresAt: number;
 };
@@ -22,7 +23,7 @@ export const readPrivacyPreferences = (): PrivacyPreferences | null => {
       || !Number.isFinite(value.updatedAt) || !Number.isFinite(value.expiresAt)
       || value.updatedAt > now || value.expiresAt <= now
       || value.expiresAt - value.updatedAt !== PRIVACY_MAX_AGE_MS) return null;
-    return { version: 1, analytics: value.analytics, updatedAt: value.updatedAt, expiresAt: value.expiresAt };
+    return { version: 1, analytics: value.analytics, performance: value.performance === true, updatedAt: value.updatedAt, expiresAt: value.expiresAt };
   } catch {
     // Restricted storage must never break the website or enable tracking.
     return null;
@@ -46,12 +47,12 @@ export function subscribeToPrivacyChanges(onChange: () => void) {
   };
 }
 
-export const savePrivacyPreferences = (analytics: boolean): boolean => {
+export const savePrivacyPreferences = (analytics: boolean, performance = false): boolean => {
   if (typeof window === 'undefined') return false;
   const updatedAt = Date.now();
   try {
     window.localStorage.setItem(PRIVACY_STORAGE_KEY, JSON.stringify({
-      version: 1, analytics, updatedAt, expiresAt: updatedAt + PRIVACY_MAX_AGE_MS,
+      version: 1, analytics, performance, updatedAt, expiresAt: updatedAt + PRIVACY_MAX_AGE_MS,
     } satisfies PrivacyPreferences));
     storageWriteFailed = false;
     if (!analytics) clearAnalyticsIdentifier();
