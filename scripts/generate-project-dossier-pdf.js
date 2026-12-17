@@ -84,7 +84,7 @@ const sections = [
     kind: 'section',
     title: '6. Pricing And Commercial Shape',
     bullets: [
-      'Trial: 300 try-ons over 12 days.',
+      'Paid trial: up to 120 successful try-ons over 10 days for INR 1 or USD 1.',
       'Starter: entry paid plan for smaller brands.',
       'Growth: higher-volume plan for stores with more usage.',
       'Pro: shown as future-facing / coming soon.',

@@ -397,7 +397,7 @@ def create_business_pdf() -> Path:
     story.append(Paragraph("Planned subscription structure", STYLES["h2"]))
     pricing = [
         ["Starter", "INR 2,999 or US$39/month", "500 successful try-ons", "Shared monthly SDK and API quota"],
-        ["Growth", "INR 14,999 or US$199/month", "5,000 successful try-ons", "Shared monthly SDK and API quota"],
+        ["Growth", "INR 5,999 or US$79/month", "2,000 successful try-ons", "Shared monthly SDK and API quota"],
         ["Enterprise", "Custom", "100,000+ or dedicated capacity", "Contracted volume, onboarding, support, and SLA"],
     ]
     story.append(Table([[Paragraph("Plan", STYLES["eyebrow"]), Paragraph("Price", STYLES["eyebrow"]), Paragraph("Included usage", STYLES["eyebrow"]), Paragraph("Commercial basis", STYLES["eyebrow"])]] + [[Paragraph(cell, STYLES["body_small"]) for cell in row] for row in pricing], colWidths=[28 * mm, 36 * mm, 50 * mm, 60 * mm], repeatRows=1, style=TableStyle([("BACKGROUND", (0, 0), (-1, 0), MINT), ("BOX", (0, 0), (-1, -1), 0.7, LINE), ("INNERGRID", (0, 0), (-1, -1), 0.4, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 7)])))
@@ -619,7 +619,7 @@ def create_website_pdf() -> Path:
 
     add_screenshot_page(
         "Pricing and Billing Model",
-        "Starter includes 500 successful try-ons for INR 2,999 or US$39 per month. Growth includes 5,000 for INR 14,999 or US$199 per month. The storefront SDK and REST API share the allowance. Only the first successful publishable result uses quota. Both plans use the Standard quality pipeline.",
+        "Starter includes 500 successful try-ons for INR 2,999 or US$39 per month. Growth includes 2,000 for INR 5,999 or US$79 per month. The storefront SDK and REST API share the allowance. Only the first successful publishable result uses quota. Both plans use the Standard quality pipeline.",
         "pricing.png",
     )
 

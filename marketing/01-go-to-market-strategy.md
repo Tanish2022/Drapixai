@@ -18,7 +18,7 @@
 - Rule: Do not mix Track A and Track B in the same outreach batch or campaign assets.
 
 ## 3) Pre-Launch Offer
-- 300 try-ons free trial over 12 days.
+- Up to 120 successful try-ons over 10 days for ₹1 or US$1.
 - Low-risk pilot with measurable outcomes in 7 to 14 days.
 - Integration-first onboarding: upload garments, product discovery, suggested mapping, human confirmation, preview, then launch.
 

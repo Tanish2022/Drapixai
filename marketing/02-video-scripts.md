@@ -18,7 +18,7 @@ Use these as short-form videos for LinkedIn, Instagram Reels, and YouTube Shorts
   - On-screen text: "Upload -> Map -> Preview -> Launch"
 - CTA (22-30s):
   - Voiceover: "Join our pre-launch partner cohort and run your pilot this month."
-  - On-screen text: "Start 300 free trial try-ons"
+  - On-screen text: "120 trial try-ons over 10 days for ₹1 or US$1"
 
 ## Video 2: 45s Problem-Solution
 - Goal: Consideration
@@ -51,7 +51,7 @@ Use these as short-form videos for LinkedIn, Instagram Reels, and YouTube Shorts
 - Scene 4 (36-50s):
   - Voiceover: "Step four: run preview try-ons, validate quality, and move into production."
 - Scene 5 (50-60s):
-  - Voiceover: "Start with 300 trial try-ons and scale to paid volume only after results look right."
+  - Voiceover: "Review up to 120 successful try-ons during the paid trial."
 
 ## Video 4: 20s Paid Ad Cutdown
 - Goal: Acquisition
@@ -84,5 +84,5 @@ Use these as short-form videos for LinkedIn, Instagram Reels, and YouTube Shorts
 - Format: CTA-focused
 
 ### Script
-- Voiceover: "Still evaluating virtual try-on? Run your DrapixAI pilot with 300 free try-ons and decide with real results."
+- Voiceover: "Evaluate DrapixAI on your catalog with up to 120 successful previews in the 10-day paid trial."
 - On-screen text: "Pre-launch partner slots open"

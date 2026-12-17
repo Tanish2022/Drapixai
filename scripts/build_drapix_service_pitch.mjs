@@ -248,7 +248,7 @@ const slides = [
       {
         title: "Proof first",
         body:
-          "Brands can start with a 300 try-on trial over 12 days and see whether the product actually fits their catalog and quality bar.",
+          "Brands can review up to 120 successful try-ons during the 10-day paid trial to see how their catalog looks.",
       },
       {
         title: "Simple public plans",
@@ -961,7 +961,7 @@ async function writePlanningNotes() {
       "Content discipline:",
       "- No invented traction, ROI, valuation, or market size metrics.",
       "- Product scope framed honestly around current upper-body rollout readiness.",
-      "- Commercial details stay factual: 300 try-on trial, 12-day trial window, public plans, and enterprise path.",
+      "- Commercial details stay factual: up to 120 successful try-ons in the 10-day paid trial, public plans, and enterprise path.",
       "- CTA positioned as pilot or strategic rollout partnership, not capital raise.",
     ].join("\n"),
     "utf8"

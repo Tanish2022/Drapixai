@@ -55,7 +55,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 8 0 R >>
 endobj
 8 0 obj
-<< /Length 3344 >>
+<< /Length 3385 >>
 stream
 BT /F1 11 Tf 1 0 0 1 52.00 782.00 Tm (The product should not currently promise full-body support, every apparel class, or) Tj ET
 BT /F1 11 Tf 1 0 0 1 52.00 767.00 Tm (a universal cross-platform rollout. Full-body is positioned as future work rather) Tj ET
@@ -92,7 +92,7 @@ BT /F1 11 Tf 1 0 0 1 52.00 159.00 Tm (their own garments first, then move into p
 BT /F1 11 Tf 1 0 0 1 52.00 144.00 Tm (trustworthy enough for live rollout.) Tj ET
 BT /F1 11 Tf 1 0 0 1 52.00 121.00 Tm (One practical note: pricing language and some backend quota values should be) Tj ET
 BT /F1 11 Tf 1 0 0 1 52.00 106.00 Tm (reconciled before billing is treated as final.) Tj ET
-BT /F1 11 Tf 1 0 0 1 52.00 83.00 Tm (- Trial: 300 try-ons over 12 days.) Tj ET
+BT /F1 11 Tf 1 0 0 1 52.00 83.00 Tm (- Paid trial: up to 120 successful try-ons over 10 days for INR 1 or USD 1.) Tj ET
 BT /F1 10 Tf 1 0 0 1 473.00 24.00 Tm (Page 2 of 6) Tj ET
 endstream
 endobj
@@ -100,7 +100,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 10 0 R >>
 endobj
 10 0 obj
-<< /Length 2868 >>
+<< /Length 2873 >>
 stream
 BT /F1 11 Tf 1 0 0 1 52.00 782.00 Tm (- Starter: entry paid plan for smaller brands.) Tj ET
 BT /F1 11 Tf 1 0 0 1 52.00 764.00 Tm (- Growth: higher-volume plan for stores with more usage.) Tj ET
@@ -128,7 +128,7 @@ BT /F1 11 Tf 1 0 0 1 52.00 336.00 Tm (- Scheduled background work: node-cron.) T
 BT /F1 10 Tf 1 0 0 1 52.00 318.00 Tm () Tj ET
 BT /F2 17 Tf 1 0 0 1 52.00 284.00 Tm (9. AI Stack) Tj ET
 BT /F1 11 Tf 1 0 0 1 52.00 255.00 Tm (- Runtime: Python FastAPI service.) Tj ET
-BT /F1 11 Tf 1 0 0 1 52.00 237.00 Tm (- Core try-on engine: CatVTON pipeline.) Tj ET
+BT /F1 11 Tf 1 0 0 1 52.00 237.00 Tm (- Core try-on engine: stock FASHN VTON v1.5.) Tj ET
 BT /F1 11 Tf 1 0 0 1 52.00 219.00 Tm (- Garment pipeline: preprocessing, validation, cache storage, and retrieval.) Tj ET
 BT /F1 11 Tf 1 0 0 1 52.00 201.00 Tm (- Request safety: internal service token for API-to-AI calls.) Tj ET
 BT /F1 11 Tf 1 0 0 1 52.00 183.00 Tm (- Upper-body enforcement and standard-quality enforcement in the live path.) Tj ET
@@ -273,16 +273,16 @@ xref
 0000000429 00000 n 
 0000003374 00000 n 
 0000003510 00000 n 
-0000006906 00000 n 
-0000007043 00000 n 
-0000009964 00000 n 
-0000010102 00000 n 
-0000013600 00000 n 
-0000013738 00000 n 
-0000016795 00000 n 
-0000016933 00000 n 
+0000006947 00000 n 
+0000007084 00000 n 
+0000010010 00000 n 
+0000010148 00000 n 
+0000013646 00000 n 
+0000013784 00000 n 
+0000016841 00000 n 
+0000016979 00000 n 
 trailer
 << /Size 17 /Root 1 0 R >>
 startxref
-19294
+19340
 %%EOF

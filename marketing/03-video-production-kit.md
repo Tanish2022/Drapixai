@@ -43,7 +43,7 @@ Use these prompts for scene generation in tools like Runway/Sora/Pika.
 
 ## 5) CTA Variants
 - "Book your 20-min pilot setup."
-- "Start your 300 try-on trial."
+- "Explore the 10-day paid trial with up to 120 successful try-ons."
 - "Join pre-launch partner cohort."
 
 ## 6) Weekly Publishing Cadence
