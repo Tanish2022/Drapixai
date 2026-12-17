@@ -1,4 +1,9 @@
+import { catalog, monthlyNames, pricePair } from './product-info';
+
 export const trialDetailsUrl = '/pricing#paid-trial';
-export const trialPrice = '₹1 or US$1';
-export const trialTerms = 'The 10-day trial has a one-time charge. At enrollment, authorize recurring monthly payments by card or, for INR payments, UPI AutoPay. Your selected plan renews after day 10 unless you cancel before renewal.';
-export const trialAvailability = 'Live enrollment is closed. Razorpay test checkout is available in configured test accounts.';
+export const trialDays = catalog.trial.days;
+export const trialPrice = pricePair(catalog.trial.amountMinor);
+export const upiAvailable = catalog.trial.paymentMethods.INR.includes('upi');
+const mandate = upiAvailable ? 'card or, in India, UPI AutoPay for INR' : 'card';
+export const trialTerms = `${monthlyNames} require authorization for monthly payments by ${mandate}. Your plan renews at its monthly price after day ${trialDays} unless you cancel first.`;
+export const trialAvailability = `Trial enrollment is currently ${catalog.trial.publicEnrollment}.`;

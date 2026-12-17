@@ -100,7 +100,7 @@ cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_ke
         if (url.pathname.includes('tryon-results') || url.pathname.includes('garments')) return json({ items: [] });
         return json({ ok: true });
       }
-      if (url.pathname === '/analytics/summary') return json({ ok: true });
+      if (['/analytics/summary','/analytics/identity'].includes(url.pathname)) return json({ ok: true });
       return json({ error: 'UNKNOWN_FIXTURE_PATH' }, 404);
     });
     const apiPort = await listen(api);

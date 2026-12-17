@@ -5,7 +5,8 @@ import { DASHBOARD_SESSION_COOKIE, readDashboardSessionToken } from '@/app/lib/d
 import { getToken } from 'next-auth/jwt';
 import { readAccountTermsState } from '@/app/lib/account-terms-server';
 import archivedTerms from '../api/src/legal/terms-2026-10-19.json';
-import currentTerms from '../api/src/legal/terms-2026-10-21.json';
+import octoberTerms from '../api/src/legal/terms-2026-10-21.json';
+import currentTerms from '../api/src/legal/terms-2026-12-08.json';
 import discoveryPolicy from '@/app/lib/discovery-policy.cjs';
 import { discoveryPage } from '@/app/lib/discovery-pages';
 
@@ -70,7 +71,7 @@ export async function proxy(req: NextRequest) {
   requestHeaders.set('Content-Security-Policy', policy);
   // Reject unknown versions before rendering starts. A streamed notFound()
   // response can otherwise keep HTTP 200 even though its body is an error page.
-  if (pathname.startsWith('/terms/') && ![archivedTerms.version, currentTerms.version].includes(pathname.slice('/terms/'.length).replace(/\/$/, ''))) {
+  if (pathname.startsWith('/terms/') && ![archivedTerms.version, octoberTerms.version, currentTerms.version].includes(pathname.slice('/terms/'.length).replace(/\/$/, ''))) {
     return withCsp(new NextResponse('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Terms version not found | DrapixAI</title></head><body><main><h1>Terms version not found</h1><p>This terms version is not available.</p><p><a href="/terms">Read the current terms</a></p><p><a href="/contact">Contact support</a></p></main></body></html>', {
       status: 404,
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store' },

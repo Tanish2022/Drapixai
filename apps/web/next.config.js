@@ -3,6 +3,11 @@ const path = require('path');
 const { publicIndexingEnabled } = require('./app/lib/discovery-policy.cjs');
 
 const isProduction = process.env.NODE_ENV === 'production';
+if (isProduction) {
+  const { checkPublicAssets, checkPublicEnvironment } = require('./check-public-assets.cjs');
+  checkPublicAssets(path.join(__dirname, 'public'));
+  checkPublicEnvironment(process.env);
+}
 
 const privateNoIndexHeaders = [
   { key: 'X-Robots-Tag', value: 'noindex, nofollow, noarchive' },
@@ -35,6 +40,7 @@ const securityHeaders = [
 
 const nextConfig = {
   poweredByHeader: false,
+  compress: true,
   ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   turbopack: {
     root: path.join(__dirname, '..', '..'),
@@ -44,6 +50,11 @@ const nextConfig = {
       {
         source: '/:path*',
         headers: [...securityHeaders, ...(!publicIndexingEnabled() ? privateNoIndexHeaders : [])],
+      },
+      {
+        // Published installer URLs include their SHA-256 digest.
+        source: '/installers/:name([a-zA-Z0-9.-]+-[0-9a-f]{64}\\.tgz)',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
       },
       ...privateNoIndexSources.map((source) => ({
         source,

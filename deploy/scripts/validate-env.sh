@@ -256,7 +256,7 @@ if [[ "$profile" == "web" ]]; then
   require_min_length DRAPIXAI_AUTH_SYNC_TOKEN 32
   require_min_length DRAPIXAI_DASHBOARD_PROXY_TOKEN 32
   require_digest_pinned_release_image DRAPIXAI_WEB_RELEASE_IMAGE
-  if [[ "${NEXT_PUBLIC_GOOGLE_AUTH_ENABLED:-0}" == "1" ]]; then
+  if [[ "${DRAPIXAI_GOOGLE_AUTH_ENABLED:-${NEXT_PUBLIC_GOOGLE_AUTH_ENABLED:-0}}" == "1" ]]; then
     require_var GOOGLE_CLIENT_ID
     require_var GOOGLE_CLIENT_SECRET
   fi

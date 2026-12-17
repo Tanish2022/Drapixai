@@ -37,7 +37,7 @@ async function validateApiKeyAndStartSession(apiKey: string) {
     return unavailable();
   }
 
-  const response = await fetch(`${SERVER_API_BASE_URL}/analytics/summary`, {
+  const response = await fetch(`${SERVER_API_BASE_URL}/analytics/identity`, {
     headers: getDashboardValidationHeaders(apiKey),
     signal: AbortSignal.timeout(10000),
     cache: 'no-store',

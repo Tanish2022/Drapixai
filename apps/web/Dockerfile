@@ -47,6 +47,8 @@ COPY --from=build --chown=node:node /app/apps/web/package.json /app/apps/web/pac
 COPY --from=build --chown=node:node /app/apps/web/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/apps/web/.next ./.next
 COPY --from=build --chown=node:node /app/apps/web/public ./public
+COPY --from=build --chown=node:node /app/apps/web/next.config.js /app/apps/web/check-public-assets.cjs ./
+COPY --from=build --chown=node:node /app/apps/web/app/lib/discovery-policy.cjs ./app/lib/discovery-policy.cjs
 
 USER nonroot
 EXPOSE 3000

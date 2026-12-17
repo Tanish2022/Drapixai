@@ -185,7 +185,9 @@ Required only if Google login is enabled:
 
 - `GOOGLE_CLIENT_ID`
 - `GOOGLE_CLIENT_SECRET`
-- `NEXT_PUBLIC_GOOGLE_AUTH_ENABLED=1`
+- `DRAPIXAI_GOOGLE_AUTH_ENABLED=1` in the web server environment. Set it to `0` to switch Google off. Older deployments may still use `NEXT_PUBLIC_GOOGLE_AUTH_ENABLED`.
+
+For local testing create a Web application OAuth client in Google Auth Platform. Set the audience to External, keep publishing status in Testing, and add the tester’s Google account. For the default Windows website origin use `NEXTAUTH_URL=http://localhost:3000` and register the exact redirect URI `http://localhost:3000/api/auth/callback/google`. A staging HTTPS origin needs its own matching callback. Keep the client secret on the web server, use the same private auth sync secret on the web and API, and restart after changing credentials. Confirm the runtime provider at `/api/auth/providers`, then test the Google account chooser, return to DrapixAI, terms acceptance and merchant onboarding. Gmail and Google Workspace accounts can use this path. Other Google-linked email addresses use email verification.
 
 Optional for the marketing/demo experience:
 

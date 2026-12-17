@@ -7,7 +7,10 @@ const AUTH_SYNC_TOKEN = process.env.DRAPIXAI_AUTH_SYNC_TOKEN || '';
 const googleClientId = process.env.GOOGLE_CLIENT_ID || '';
 const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET || '';
 
-const providers = googleClientId && googleClientSecret
+// The legacy flag can also be supplied by older deployments. Read it at runtime.
+const legacyFlag = 'NEXT_PUBLIC_GOOGLE_AUTH_ENABLED';
+const googleEnabled = process.env.DRAPIXAI_GOOGLE_AUTH_ENABLED ?? process.env[legacyFlag] ?? '1';
+const providers = googleEnabled === '1' && googleClientId && googleClientSecret && AUTH_SYNC_TOKEN && process.env.NEXTAUTH_SECRET
   ? [
       GoogleProvider({
         clientId: googleClientId,
@@ -18,18 +21,25 @@ const providers = googleClientId && googleClientSecret
 
 const handler = NextAuth({
   providers,
+  pages: { error: '/auth/login' },
   session: { strategy: 'jwt' },
   secret: process.env.NEXTAUTH_SECRET,
   callbacks: {
-    async signIn({ user, profile }) {
-      const googleProfile = profile as { email?: unknown; email_verified?: unknown } | undefined;
-      if (googleProfile?.email_verified !== true
+    async signIn({ user, profile, account }) {
+      const googleProfile = profile as { email?: unknown; email_verified?: unknown; hd?: unknown } | undefined;
+      if (account?.provider !== 'google' || googleProfile?.email_verified !== true
         || typeof googleProfile.email !== 'string'
         || typeof user.email !== 'string'
         || googleProfile.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) return false;
+      // For third-party addresses Google may have verified a previous mailbox owner.
+      if (!user.email.toLowerCase().endsWith('@gmail.com') && !(typeof googleProfile.hd === 'string' && googleProfile.hd.trim())) {
+        return '/auth/login?google=email';
+      }
       try {
         const res = await fetch(`${API_BASE_URL}/auth/oauth/google`, {
           method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
           headers: {
             'Content-Type': 'application/json',
             ...(AUTH_SYNC_TOKEN ? { 'x-drapixai-auth-sync-token': AUTH_SYNC_TOKEN } : {}),
@@ -38,7 +48,7 @@ const handler = NextAuth({
         });
         if (res.status === 403) {
           const failure = await res.json().catch(() => null);
-          if (failure?.error === 'MERCHANT_PASSWORD_MFA_REQUIRED') return '/auth/login?factor=required';
+          if (failure?.error === 'MERCHANT_PASSWORD_MFA_REQUIRED' || failure?.error === 'ADMIN_PASSWORD_MFA_REQUIRED') return '/auth/login?factor=required';
         }
         if (!res.ok) return false;
         const data = await res.json();

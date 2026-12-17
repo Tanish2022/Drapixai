@@ -14,7 +14,11 @@ const messages: Record<string, string> = {
   AUTHENTICATION_BUSY: 'Sign-in is temporarily busy. Please wait a moment and try again.',
   CURRENT_PASSWORD_INCORRECT: 'Your current password is incorrect. Check it or use password recovery.',
   CURRENT_AND_NEW_PASSWORD_REQUIRED: 'Enter your current password and a new password.',
-  PASSWORD_TOO_SHORT: 'Use a password with at least 8 characters.',
+  PASSWORD_TOO_SHORT: 'Use a password with at least 12 characters.',
+  PASSWORD_REQUIRES_UPPERCASE: 'Include an uppercase letter in your password.',
+  PASSWORD_REQUIRES_LOWERCASE: 'Include a lowercase letter in your password.',
+  PASSWORD_REQUIRES_NUMBER: 'Include a number in your password.',
+  PASSWORD_REQUIRES_SYMBOL: 'Include a symbol in your password.',
   PASSWORD_TOO_LONG: 'Use a password with no more than 128 characters.',
   PASSWORD_RESET_REQUIRED: 'Reset your password before signing in again.',
   MFA_REQUIRED_OR_INVALID: 'Check your password and the latest six-digit authenticator code, then try again.',
@@ -36,7 +40,7 @@ const messages: Record<string, string> = {
   IMAGE_BLURRY: 'Choose a sharper image with visible garment details.',
   MODEL_WORN_GARMENT: 'Use a garment-only photo without a person or mannequin wearing it.',
   UNSUPPORTED_GARMENT_CATEGORY: 'Choose a garment from a category supported for this step.',
-  LOWER_BODY_NOT_ENABLED: 'Bottoms previews require the private beta. Choose a top to continue here.',
+  LOWER_BODY_NOT_ENABLED: 'Bottoms previews are unavailable for this account. Choose a top to continue.',
   GARMENT_NOT_APPROVED: 'This garment needs preparation or review before it can be used.',
   GARMENT_PENDING_APPROVAL: 'This garment is awaiting review. Check its status before continuing.',
   GARMENT_NOT_READY: 'This garment is not ready yet. Check its preparation status.',
@@ -102,7 +106,7 @@ export function errorField(error: unknown): 'email' | 'password' | 'otp' | 'cred
   if (error.status && error.status >= 500) return;
   if (error.code === 'INVALID_OR_EXPIRED_OTP') return 'otp';
   if (['EMAIL_REQUIRED', 'EMAIL_NOT_VERIFIED', 'EMAIL_ALREADY_REGISTERED'].includes(error.code || '')) return 'email';
-  if (['PASSWORD_TOO_SHORT', 'PASSWORD_TOO_LONG', 'CURRENT_PASSWORD_INCORRECT'].includes(error.code || '')) return 'password';
+  if (['PASSWORD_TOO_SHORT', 'PASSWORD_TOO_LONG', 'PASSWORD_REQUIRES_UPPERCASE', 'PASSWORD_REQUIRES_LOWERCASE', 'PASSWORD_REQUIRES_NUMBER', 'PASSWORD_REQUIRES_SYMBOL', 'CURRENT_PASSWORD_INCORRECT'].includes(error.code || '')) return 'password';
   if (error.code === 'INVALID_CREDENTIALS') return 'credentials';
 }
 

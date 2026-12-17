@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { newPasswordConstraints, newPasswordHint } from '@/app/lib/new-password';
 import { ArrowRight, CheckCircle2, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 import { PUBLIC_API_BASE_URL } from '@/app/lib/public-env';
@@ -158,12 +159,11 @@ export default function ForgotPasswordForm() {
                   type={showPassword ? 'text' : 'password'}
                   id="reset-password"
                   aria-invalid={invalid === 'password'}
-                  aria-describedby="reset-feedback"
+                  aria-describedby="reset-password-hint reset-feedback"
                   autoComplete="new-password"
-                  maxLength={128}
+                  {...newPasswordConstraints}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  minLength={8}
                   required
                   placeholder="Create a new password"
                   className="h-12 w-full border border-black/15 bg-white pl-12 pr-16 outline-hidden placeholder:text-[#9ca49e] focus:border-[#31725b]"
@@ -176,11 +176,7 @@ export default function ForgotPasswordForm() {
                   {showPassword ? 'Hide' : 'Show'}
                 </button>
               </div>
-              <div className="mt-2 flex gap-1">
-                <div className={`h-1 flex-1 ${password.length >= 1 ? 'bg-[#b8584f]' : 'bg-[#dce1dc]'}`} />
-                <div className={`h-1 flex-1 ${password.length >= 8 ? 'bg-[#c29b3b]' : 'bg-[#dce1dc]'}`} />
-                <div className={`h-1 flex-1 ${password.length >= 12 ? 'bg-[#31725b]' : 'bg-[#dce1dc]'}`} />
-              </div>
+              <p id="reset-password-hint" className="mt-2 text-xs text-[#68736b]">{newPasswordHint}</p>
             </div>
           </>
         ) : null}
