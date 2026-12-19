@@ -212,14 +212,23 @@ try {
   verifySharedSpool(gpuStage, 'staging_ai_transient_spool');
   for (const name of ['ai-api', 'ai-worker']) {
     const service = gpuStage.services[name];
-    for (const [directory, target] of Object.entries({
-      models: '/workspace/drapixai/models', runtime: '/workspace/drapixai/runtime', huggingface: '/workspace/.cache/huggingface',
-    })) {
-      const mount = service.volumes.find(entry => entry.target === target);
+    // Only the selected model is visible to staging. A parent mount would expose other checkpoints.
+    const modelRoot = '/workspace/drapixai/models';
+    const modelTarget = modelRoot + '/fashn-vton-1.5';
+    assert.deepEqual(service.volumes.filter(({target}) => target === modelRoot || target.startsWith(modelRoot + '/'))
+      .map(({target}) => target), [modelTarget], name + ' must expose only the FASHN model directory');
+    for (const [directory, target, readOnly] of [
+      ['models/fashn-vton-1.5', modelTarget, true],
+      ['runtime', '/workspace/drapixai/runtime', false],
+      ['huggingface', '/workspace/.cache/huggingface', false],
+    ]) {
+      const matches = service.volumes.filter(entry => entry.target === target);
+      assert.equal(matches.length, 1, name + ' requires a single mount at ' + target);
+      const [mount] = matches;
       assert.equal(mount.type, 'bind');
       assert.equal(mount.source, '/data/drapixai/staging/' + directory);
       assert.ok(!mount.bind.create_host_path);
-      assert.equal(Boolean(mount.read_only), directory === 'models');
+      assert.equal(Boolean(mount.read_only), readOnly);
     }
   }
   const stockGpu = render(sources[3], 'deploy/staging/docker-compose.workstation-cache.yml',
