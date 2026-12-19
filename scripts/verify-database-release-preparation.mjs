@@ -21,9 +21,39 @@ const must = r => { assert.equal(r.status, 0, redact(r.error?.message || r.stder
 const sql = (text, role = 'neondb_owner', database = 'drapixai_staging') => must(docker(['exec', '-i', name, 'psql', '-h', '127.0.0.1', '-X', '-q', '-t', '-A', '-U', role, '-d', database, '-v', 'ON_ERROR_STOP=1'], { input: text }));
 const policy = (file, role = 'neondb_owner') => sql(fs.readFileSync(path.join(root, file), 'utf8'), role);
 const local = readMigrationFiles();
-assert.equal(local.length, 18);
-assert.equal(local.at(-1).name, '20261124100000_merchant_customer_id'); // Intentional release boundary.
-const report = { passed: false, scope: 'Owned disposable PostgreSQL only; actual Prisma 12-to-18 migration, seeded data, backup/restore and both runtime policies; no live credentials/providers/GPU', checks: [], sourceSha256: {} };
+// Keep an explicit release boundary. An additional, missing or renamed migration requires review.
+const reviewedMigrations = [
+  '20260713150000_initial_launch_schema',
+  '20260714143000_api_key_kinds',
+  '20260715120000_verification_code_attempts',
+  '20260716090000_default_light_theme',
+  '20260719120000_security_session_lifecycle',
+  '20260719170000_immutable_security_audit_log',
+  '20260729180000_public_api_v1',
+  '20260816232000_secure_stripe_billing',
+  '20260907010000_block_security_audit_truncate',
+  '20261017000000_quota_reservations',
+  '20261017120000_admin_mfa_replay',
+  '20261019110000_account_terms_acceptance',
+  '20261027130000_shopify_expiring_tokens',
+  '20261030090000_shopify_catalog_reliability',
+  '20261031090000_email_delivery_events',
+  '20261105090000_billing_event_digest_and_period_start',
+  '20261124090000_razorpay_test_subscriptions',
+  '20261124100000_merchant_customer_id',
+  '20261207000000_metered_api_billing',
+  '20261207010000_merchant_authenticator',
+  '20261208010000_dashboard_storefront_read_indexes',
+  '20261217010000_confirmed_delivery',
+  '20261217020000_developer_controls',
+  '20261217030000_subscription_credits',
+  '20261217040000_store_ownership',
+  '20261217050000_google_identity',
+  '20261218000000_developer_funding',
+];
+
+assert.deepEqual(local.map(row => row.name), reviewedMigrations);
+const report = { passed: false, scope: 'Owned disposable PostgreSQL only; actual Prisma 12-to-27 migration, seeded data, backup/restore and both runtime policies; no live credentials/providers/GPU', checks: [], sourceSha256: {} };
 const pass = text => report.checks.push(text);
 let prisma;
 try {
@@ -44,7 +74,7 @@ try {
   for (const row of local.slice(0,12)) { const dest=path.join(path.dirname(firstSchema),'migrations',row.name); fs.mkdirSync(dest,{recursive:true}); fs.copyFileSync(path.join(root,'apps/api/prisma/migrations',row.name,'migration.sql'),path.join(dest,'migration.sql')); }
   const initial = run(process.execPath, [cli,'migrate','deploy','--schema',firstSchema], { env:cliEnv, timeout:120_000 }); must(initial); fs.writeFileSync(path.join(out,'initial-deploy.log'),redact(initial.stdout));
   const require=createRequire(path.join(root,'apps/api/package.json')); const {PrismaClient}=require('@prisma/client'); prisma=new PrismaClient({datasources:{db:{url}},log:[]});
-  const pending=await inspectMigrationHistory(prisma); assert.equal(pending.appliedCount,12); assert.equal(pending.pendingCount,6); pass('Canonical read-only history accepts the matched 12-migration prefix and lists exactly six pending migrations');
+  const pending=await inspectMigrationHistory(prisma); assert.equal(pending.appliedCount,12); assert.equal(pending.pendingCount,15); assert.deepEqual(pending.pendingMigrations, reviewedMigrations.slice(12)); pass('Canonical read-only history accepts the matched 12-migration prefix and lists exactly fifteen pending migrations');
   sql(`INSERT INTO "User" (email,"passwordHash","companyName") VALUES ('fixture@invalid.test','not-a-login','Synthetic'); INSERT INTO "ShopifyInstallation" ("shopDomain","encryptedAccessToken",scopes,status,"updatedAt") VALUES ('active.myshopify.com','synthetic-token','read_products,write_app_proxy','active',CURRENT_TIMESTAMP),('gone.myshopify.com','synthetic-token','read_products,write_app_proxy','uninstalled',CURRENT_TIMESTAMP); INSERT INTO "CatalogProduct" ("userId","productId",source,"preparationStatus","updatedAt") SELECT id,'legacy-shopify','shopify:active.myshopify.com','processing',CURRENT_TIMESTAMP FROM "User"; INSERT INTO "CatalogProduct" ("userId","productId",source,"preparationStatus","updatedAt") SELECT id,'other-source','manual','processing',CURRENT_TIMESTAMP FROM "User";`);
   const seed=sql(`SELECT json_agg(t ORDER BY id) FROM "User" t; SELECT string_agg("productId"||':'||"preparationStatus",',' ORDER BY "productId") FROM "CatalogProduct";`);
   sql(`INSERT INTO "BillingWebhookEvent" (id,type,livemode,status,"updatedAt") VALUES ('evt_disposable_legacy','invoice.paid',false,'processed',CURRENT_TIMESTAMP);`);
@@ -64,7 +94,7 @@ try {
   pass('Billing migration preserves historical receipts and periods, and rejects invalid digests or inconsistent period boundaries');
   assert.match(sql(`SELECT "customerId" FROM "User" WHERE email='fixture@invalid.test';`), /^DPX-[A-F0-9]{16}$/);
   pass('Prisma deploy preserves the legacy merchant with a new customer ID, requires fresh legacy Shopify authorization, schedules active sync and fences only legacy Shopify in-flight preparation');
-  must(run(process.execPath,[cli,'migrate','diff','--from-schema-datasource','apps/api/prisma/schema.prisma','--to-schema-datamodel','apps/api/prisma/schema.prisma','--exit-code'],{env:cliEnv,timeout:120_000})); pass('Actual native Prisma schema diff reports no datamodel drift after all eighteen migrations');
+  must(run(process.execPath,[cli,'migrate','diff','--from-schema-datasource','apps/api/prisma/schema.prisma','--to-schema-datamodel','apps/api/prisma/schema.prisma','--exit-code'],{env:cliEnv,timeout:120_000})); pass('Actual native Prisma schema diff reports no datamodel drift after all 27 migrations');
   must(docker(['exec','-i',name,'sh','-c','mkdir -p /run/secrets && cat > /run/secrets/api_database_password'],{input:runtimePassword}));
   const shellPolicy=(file)=>must(docker(['exec','-i','-e','POSTGRES_USER=drapixai_staging','-e','POSTGRES_DB=drapixai_staging',name,'bash'],{input:fs.readFileSync(path.join(root,file),'utf8')}));
   // Deliberately reproduce the exact pre-fix grant primitives with synthetic
@@ -77,13 +107,43 @@ try {
   sql('CREATE TABLE public.unknown_before_review (id serial);','drapixai_staging');
   sql('INSERT INTO public.unknown_before_review VALUES (1);','drapixai_staging_api'); pass('Pre-fix generic provisioning reproduces automatic runtime write access to a new unreviewed table');
   shellPolicy('deploy/staging/provision-database-role.sh'); shellPolicy('deploy/staging/provision-database-role.sh');
-  const verifyGrantPolicy=(tag)=>{
-    const protectedModels = new Set(['SecurityAuditLog','TermsDocument','AccountTermsAcceptance','EmailDeliveryEvent','EmailRecipientSuppression']);
-    const ordinaryModels = [...fs.readFileSync(path.join(root,'apps/api/prisma/schema.prisma'),'utf8').matchAll(/^model ([A-Za-z0-9_]+) \{/gm)].map(match=>match[1]).filter(model=>!protectedModels.has(model));
-    assert.equal(ordinaryModels.length,26);
+  const verifyGrantPolicy=(tag, extraDenied={})=>{
+    // Check effective privileges, including column grants that a table-only check misses.
+    const restricted = {
+      SecurityAuditLog: 'INSERT,SELECT', TermsDocument: 'INSERT,SELECT',
+      AccountTermsAcceptance: 'INSERT,SELECT', EmailDeliveryEvent: 'DELETE,INSERT,SELECT',
+      EmailRecipientSuppression: 'INSERT,SELECT,UPDATE', ApiUsageBill: 'INSERT,SELECT,UPDATE',
+      UsageReservation: 'INSERT,SELECT,UPDATE', DeveloperAccount: 'SELECT',
+      WalletDeposit: 'SELECT', SubscriptionCreditPack: 'SELECT', DeveloperFundingEvent: '',
+      StoreTrialClaim: 'INSERT,SELECT', SubscriptionDraw: 'INSERT,SELECT',
+    };
+    const ordinary = [
+      'User', 'ApiKey', 'ApiIdempotencyRecord', 'Usage', 'UsageDaily', 'BillingUsagePeriod',
+      'EmailLog', 'Render', 'TryOnResult', 'TryOnFeedback', 'Garment', 'CatalogProduct',
+      'ShopifyInstallation', 'ShopifyTokenLease', 'ShopifySyncRun', 'ShopifyWebhookEvent',
+      'BillingCheckoutAttempt', 'BillingWebhookEvent', 'WebhookEndpoint', 'WebhookDelivery',
+      'CatalogPreparationLease', 'ShopifyPreparationJob', 'GarmentMatch', 'WebsiteEvent',
+      'VerificationCode', 'MerchantAuthenticator',
+    ];
+    const expected = {...Object.fromEntries(ordinary.map(name=>[name,'DELETE,INSERT,SELECT,UPDATE'])), ...restricted};
+    const models = [...fs.readFileSync(path.join(root,'apps/api/prisma/schema.prisma'),'utf8').matchAll(/^model (\w+) \{/gm)].map(match=>match[1]);
+    assert.deepEqual(models.sort(), Object.keys(expected).sort(), 'Every model needs an explicit grant review');
+    const actual = sql(`SELECT json_object_agg(relname, permissions) FROM (
+      SELECT c.relname, coalesce(string_agg(p, ',' ORDER BY p COLLATE "C")
+        FILTER (WHERE has_table_privilege('drapixai_staging_api', c.oid, p)), '') AS permissions
+      FROM pg_class c CROSS JOIN unnest(ARRAY['DELETE','INSERT','REFERENCES','SELECT','TRIGGER','TRUNCATE','UPDATE']) p
+      WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
+      GROUP BY c.oid, c.relname) reviewed;`);
+    assert.deepEqual(JSON.parse(actual), {...expected, _prisma_migrations:'', unknown_before_review:'', ...extraDenied}, tag);
+    const columns = sql(`SELECT c.relname||'.'||a.attname||':'||p
+      FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid
+      CROSS JOIN unnest(ARRAY['INSERT','UPDATE','SELECT','REFERENCES']) p
+      WHERE c.relnamespace='public'::regnamespace AND c.relkind='r' AND a.attnum>0 AND NOT a.attisdropped
+        AND NOT has_table_privilege('drapixai_staging_api', c.oid, p)
+        AND has_column_privilege('drapixai_staging_api', c.oid, a.attnum, p)
+      ORDER BY 1;`);
+    assert.equal(columns,'DeveloperAccount.userId:INSERT\nSubscriptionCreditPack.voidedAt:UPDATE',tag);
     assert.equal(sql("SELECT has_sequence_privilege('drapixai_staging_api','unknown_before_review_id_seq','USAGE,SELECT,UPDATE');"),'f');
-    const relations = ordinaryModels.map(model=>`('"${model}"')`).join(',');
-    assert.equal(sql(`SELECT bool_and(has_table_privilege('drapixai_staging_api',rel,'SELECT') AND has_table_privilege('drapixai_staging_api',rel,'INSERT') AND has_table_privilege('drapixai_staging_api',rel,'UPDATE') AND has_table_privilege('drapixai_staging_api',rel,'DELETE')) FROM (VALUES ${relations}) AS reviewed(rel);`),'t');
     sql(`INSERT INTO "EmailRecipientSuppression" ("recipientHash",reason,priority,"providerEmailId","updatedAt") VALUES ('${recipient}','complaint',2,'${provider}',CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING;`);
     assert.equal(sql(`SELECT has_table_privilege('drapixai_staging_api','"EmailRecipientSuppression"','DELETE') OR has_table_privilege('drapixai_staging_api','"EmailRecipientSuppression"','TRUNCATE') OR has_table_privilege('drapixai_staging_api','"EmailDeliveryEvent"','UPDATE') OR has_table_privilege('drapixai_staging_api','unknown_before_review','SELECT,INSERT,UPDATE,DELETE');`),'f');
     for(const statement of ['DELETE FROM "EmailRecipientSuppression"','TRUNCATE "EmailRecipientSuppression"','UPDATE "EmailDeliveryEvent" SET "eventType"=\'email.sent\'','SELECT * FROM _prisma_migrations','INSERT INTO unknown_before_review VALUES (2)']){
@@ -105,7 +165,7 @@ try {
   }
   pass('Both migration-owner and generic-owner future tables, sequences and functions remain inaccessible by default');
   for(const file of ['deploy/staging/neon-shopify-token-grants.proposed.sql','deploy/staging/neon-shopify-preparation-grants.proposed.sql','deploy/staging/neon-email-events-grants.proposed.sql']){policy(file);policy(file);}
-  verifyGrantPolicy('All proposed incremental grants'); pass('Incremental staging grants apply repeatably only after the actual reviewed ledger exists');
+  verifyGrantPolicy('All proposed incremental grants', {future_neon:'',future_generic:''}); pass('Incremental staging grants apply repeatably only after the actual reviewed ledger exists');
   const beforeWrong=sql(`SELECT has_table_privilege('drapixai_staging_api','"EmailRecipientSuppression"','DELETE');`);
   const wrong=docker(['exec','-i',name,'psql','-X','-q','-U','neondb_owner','-d','neondb','-v','ON_ERROR_STOP=1'],{input:fs.readFileSync(path.join(root,'deploy/staging/neon-email-events-grants.proposed.sql'),'utf8')}); assert.notEqual(wrong.status,0); assert.equal(sql(`SELECT has_table_privilege('drapixai_staging_api','"EmailRecipientSuppression"','DELETE');`),beforeWrong); pass('Wrong database refuses the email grant transaction without changing staging privileges');
   sql('CREATE DATABASE prefix_restore OWNER neondb_owner;','postgres');

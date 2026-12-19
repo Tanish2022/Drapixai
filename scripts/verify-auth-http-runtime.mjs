@@ -84,7 +84,20 @@ try {
     ...keys.flatMap(key=>['-e',key]),'-e','SMTP_HOST=','-e','DRAPIXAI_ADMIN_EMAIL=','-e','DRAPIXAI_ADMIN_TOTP_SECRET=',api.Id,'dist/scripts/auth-http-database-tests.js'],{env:fixtureEnv});
   assert.equal(result.status,0,redact(result.error?.message || result.stderr || result.stdout || 'HTTP fixture failed'));
   const lines=result.stdout.trim().split('\n');
-  const body=JSON.parse(lines.at(-1)); assert.equal(body.passed,true); assert.equal(body.checks.length,9);
+  const body=JSON.parse(lines.at(-1)); assert.equal(body.passed,true);
+  // Require each named HTTP control, including Google subject binding. A duplicate cannot replace a missing check.
+  assert.deepEqual(body.checks, [
+    "HTTP signup rejects absent, declined and stale terms before OTP consumption and records affirmative acceptance with account creation",
+    "HTTP full-input signup/login distinguishes long suffixes and preserves private response headers",
+    "HTTP proxy authorization, tenant profile ownership and explicit-field updates prevent privilege mass assignment",
+    "HTTP password change revokes prior credentials and pending recovery codes while the new full input works",
+    "HTTP existing-account session cannot use services before explicit acceptance; forged fields and proxy bypass fail, retry preserves first evidence and the other tenant",
+    "HTTP legacy upgrade preserves version and ambiguous bcrypt boundaries cannot authenticate or migrate",
+    "HTTP verified recovery consumes OTP once, revokes old sessions and preserves the other tenant",
+    "Google returns to its own workspace and refuses missing subjects, a reassigned email and password-only accounts",
+    "HTTP protected Google sync never infers acceptance; explicit authenticated acceptance promotes the same credential and logout revokes it",
+    "HTTP identity rate limit uses real expiring Redis counters and returns Retry-After",
+  ]);
   report.checks=body.checks; report.output=redact(result.stdout.trim()); report.outputSha256=sha(Buffer.from(report.output));
   report.passed=true;
 } catch(error) {report.failure=redact(error.message);process.exitCode=1;}

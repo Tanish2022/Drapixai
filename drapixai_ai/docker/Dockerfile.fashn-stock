@@ -97,9 +97,14 @@ for module in (PIL, msgpack, urllib3):
         raise SystemExit(f'Runtime dependency escaped the patched venv: {module_path}')
 
 for distribution, expected in {
-    'msgpack': '1.2.1',
-    'pillow': '12.3.0',
-    'urllib3': '2.7.0',
+    'transformers': '5.10.0',
+    'diffusers': '0.38.0',
+    'rembg': '2.0.93',
+    'huggingface_hub': '1.23.0',
+    'safetensors': '0.8.0',
+    'msgpack': '1.2.4',
+    'pillow': '13.0.0',
+    'urllib3': '2.8.1',
 }.items():
     installed = version(distribution)
     if installed != expected:
