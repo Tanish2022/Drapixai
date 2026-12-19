@@ -16,6 +16,7 @@ const playwrightModule=process.env.DRAPIXAI_PLAYWRIGHT_MODULE||'playwright';cons
 const axe=fs.readFileSync(process.env.DRAPIXAI_AXE_PATH||path.join(root,'runtime/compliance-tools/node_modules/axe-core/axe.min.js'),'utf8');
 const products = require('../apps/api/src/lib/public-plan-catalog.json');
 const { starter, growth, trial, apiMetered } = products;
+const {pilot,publicTrial,founders,topUp}=require('../apps/api/src/lib/launch-offers.json');
 const terms=JSON.parse(fs.readFileSync(path.join(root,'apps/api/src/legal/terms-metadata.json')));
 const report={passed:false,scope:'Owned local production Next/BFF and Chromium; synthetic API, no live provider/DB/GPU/rights/screen-reader certification',checks:[],accessibility:[],reflow:[],externalRequestsBlocked:[],errors:[],sourceSha256:{},tools:{node:process.version,playwright:require(playwrightModule+'/package.json').version,axe:(axe.match(/axe v([0-9.]+)/)||[])[1]||'see installed axe-core'}};
 const before=new Map(['tsconfig.json','next-env.d.ts'].map(f=>[f,fs.readFileSync(path.join(web,f))]));let generated;
@@ -90,7 +91,7 @@ const run = async () => {
   page=await context.newPage();page.on('pageerror',error=>report.errors.push(error.message));page.setDefaultTimeout(15000);page.setDefaultNavigationTimeout(30000);
   page.on('request',r=>pending.add(r));page.on('requestfinished',r=>pending.delete(r));page.on('requestfailed',r=>pending.delete(r));
   const go=async route=>{await page.goto(origin+route,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.documentElement.dataset.theme||document.title.startsWith('Terms version not found')||document.title.startsWith('Account access temporarily'));};
-  const scan=async(label)=>{const regular=label.replace(' [dark]','');const headings={'/settings':'Keep the workspace simple and launch-ready.','/subscription':'Manage rollout capacity and commercial access.','/sdk-install':'Install DrapixAI on your store.'};if(headings[regular])await page.getByRole('heading',{name:headings[regular],exact:true}).waitFor();if(label.endsWith(' [dark]')&&regular!=='/sdk-install')await page.waitForFunction(()=>{const main=[...document.querySelectorAll('main')].find(el=>el.getClientRects().length>0);return main&&getComputedStyle(main).color==='rgb(237, 242, 237)';});await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});await page.waitForFunction(()=>document.title.trim().length>0,{},{timeout:5000});await page.evaluate(axe);const result=await page.evaluate(async()=>await window.axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}}));report.accessibility.push({route:label,violations:result.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))})),manualReview:result.incomplete.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))});};
+  const scan=async(label)=>{const regular=label.replace(' [dark]','');const headings={'/settings':'Keep the workspace simple and launch-ready.','/subscription':'Your plan and usage','/sdk-install':'Install DrapixAI on your store.'};if(headings[regular])await page.getByRole('heading',{name:headings[regular],exact:true}).waitFor();if(label.endsWith(' [dark]')&&regular!=='/sdk-install')await page.waitForFunction(()=>{const main=[...document.querySelectorAll('main')].find(el=>el.getClientRects().length>0);return main&&getComputedStyle(main).color==='rgb(237, 242, 237)';});await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});await page.waitForFunction(()=>document.title.trim().length>0,{},{timeout:5000});await page.evaluate(axe);const result=await page.evaluate(async()=>await window.axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}}));report.accessibility.push({route:label,violations:result.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))})),manualReview:result.incomplete.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))});};
   await page.setViewportSize({width:390,height:844});
   await go('/auth/register?plan=starter');
   await page.getByRole('button',{name:'Reject optional',exact:true}).click();
@@ -255,13 +256,29 @@ const run = async () => {
   } finally { await mobile.close(); }
   for(const route of publicRoutes){await go(route);await scan(route);}
   pass('All public pages, archived/current terms, account forms and 404 states scanned');
+  await go('/changelog');
+  assert.ok((await page.locator('main').innerText()).includes('Merchant preview and billing guide'));
+  await go('/help');
+  const python = await page.locator('pre').filter({hasText:'def preview('}).innerText();
+  await page.getByRole('link',{name:'Run the REST API test with curl'}).click();
+  await page.waitForURL(origin+'/docs#api-example');
+  const curl = await page.locator('pre').filter({hasText:'DRAPIXAI_SERVER_KEY'}).filter({hasText:'delivery-nonce'}).innerText();
+  for (const example of [python,curl]) {
+    for (const field of ['Idempotency-Key','X-DrapixAI-Eligibility','shopper_consent','privacy_policy_version','x-drapixai-tryon-result-id','x-drapixai-delivery-nonce','/confirm']) {
+      assert.ok(example.includes(field), 'Missing REST example field ' + field);
+    }
+  }
+  pass('Help and developer examples include consent, request identity and delivery confirmation');
   await go('/');
   const price = (minor, locale) => (minor / 100).toLocaleString(locale, { minimumFractionDigits: minor % 100 ? 2 : 0 });
   const pair = rates => '₹' + price(rates.INR, 'en-IN') + ' or US$' + price(rates.USD, 'en-US');
-  await page.getByRole('heading',{name:'Try one product for '+trial.days+' days.',exact:true}).waitFor();
-  await page.locator('main:visible').getByText('The trial costs '+pair(trial.amountMinor),{exact:false}).waitFor();
+  await page.getByRole('heading',{name:'Test try-on in your store for '+pilot.days+' days.',exact:true}).waitFor();
+  assert.equal(await page.getByRole('link',{name:'Join the waitlist',exact:true}).getAttribute('href'),'https://drapixai.com/');
   const home = await page.locator('main:visible').innerText();
-  assert.ok(home.includes(pair(trial.amountMinor)) && home.includes('for ' + trial.days + ' days'));
+  const regionalFee='₹'+price(publicTrial.amountMinor.INR,'en-IN')+' in India';
+  const abroad='US$'+price(publicTrial.amountMinor.USD,'en-US')+' equivalent';
+  assert.ok(home.includes(regionalFee) && home.includes(abroad) && home.includes(pilot.quota+' confirmed try-ons'));
+  assert.ok(!home.includes(pair(trial.amountMinor)) && home.includes(publicTrial.quota+' Standard try-ons'));
   const sdkDisclosure = page.locator('details:visible').filter({hasText:'Storefront SDK example'});
   assert.equal(await sdkDisclosure.evaluate(el=>el.open),false);
   await sdkDisclosure.locator('summary').press('Enter');
@@ -278,12 +295,31 @@ const run = async () => {
   }
   assert.ok((await page.locator('#pay-as-you-go-api:visible').innerText()).includes('₹' + price(apiMetered.unitAmountMinor, 'en-IN') + ' per successful'));
   const paidTrial = await page.locator('#paid-trial:visible').innerText();
-  assert.ok(paidTrial.includes(pair(trial.amountMinor)) && paidTrial.includes(trial.quota + ' successful'));
+  assert.ok(paidTrial.includes(regionalFee) && paidTrial.includes(abroad) && paidTrial.includes(publicTrial.quota + ' confirmed Standard'));
+  assert.ok(paidTrial.includes(publicTrial.reminderHours+' hours') && !paidTrial.includes(pair(trial.amountMinor)));
+  assert.ok((await monthly.innerText()).includes('confirms delivery of an approved preview'));
+  for (const [selector,expected] of [['#top-ups',topUp.minimum+' credits'],['#founder-offer',founders.slots+' places'],['#pay-as-you-go-api details','Active AutoPay is required']]) {
+    const panel=page.locator(selector);
+    await panel.locator('summary').press('Enter');
+    assert.ok((await panel.innerText()).includes(expected),selector);
+    if (selector==='#top-ups') {
+      const input=panel.getByLabel('Top-up credits');
+      for (const credits of [100,101,topUp.minimum,topUp.minimum-1]) {
+        await input.fill(String(credits));
+        const equivalent=panel.locator('output');
+        if(credits<topUp.minimum) await equivalent.getByText(/Enter a whole number/).waitFor();
+        else await equivalent.getByText(credits+' Standard or '+Math.floor(credits/2)+' HD try-ons').waitFor();
+        if(credits===101) assert.match(await equivalent.innerText(),/One credit remains/);
+      }
+    }
+    await panel.locator('summary').press('Enter');
+  }
+  pass('Free pilot, public trial, top-ups, founder terms and API funding are distinct and keyboard accessible');
   pass('Home, trial, both subscription cards, plan features and API price agree with the public catalog');
   assert.ok((await monthly.innerText()).includes('Trial enrollment is currently closed.'));
   await monthly.getByRole('link',{name:'Read trial terms'}).click();
   await page.waitForURL(origin+'/pricing#paid-trial');
-  await page.locator('#paid-trial:visible').getByText(trial.days + '-day paid trial').waitFor();
+  await page.locator('#paid-trial:visible').getByText('Planned public trial · '+publicTrial.days+' days').waitFor();
   pass('Homepage SDK disclosure, monthly plan comparison and separate paid trial terms work for guests');
   const volume=page.getByLabel('Successful try-ons per month');
   for (const count of [0, starter.quota, starter.quota + 1, growth.quota, growth.quota + 1]) {
@@ -512,6 +548,17 @@ const run = async () => {
     assert.equal(await page.locator('body').getAttribute('data-copied-customer-id'), summary.customerId);
   }
   pass('Merchant can find and copy the same customer ID on the dashboard and account profile');
+  overrides.set('GET /analytics/summary',{body:{...summary,planType:'api_metered',planName:'Developer API',quota:0,quotaRemaining:0}});
+  overrides.set('GET /analytics/developer-keys',{body:{
+    currency:'INR',wallet:{available:99200,held:800},suspended:false,postpaidStatus:'AUTOPAY_REQUIRED',
+    keys:[{id:51,fundingMode:'prepaid',monthlyLimitMinor:4000,spentMinor:1600,heldMinor:800,remainingMinor:1600,deliveryPausedAt:null}]
+  }});
+  await go('/settings');
+  await page.getByText(/₹16 spent.*₹8 reserved.*₹16 left/).waitFor({timeout:5000});
+  assert.equal(await page.getByText('Plan limit reached',{exact:true}).count(),0);
+  overrides.delete('GET /analytics/developer-keys');
+  overrides.delete('GET /analytics/summary');
+  pass('Metered accounts show spent, reserved and available key budgets without a subscription quota warning');
   overrides.set('GET /auth/terms',{body:{accepted:false,...terms}});await go('/auth/terms');await page.getByRole('checkbox').check();overrides.set('POST /auth/terms',{status:503,body:{error:'TERMS_ACCEPTANCE_UNAVAILABLE'}});await page.getByRole('button',{name:'Accept terms and continue',exact:true}).click();await page.locator('#terms-feedback[role="alert"]').filter({hasText:'could not confirm'}).waitFor();assert.ok(!await page.locator('#terms-feedback').innerText().then(s=>s.includes('not saved')));await scan('/auth/terms [acceptance unavailable]');
   overrides.delete('POST /auth/terms');await page.getByRole('button',{name:'Check again',exact:true}).click();await page.getByRole('checkbox').check();overrides.delete('GET /auth/terms');await page.getByRole('button',{name:'Accept terms and continue',exact:true}).click();await page.waitForURL('**/onboarding');
   pass('Uncertain terms acceptance requires a state recheck; confirmed acceptance resumes onboarding');
@@ -666,6 +713,6 @@ finally{
   api.closeAllConnections();await new Promise(r=>api.close(r));
   for(const[name,bytes]of before){const file=path.join(web,name);if(generated&&fs.readFileSync(file).equals(generated.get(name)))fs.writeFileSync(file,bytes);}
   const websiteSources=[];const inventory=dir=>{for(const entry of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);if(entry.isDirectory())inventory(file);else if(/\.(tsx?|css)$/.test(file))websiteSources.push(path.relative(root,file).replaceAll('\\','/'));}};inventory(path.join(web,'app'));
-  for(const file of ['scripts/verify-website-experience.mjs','scripts/measure-website-speed.mjs',...websiteSources,'apps/api/src/lib/public-plan-catalog.json','apps/api/src/lib/product-catalog.ts','apps/web/proxy.ts','apps/web/next.config.js','apps/web/package.json','apps/web/package-lock.json','apps/api/src/legal/terms-metadata.json'])if(fs.existsSync(path.join(root,file)))report.sourceSha256[file]=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex');
+  for(const file of ['scripts/verify-website-experience.mjs','scripts/measure-website-speed.mjs',...websiteSources,'apps/api/src/lib/launch-offers.json','apps/api/src/lib/public-plan-catalog.json','apps/api/src/lib/product-catalog.ts','apps/web/proxy.ts','apps/web/next.config.js','apps/web/package.json','apps/web/package-lock.json','apps/api/src/legal/terms-metadata.json'])if(fs.existsSync(path.join(root,file)))report.sourceSha256[file]=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex');
   report.completedAt=new Date().toISOString();fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify({passed:report.passed,checks:report.checks.length,auditedStates:report.accessibility.length,violations:report.accessibility.flatMap(r=>r.violations).length,evidence:path.relative(root,path.join(out,'report.json')),failure:report.failure}));
 }

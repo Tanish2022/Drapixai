@@ -1,3 +1,5 @@
+import catalog from '../lib/product-catalog';
+
 const errorSchema = {
   type: 'object',
   required: ['error'],
@@ -22,14 +24,14 @@ const openApiV1 = {
     version: '1.0.0',
     description: 'Versioned server API for DrapixAI Standard virtual try-on. Live and sandbox credentials are accepted only by their matching isolated deployment. SDK and REST requests share the account quota.',
     'x-drapixai-usage-billing': {
-      counted: 'The first successful, publishable HTTP 200 try-on result consumes one unit.',
+      counted: 'The first valid delivery confirmation of an approved try-on consumes one unit. Receiving HTTP 200 alone does not settle usage.',
       notCounted: [
         'HTTP 422 quality-gate rejection',
         'validation, authentication, rate-limit, or generation failure',
         'idempotent replay of an already-counted result',
         'token, usage, webhook, and OpenAPI operations',
       ],
-      overage: 'Subscription plans stop at their monthly quota. The separate postpaid REST plan bills INR 8 per successful result on the first of each month in Asia/Kolkata.',
+      overage: `No automatic overages. The separate postpaid REST plan bills INR ${catalog.apiMetered.unitAmountMinor / 100} per confirmed delivery on the first of each month in Asia/Kolkata.`,
     },
   },
   servers: [
@@ -118,12 +120,31 @@ const openApiV1 = {
         },
         responses: {
           '200': {
-            description: 'Approved PNG result. The first successful response consumes one usage unit. Quality and latency metadata are returned in X-DrapixAI-* headers.',
+            description: 'Approved PNG result. Confirm receipt of the full image within five minutes using POST /tryons/{id}/confirm.',
+            headers: {
+              'X-DrapixAI-TryOn-Result-Id': { schema: { type: 'string', pattern: '^[1-9][0-9]{0,9}$' } },
+              'X-DrapixAI-Delivery-Nonce': { schema: { type: 'string', pattern: '^[0-9a-f]{64}$' } },
+            },
             content: { 'image/png': { schema: { type: 'string', format: 'binary' } } },
           },
           '422': { description: 'Quality gate rejected the result. No usage unit is consumed.', content: { 'application/json': { schema: errorSchema } } },
           '409': { description: 'Duplicate request is processing, or its transient response bytes are no longer retained.', content: { 'application/json': { schema: errorSchema } } },
           '429': { description: 'Quota or rate limit exceeded', content: { 'application/json': { schema: errorSchema } } },
+        },
+      },
+    },
+    '/tryons/{id}/confirm': {
+      post: {
+        summary: 'Confirm delivery of an approved preview once',
+        description: 'Use the same scoped credential and result ID. Send the lowercase SHA-256 hex digest of the UTF-8 string nonce:hexHash, where hexHash is the lowercase SHA-256 of the exact image bytes. Retry only this confirmation after a transient error.',
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string', pattern: '^[1-9][0-9]{0,9}$' } }],
+        requestBody: { required: true, content: { 'application/json': { schema: {
+          type: 'object', required: ['proof'], properties: { proof: { type: 'string', pattern: '^[0-9a-f]{64}$' } },
+        } } } },
+        responses: {
+          '204': { description: 'Delivery confirmed. Repeating this confirmation adds no charge.' },
+          '404': { description: 'Delivery unavailable or proof invalid.' },
+          '429': { description: 'Request limit reached.' },
         },
       },
     },

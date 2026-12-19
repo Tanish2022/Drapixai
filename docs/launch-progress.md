@@ -1,12 +1,43 @@
 # DrapixAI launch work and evidence
 
-17 December 2026 · [Roadmap](https://chatgpt.com/space/page_08162c6b01108191974751620261113a) · [Release checklist](public-launch-readiness-checklist.md)
+19 December 2026 · [Roadmap](https://chatgpt.com/space/page_08162c6b01108191974751620261113a) · [Release checklist](public-launch-readiness-checklist.md)
 
 **Private staging only.** The public waitlist is a separate project. No fine-tuned combination has been approved here. Keep paid checkout and shopper intake closed. Leave training and the GPU alone while working through the merchant journey.
 
+## Local website review on 19 December
+
+**Documentation follow-up.** The refreshed [API guide](public-api-v1.md), [architecture diagram](architecture.md), [usage rules](quota-reservations.md), [billing rehearsal](billing-security-runbook.md) and [support playbook](../deploy/launch-support-playbook.md) now distinguish confirmed delivery from generation and launch targets from active settings. The Help Center points to the versioned REST test and shows a Python example. The updated build passed 44 browser checks with zero automated accessibility violations in 50 states. See `runtime/launch-evidence/website-experience-d398754d391a/report.json`. The local link check resolved 168 file references. The Python example passed a simulated consent, rejection and delivery check. No external transaction was attempted.
+
+The main site separates the free invitation pilot (14 days, up to 120 confirmed deliveries per brand) from the planned public trial (10 days, 50 Standard deliveries, ₹10 in India or US$1 equivalent elsewhere). The website and private quote helpers read [launch offers](../apps/api/src/lib/launch-offers.json). Earlier agreements keep their recorded fees. Existing checkout settings are unchanged. The API reference now describes the confirmation step that counts usage.
+
+The local production build passed 43 browser checks across 50 audited states, including mobile reflow, registration, onboarding, billing explanations and API access. The test used simulated services. The catalog, launch pricing, launch readiness and API type checks passed. The separate loopback preview returned HTTP 200 for nine public routes and both homepage photos decoded. Local evidence is in `runtime/launch-evidence/website-experience-ba3debe98095/report.json`.
+
+Keep private staging unchanged pending review. Before enabling payments, verify the provider offer, consent version, renewal reminder, and delivery accounting together on staging. The HD rate and speed still need benchmarks. The reconnect and deletion timelines in the Trust Center are launch targets pending operational verification.
+
+## Roadmap review on 19 December
+
+**Hold the pilot.** The review started at `a470c2f` with 16 pre-existing uncommitted entries. The release evidence targets `b9cc281`. All 22 evidence requirements remain pending for this candidate. Keep the prior record intact. The [release scope](../deploy/release/launch-scope.json) is private, with no approved fine-tuned packages across the six category and quality combinations.
+
+| Area | Verified in this review | Next evidence |
+| --- | --- | --- |
+| Workstation API | The loopback health check returned 200. Readiness reported database and Redis ready and inference disabled. | Confirm the running image, staging database identity and payment flags with the operator. Docker inspection required additional access. |
+| Oracle website | The console required sign-in. No existing local SSH tunnel was visible. | Use a private tester session to match the web and API builds, check anonymous denial, and verify signup, store ownership, tenant isolation and dashboard ID on refresh. |
+| Latest changes | The local tree contains six migrations newer than the archived summary-v3 API source. The live schema was not inspected. | Compare migration history before applying anything. Rehearse backup restoration and restricted roles on an isolated copy first. |
+| Local checks | Release validators, catalog consistency, trial and pricing rules, temporary preview privacy, launch readiness, authorization, billing security, log privacy, Shopify foundation and tracked-file secret checks passed. | Run the complete repository checks on a clean candidate. Measure page speed, deletion, delivery, recovery and payment reconciliation in private staging. |
+
+The current closed catalog still carries the older ₹1 and 120 delivery terms. The public trial calculation is separate and requires 50 Standard deliveries over ten days at ₹10 in India or US$1 equivalent elsewhere. Test checkout, reminders and voluntary upgrade in sandbox before opening that offer. Preserve historical agreements.
+
+## Pilot evidence for the release reviewer
+
+The [rollout validator](../scripts/lib/rollout-evidence.mjs) runs when recording and reading public approval. It checks submitted records. A reviewer must reconcile these with the original invitations, provider ledger and delivery receipts. It cannot enforce checkout or grant access.
+
+- Record explicit `staffApproved` and the approval timestamp for every participating brand. Record `freePilot: true` and `reviewedAt` for each of the first five. Review the first brand before starting the second. Record `firstPaidInvitationAt` after all five successful reviews with at least three affirmative responses.
+- For each free evaluation, count only unique invited shoppers and confirmed shopper deliveries. Staff checks and retries do not count. Require at least 20 shoppers and 50 deliveries at each brand. Cap deliveries at 120. For more than 14 usable days, attach the agreed extension using `extension.agreementSha256`, `extension.extraDays` and `extension.deliveredAtApproval`. Time extensions cannot restore a spent allowance.
+- After 20 participating brands, match the full monthly starting group to the ledger. Require at least ten payers and 80% renewal from that same group. A later pilot cannot replace a starting payer. Keep founder invitations closed until public registration.
+
 ## Start here before repeating a test
 
-Use the [current implementation and remaining work](launch-remaining.md) for the December 17 changes. The evidence below records the earlier baseline and remains useful for regression comparison.
+Use the [current implementation and remaining work](launch-remaining.md) for the ordered checklist. The evidence below records the earlier baseline and remains useful for regression comparison.
 
 Run `npm run launch:status` using a supported Node runtime. It reads the existing release record and checks the commit, reviewer metadata, file locations and hashes. It skips the 72 repository checks, starts no services, writes no reports and grants no approval. A successful status command means the inventory ran. Use the full release report for a launch decision.
 

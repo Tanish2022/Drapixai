@@ -183,8 +183,25 @@ model DeveloperAccount {
   userId       Int @id
   user         User @relation(fields: [userId], references: [id], onDelete: Restrict)
   mandateValidUntil DateTime?
+  mandateRevision Int @default(0)
+  fundingBlockedAt DateTime?
+  closedAt DateTime?
+  fundingEvents DeveloperFundingEvent[]
   approvedLimitMinor Int @default(0)
   deposits WalletDeposit[]
+}
+
+model DeveloperFundingEvent {
+  eventRef String @id
+  operationRef String @unique
+  bodyHash String
+  userId Int
+  account DeveloperAccount @relation(fields:[userId],references:[userId],onDelete:Restrict)
+  kind String
+  amountMinor Int?
+  sourceRef String?
+  recordedAt DateTime @default(now())
+  @@index([userId, recordedAt])
 }
 
 model WalletDeposit {
@@ -192,6 +209,7 @@ model WalletDeposit {
   userId Int
   account DeveloperAccount @relation(fields: [userId], references: [userId], onDelete: Restrict)
   amountMinor Int
+  reversedMinor Int @default(0)
   createdAt DateTime @default(now())
   @@index([userId])
 }

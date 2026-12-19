@@ -7,6 +7,6 @@ export const metadata: Metadata = DISCOVERY_PAGES['/terms'];
 
 export default function TermsPage() {
   return <LegalPage eyebrow="Terms of Service" title={terms.title}
-    summary={terms.summary} updatedLabel={`Terms version: ${terms.version}`}
+    summary={terms.summary} updatedLabel={`Terms version: ${terms.version} · These terms describe the earlier trial. Public enrollment is closed. The proposed launch offer does not change existing agreements.`}
     sections={terms.sections} />;
 }

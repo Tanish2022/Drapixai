@@ -917,11 +917,18 @@ export default function SettingsPage() {
               <CreditCard className="w-6 h-6 text-[#31725b]" />
               <h2 className={`text-2xl font-semibold ${sectionTitleClass}`}>Commercial Access</h2>
             </div>
+            {usage.planType === 'api_metered' ? (
+              <div className={panelClass}>
+                <h3 className={strongTextClass}>API billing</h3>
+                <p className={`my-3 text-sm ${mutedTextClass}`}>Each key has its own monthly spending limit. Prepaid keys share one wallet. Pending try-ons reserve funds until delivery is confirmed or the reservation is released.</p>
+                <Link prefetch={false} href="/subscription" className="underline underline-offset-4">Review API usage and bills</Link>
+              </div>
+            ) : <>
             {isQuotaExhausted ? (
               <div className={`${panelClass} space-y-2 border-rose-400/30 bg-rose-500/10`}>
                 <p className={`text-sm font-semibold ${themePreference === 'light' ? 'text-rose-700' : 'text-rose-200'}`}>Plan limit reached</p>
                 <p className={`text-sm ${themePreference === 'light' ? 'text-rose-900' : 'text-rose-100'}`}>
-                  This account has no try-ons remaining in the current period. Upgrade volume or contact sales before expecting more previews or storefront traffic to succeed.
+                  Try-ons pause when your allowance runs out. Check your next renewal date in Subscription. Your store stays open without automatic overage charges.
                 </p>
               </div>
             ) : null}
@@ -934,16 +941,16 @@ export default function SettingsPage() {
               <p className={`text-sm ${mutedTextClass}`}>Quota remaining this period: {usage.quotaRemaining}</p>
             </div>
             <div className={`${panelClass} mt-4 space-y-2`}>
-              <p className={`text-sm ${mutedTextClass}`}>Launch-safe commercial posture</p>
-              <p className={`text-sm ${strongTextClass}`}>Use the trial or current plan to validate real products first, then move into higher volume only after your onboarding flow is stable.</p>
-              <p className={`text-sm ${mutedTextClass}`}>If you need guided rollout help, billing clarification, or custom volume, use pricing or contact sales before switching public traffic on.</p>
+              <p className={`text-sm ${mutedTextClass}`}>Before inviting shoppers</p>
+              <p className={`text-sm ${strongTextClass}`}>Verify your store and review a private preview with your team first.</p>
+              <p className={`text-sm ${mutedTextClass}`}>Pilot access is by invitation. Saving a preference doesn’t start a subscription or a paid trial.</p>
             </div>
             <div className="flex flex-wrap gap-3 mt-4">
               <Link prefetch={false} href="/subscription" className="inline-flex items-center gap-2 rounded-md border border-[color:var(--border-soft)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--elevated)]">
                 Open Subscription
               </Link>
               <Link href="/pricing" className={`inline-flex items-center gap-2 rounded-md border border-[#77a08b] px-4 py-2 text-sm hover:bg-white/[0.05] transition-colors ${strongTextClass}`}>
-                {isQuotaExhausted ? 'Upgrade Now' : 'Upgrade Plan'}
+                Compare plans
               </Link>
               {isQuotaExhausted ? (
                 <a
@@ -955,6 +962,7 @@ export default function SettingsPage() {
                 </a>
               ) : null}
             </div>
+            </>}
           </div>
         </div>
       </div>

@@ -9,7 +9,7 @@ import { consumeMerchantFactor } from '../lib/merchant-mfa';
 import { createRateLimitMiddleware } from '../lib/rate-limit';
 import { runDatabaseTransaction } from '../lib/database-transaction';
 import { lockAccountUsage } from '../lib/usage';
-import { wallet, validLimit, postpaidBlocked } from '../lib/developer-spend';
+import { wallet, validLimit, postpaidBlocked, keyBudgets } from '../lib/developer-spend';
 import { generateApiKey, hashApiKey, getApiEnvironment, issueApiKeyForUser, issueDashboardPreviewToken, resolveActiveApiKey } from '../lib/api-key-auth';
 import { requireDashboardProxy } from '../lib/dashboard-proxy-auth';
 import { getPlanName } from '../lib/plans';
@@ -266,9 +266,12 @@ router.get('/developer-keys', async (req, res) => {
   const userId = auth.userId;
   const snapshot = await runDatabaseTransaction(prisma, async tx => {
     await lockAccountUsage(tx, userId);
-    const keys = await tx.apiKey.findMany({ where: { userId, kind: 'manual', fundingMode: { not: null }, isActive: true },
-      select: { id: true, monthlyLimitMinor: true, serviceQuality: true, fundingMode: true, deliveryPausedAt: true } });
-    return { currency: 'INR', keys, wallet: await wallet(tx, userId) };
+    const now = new Date();
+    const keys = await keyBudgets(tx,userId,now);
+    const account = await tx.developerAccount.findUnique({where:{userId}});
+    const suspended = Boolean(account?.closedAt || account?.fundingBlockedAt);
+    const postpaidStatus = suspended ? 'FUNDING_SUSPENDED' : await postpaidBlocked(tx,userId,now);
+    return { currency: 'INR', keys, wallet: await wallet(tx, userId), suspended, postpaidStatus };
   });
   return res.json(snapshot);
 });
@@ -329,7 +332,9 @@ router.post(['/api-key/rotate', '/api-key/revoke', '/developer-keys/create', '/d
         if (blocked) return { error: blocked };
       }
       // Staging may insert only userId. No UPDATE privilege on the mandate or credit ceiling.
-      if (!await tx.developerAccount.findUnique({ where:{ userId } })) {
+      const funding = await tx.developerAccount.findUnique({ where:{ userId } });
+      if (funding?.closedAt || funding?.fundingBlockedAt) return {error:'FUNDING_SUSPENDED'};
+      if (!funding) {
         await tx.$executeRaw`INSERT INTO "DeveloperAccount" ("userId") VALUES (${userId}) ON CONFLICT ("userId") DO NOTHING`;
       }
       const secret = generateApiKey();

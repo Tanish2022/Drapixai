@@ -1,11 +1,12 @@
 import type { Prisma } from '@prisma/client';
+import { topUp } from './launch-offers.json';
 
 export type Quality = 'standard' | 'hd';
 type Lot = { packRef: string; remaining: number; expiresAt: Date };
 export function creditValue(credits: number, quality: Quality) {
-  if (!Number.isSafeInteger(credits) || credits < 80 || credits > 2147483647) throw Error('INVALID_CREDIT_COUNT');
+  if (!Number.isSafeInteger(credits) || credits < topUp.minimum || credits > 2147483647) throw Error('INVALID_CREDIT_COUNT');
   if (!['standard','hd'].includes(quality)) throw Error('INVALID_QUALITY');
-  const cost = quality === 'hd' ? 2 : 1;
+  const cost = topUp[quality];
   return { deliveries: Math.floor(credits / cost), remainder: credits % cost };
 }
 
@@ -13,7 +14,7 @@ export function creditValue(credits: number, quality: Quality) {
 // but a partially available pack cannot be combined with a monthly unit.
 export function allocate(lots: Lot[], quality: Quality, monthlyEnd: Date, monthlyAvailable: boolean) {
   if (!['standard','hd'].includes(quality)) throw Error('INVALID_QUALITY');
-  let needed = quality === 'hd' ? 2 : 1;
+  let needed = topUp[quality];
   const draws: { packRef: string; credits: number }[] = [];
   for (const lot of lots) {
     if (lot.remaining <= 0) continue;

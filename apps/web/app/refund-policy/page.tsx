@@ -1,4 +1,5 @@
 import { catalog } from '../lib/product-info';
+import { trialSummary } from '../lib/launch-info';
 import { trialDays, trialPrice } from '../lib/trial-offer';
 import type { Metadata } from 'next';
 import { DISCOVERY_PAGES } from '@/app/lib/discovery-pages';
@@ -32,13 +33,14 @@ export default function RefundPolicyPage() {
         {
           heading: 'Trial and Promotional Offers',
           body: [
-            `The ${trialDays}-day trial has a separate one-time fee of ${trialPrice} in the offered billing currency. Review the monthly plan price and authorize the recurring payment mandate at checkout. Cancel before the first renewal to avoid that monthly charge.`,
+            trialSummary + ' Public enrollment is closed. The free pilot does not convert automatically.',
+            `If your existing agreement lists the earlier ${trialDays}-day offer at ${trialPrice}, its original terms still apply. Check your invoice and cancel before renewal to avoid the next charge.`,
           ],
         },
         {
           heading: 'Monthly ' + catalog.apiMetered.name + ' Bills',
           body: [
-            catalog.apiMetered.name + ' records successful billable try-ons without a subscription. Failed try-ons and retries of the same billed request with the same idempotency key do not add another unit. The billing period closes on the first day of each month in India time.',
+            catalog.apiMetered.name + ' records confirmed deliveries without a subscription. Failed try-ons and retries of the same billed request with the same idempotency key do not add another unit. The billing period closes on the first day of each month in India time.',
             'To dispute a usage bill, email support@drapixai.com with your Customer ID, the bill reference and the disputed units. Stopping future use leaves previously accrued usage payable, subject to billing corrections and applicable law.',
           ],
         },

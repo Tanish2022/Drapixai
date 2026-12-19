@@ -1,0 +1,7 @@
+{
+  "pilot": { "brands": 5, "days": 14, "quota": 120, "inviteHours": 72 },
+  "publicTrial": { "days": 10, "quota": 50, "amountMinor": { "INR": 1000, "USD": 100 }, "reminderHours": 48 },
+  "founders": { "slots": 20, "months": 12, "original": 25, "standard": 20, "hd": 15, "inviteHours": 72, "graceHours": 72 },
+  "topUp": { "minimum": 80, "days": 90, "standard": 1, "hd": 2 },
+  "developer": { "activeKeys": 10, "minimumMinor": { "INR": 100000, "USD": 1000 } }
+}

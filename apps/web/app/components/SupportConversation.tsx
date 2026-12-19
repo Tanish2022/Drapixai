@@ -103,7 +103,7 @@ const supportTopics: SupportTopic[] = [
     id: 'billing-support',
     title: 'Plan, quota, and billing help',
     summary:
-      'Use the trial or current plan to validate your workflow first. If the account has reached its try-on limit, stop rollout, review the Subscription page, and upgrade or contact sales before continuing.',
+      'Check Subscription for confirmed deliveries and pending reservations. Try-ons pause at the limit without an early charge. Pilot access is by invitation. Pricing explains the planned public trial, renewal and manual top-ups.',
     keywords: ['billing', 'plan', 'pricing', 'quota', 'trial', 'renders', 'subscription', 'upgrade', 'limit reached', 'quota exhausted', 'no try-ons left'],
     links: [
       { href: '/subscription', label: 'Open subscription' },

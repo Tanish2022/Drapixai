@@ -709,7 +709,7 @@ export default function Dashboard() {
         ) : isQuotaLow ? (
           <div className={`p-4 mb-8 border rounded-md ${themePreference === 'light' ? 'border-amber-200 bg-amber-50' : 'border-amber-400/30 bg-amber-500/10'}`}>
             <p className={`text-sm ${themePreference === 'light' ? 'text-amber-900' : 'text-amber-100'}`}>
-              Usage warning: only {usage.quotaRemaining} try-ons remain in this period. If you expect more internal previews or live traffic soon, upgrade before rollout stalls.
+              You have {usage.quotaRemaining} try-ons left this period. At the limit, try-ons pause without an automatic charge. Check your subscription for the next renewal date.
             </p>
           </div>
         ) : null}

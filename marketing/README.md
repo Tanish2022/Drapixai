@@ -6,7 +6,11 @@ Merchant search/answer discovery preparation, content priorities and the later
 public-indexing checklist are in [Task 16](../docs/seo-aeo-geo-task16-2026-10-29.md).
 Local preparation does not authorize publication, outreach or search submissions.
 
-The proposed small-store founding pilot is documented in
+## Current offer and historical material
+
+Check the [launch roadmap](https://chatgpt.com/space/page_08162c6b01108191974751620261113a) and [current offers](../docs/public-api-v1.md#api-usage-pricing) before reusing earlier copy. Give waitlisted brands priority for the five free pilots. Participation does not reserve a founder slot. The original discount applies to the first 20 distinct eligible waitlist registrations with verified email and valid store URL, subject to ownership checks and an available place at public registration. Never infer the remaining count from prospect lists. Verify the cutoff and invitation status before quoting a rate.
+
+The original October small-store founding pilot proposal is documented in
 [the programme draft](15-founding-pilot-program.md), with
 [initial research](reports/2026-10-19-pilot-prospects.md). Benefits are proposals;
 the documents do not authorize messaging, change pricing or certify readiness.

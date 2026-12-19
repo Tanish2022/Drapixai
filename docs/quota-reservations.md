@@ -18,17 +18,22 @@ It contains no images, URLs, credentials or serialized request bodies.
 - Dispatch is recorded before the external call. A second dispatch of the same
   reservation is refused. Failure before dispatch releases the reservation;
   failure after dispatch keeps it reserved because remote work may still exist.
-- Standard result creation, monthly/daily/period counters and settlement commit
-  together with a chained immutable audit event. Generated results charge once.
-  Quality-rejected results retain only
-  the existing metadata and release quota without charging. Concurrent settlement
-  retries return the original result. Shopper/result-image URLs are refused.
+- A generated preview records result metadata and a pending delivery proof.
+  The integration has five minutes to confirm. An HTTP 200 or a completion
+  webhook alone never spends quota. A quality rejection releases the hold.
+- The SDK confirms after decoding. Direct API clients follow the
+  [confirmation instructions](public-api-v1.md#standard-try-on).
+  A valid confirmation commits usage and accounting once under the account
+  lock. Repeating a valid confirmation returns HTTP 204 without another debit.
 - Settlement uses the admission period, including across renewal. Revoked keys
   retain historical usage and existing work; they cannot admit new work. Legacy
   render preserves its existing charge-on-accepted-queue behavior and remains
   disabled by default.
-- A reservation never expires just because time passed. Redis capacity-lease
-  expiry cannot erase a quota hold. Unknown dispatch outcomes fail closed.
+- The [missed-delivery sweep](../apps/api/src/lib/quota-reservations.ts)
+  releases unconfirmed generated results after the deadline. It pauses the
+  affected key after repeated misses (default three). A valid new delivery
+  resets the miss count. Unknown dispatch outcomes have no such deadline.
+  Expiry of a Redis capacity lease cannot erase their quota hold.
 
 The dashboard/SDK report `quotaReserved` separately from `rendersUsed` and subtract
 both from `quotaRemaining`. `/v1/usage` adds `reserved_tryons` and subtracts it from
@@ -42,7 +47,12 @@ keys with reservation history. Retention/erasure of financial and reservation
 metadata requires the qualified retention policy; no indefinite legal retention
 approval is implied by this implementation.
 
-## Verification scope
+## Historical fixture scope
+
+The earlier checks below covered the original accounting path. For the
+current flow, test reservation, result creation, confirmation and timeout as
+separate events. Verify that simultaneous acknowledgements only settle once,
+an expired hold releases without charging, and another merchant remains unaffected.
 
 The guarded disposable PostgreSQL billing fixture verifies twelve contenders
 across two Prisma connections and two keys with exactly one quota unit available.

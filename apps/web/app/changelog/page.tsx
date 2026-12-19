@@ -11,6 +11,17 @@ export const metadata: Metadata = {
 
 const releases = [
   {
+    date: 'December 2026',
+    title: 'Merchant preview and billing guide',
+    status: 'Private preview',
+    items: [
+      'Pricing now explains the free brand pilot and the separate public trial. Enrollment remains closed.',
+      'Compare Standard and HD credit usage before buying a top-up. HD prices and generation times still need testing.',
+      'The developer guide shows how to confirm delivery and retry a confirmation without generating another preview.',
+      'The Trust Center explains photo handling and the safeguards still required before shoppers can participate.',
+    ],
+  },
+  {
     date: 'October 2026',
     title: 'Pre-launch preparation',
     status: 'Preparation',

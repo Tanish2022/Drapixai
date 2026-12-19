@@ -133,7 +133,7 @@ export default function SubscriptionPage() {
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-10">
           <div>
             <p className={`mb-3 text-xs font-bold uppercase ${themePreference === 'light' ? 'text-[#31725b]' : 'text-[#7fb29a]'}`}>Usage and plan</p>
-            <h1 className="font-serif text-4xl leading-tight">Manage rollout capacity and commercial access.</h1>
+            <h1 className="font-serif text-4xl leading-tight">Your plan and usage</h1>
           </div>
           <div className="flex gap-3">
             <Link prefetch={false} href="/dashboard" className="inline-flex items-center justify-center border border-black/15 bg-white px-4 py-2 text-sm font-semibold text-[#172019] hover:bg-[#eef2ed]">
@@ -262,7 +262,7 @@ export default function SubscriptionPage() {
                 <p className={`font-medium mb-2 ${strongTextClass}`}>1. Finish storefront verification</p>
                 <p className={mutedTextClass}>
                   {usage.storeConnected
-                    ? 'Your storefront is already linked and ready for SDK rollout.'
+                    ? 'Your storefront is linked. Check ownership and product approval before inviting shoppers.'
                     : 'Save the domain in settings, add the verification tag, and confirm that DrapixAI can trust the storefront before launch.'}
                 </p>
               </div>
@@ -274,7 +274,7 @@ export default function SubscriptionPage() {
                 <p className={`font-medium mb-2 ${strongTextClass}`}>3. Increase volume only after validation</p>
                 <p className={mutedTextClass}>
                   {isQuotaExhausted
-                    ? 'You have already consumed the plan limit for this period. Upgrade now or contact sales before trying to continue rollout.'
+                    ? 'Try-ons are paused at your limit. Check your renewal date or contact support about available options. Reaching the limit never triggers an early debit.'
                     : 'Use the trial or current plan to confirm quality, catalog readiness, and traffic fit before increasing monthly volume or moving into a sales-led rollout.'}
                 </p>
               </div>
@@ -287,7 +287,7 @@ export default function SubscriptionPage() {
                 Integration Help
               </Link>
               <Link href="/pricing" className="inline-flex items-center gap-2 rounded-md border border-[#77a08b] px-4 py-2 text-sm hover:bg-white/[0.05] transition-colors">
-                {isQuotaExhausted ? 'Upgrade now' : 'Upgrade Plan'}
+                Compare plans
                 <ExternalLink className="w-4 h-4" />
               </Link>
               {isQuotaExhausted ? (

@@ -7,8 +7,9 @@ import discoveryPolicy from '../lib/discovery-policy.cjs';
 
 const questions = [
   { id: 'examples', question: 'Can I see a preview without uploading a photo?', answer: 'Yes. The demo includes a green shirt comparison and a teal blouse result. The gallery works even when live try-on is unavailable and uses no credits.' },
-  { id: 'costs', question: 'Do rejected previews count toward my limit?', answer: 'No. A successful, publishable result counts once. Invalid photos, failed generations and quality rejections do not count. Reuse the same idempotency key when retrying an API request.' },
+  { id: 'costs', question: 'Do rejected previews count toward my limit?', answer: 'No. An approved preview counts once after delivery is confirmed. Invalid photos, failed generations and quality rejections do not count. Reuse the same idempotency key when retrying an API request.' },
   { id: 'what-is-virtual-try-on', question: 'What is virtual try-on?', answer: 'A shopper selects a product and supplies a photo. AI generates a preview of the person wearing the item. Shoppers still need your size chart to choose a size.' },
+  { id: 'pilot', question: 'How do I join the pilot?', answer: 'Join the waitlist for an invitation. We start with staff testing and invite shoppers only after approval. Signing up does not reserve a founder discount.' },
   { id: 'supported-garments', question: 'Which garments can my store evaluate?', answer: garmentSummary + ' ' + garmentReview },
   { id: 'shopify', question: 'How will a Shopify store connect?', answer: 'The Shopify integration is in testing. It is designed to import your catalog so you can confirm each product photo. A public App Store listing and live installation are pending.' },
   { id: 'custom-store', question: 'Can a custom website integrate DrapixAI?', answer: 'Yes. Verify the domain and confirm each product photo. Your server keeps the API key and gives the web widget a short-lived token for the selected product.' },

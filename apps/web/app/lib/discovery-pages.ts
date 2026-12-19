@@ -4,7 +4,7 @@ export const DISCOVERY_PAGES = {
   '/trust': { title: 'Trust Center', description: 'How DrapixAI handles shopper photos, merchant account security, API credentials and privacy requests.' },
   '/': { title: 'Virtual Try-On for Fashion Brands', description: 'Explore virtual try-on for your fashion storefront. See which garments DrapixAI supports today and how to prepare your catalog for a preview.' },
   '/virtual-try-on': { title: 'Virtual Try-On: Merchant Guide', description: 'How virtual try-on works for Shopify and custom stores, which garments to evaluate, and what to check before a merchant pilot.' },
-  '/pricing': { title: 'Plans and Pricing', description: 'Compare ' + monthlyNames + ' with ' + catalog.apiMetered.name + ' pricing for virtual try-on. Check trial terms, monthly limits and what counts as a billable result.' },
+  '/pricing': { title: 'Plans and Pricing', description: 'Compare the free pilot, planned public trial, ' + monthlyNames + ' plans and ' + catalog.apiMetered.name + '. Estimate Standard usage and see when a delivery counts.' },
   '/docs': { title: 'Developer Quickstart', description: 'Prepare a product, request a scoped storefront token and review the DrapixAI Standard virtual try-on integration.' },
   '/help': { title: 'Merchant Help', description: 'Set up your first product, resolve photo upload errors, connect your store and check how DrapixAI counts try-ons.' },
   '/contact': { title: 'Contact', description: 'Contact DRAPIXAI SOFTWARE SOLUTIONS LLP in Ahmedabad, India for merchant enquiries, support, billing or privacy requests.' },

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
+import { topUp } from '../lib/launch-info';
 
 export default function QualityComparison({ children }: { children: ReactNode }) {
   const [hd, setHd] = useState(false);
@@ -22,7 +23,7 @@ export default function QualityComparison({ children }: { children: ReactNode })
       <div hidden={hd}>{children}</div>
       {hd && <div className="mt-6 border border-black/15 bg-white p-6">
         <h3 className="text-xl font-bold">HD subscriptions are not open yet</h3>
-        <p className="mt-3 max-w-2xl leading-7">Each subscription will include one quality level. Changes will take effect at your next renewal. The calculator below covers Standard only.</p>
+        <p className="mt-3 max-w-2xl leading-7">Each subscription will include one quality level. Changes will take effect at your next renewal. A pack of {topUp.minimum} credits will cover {Math.floor(topUp.minimum / topUp.hd)} HD try-ons. The monthly estimate below is for Standard.</p>
         <button type="button" className="mt-4 min-h-11 font-semibold text-[#183f32] underline" onClick={() => setHd(false)}>View Standard plans</button>
       </div>}
     </div>

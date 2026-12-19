@@ -2,7 +2,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import type { ReactNode } from 'react';
 import { capabilityRows } from './lib/product-info';
-import { trialAvailability, trialPrice, trialDays } from '@/app/lib/trial-offer';
+import { pilot, pilotSummary, trialSummary } from './lib/launch-info';
 import HomeNavigation, { HomeAction, HomeSdkScriptUrl } from './components/HomeNavigation';
 import MarketingFooter from './components/MarketingFooter';
 import { ArrowRight, BadgeCheck, BarChart3, Check, Code2, Fingerprint, Gauge, Globe2, ScanLine, ShieldCheck } from 'lucide-react';
@@ -91,13 +91,13 @@ export default function Home() {
             <div className="max-w-[760px]">
               <p className="mb-5 flex items-center gap-3 text-xs font-bold uppercase text-[#2b654f]">
                 <span className="h-px w-10 bg-[#2b654f]" />
-                For online fashion stores
+                For online fashion stores · Private preview
               </p>
               <h1 className="max-w-[620px] text-balance font-serif text-5xl font-normal leading-[0.98] text-[#101712] sm:text-6xl lg:text-[86px]">
                 DrapixAI virtual try-on
               </h1>
               <p className="mt-5 sm:mt-7 max-w-[570px] text-lg leading-8 text-[#3f4a42] sm:text-xl">
-                Let shoppers try on a shirt or blouse with their own photo, right on your product page.
+                Help shoppers see how a garment could look on them. Explore two examples, then see how to test try-on in your store.
               </p>
               <div className="mt-6 flex flex-col gap-3 sm:mt-9 sm:flex-row sm:flex-wrap">
                 <HomeAction className="inline-flex h-14 items-center justify-center gap-2 bg-[#183f32] px-7 py-4 font-semibold text-white hover:bg-[#245a48]" signedIn="Open dashboard" guest="See before and after" guestHref="/demo#examples" />
@@ -270,13 +270,14 @@ export default function Home() {
         <section className="bg-[#b8d8c7] py-20 lg:py-24">
           <div className="mx-auto flex max-w-[1440px] flex-col justify-between gap-10 px-5 sm:px-8 lg:flex-row lg:items-end lg:px-12">
             <div className="max-w-3xl">
-              <p className="text-xs font-bold uppercase text-[#1f5e46]">Paid trial</p>
-              <h2 className="mt-5 font-serif text-4xl font-normal leading-tight text-[#102018] sm:text-6xl">Try one product for {trialDays} days.</h2>
-              <p className="mt-6 max-w-2xl text-lg leading-8 text-[#385345]">The trial costs {trialPrice}. It requires monthly renewal authorization. Cancel before the trial ends to avoid the first monthly charge. {trialAvailability}</p>
+              <p className="text-xs font-bold uppercase text-[#1f5e46]">Free pilot · By invitation</p>
+              <h2 className="mt-5 font-serif text-4xl font-normal leading-tight text-[#102018] sm:text-6xl">Test try-on in your store for {pilot.days} days.</h2>
+              <p className="mt-6 max-w-2xl text-lg leading-8 text-[#385345]">{pilotSummary} Waitlisted brands get first consideration.</p>
+              <p className="mt-4 max-w-2xl leading-7 text-[#294b3a]">{trialSummary} Enrollment is closed.</p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row lg:flex-col">
-              <HomeAction className="inline-flex h-14 min-w-56 items-center justify-center gap-2 bg-[#172019] px-7 font-semibold text-white hover:bg-[#26352a]" signedIn="Open dashboard" guest="Read trial terms" />
-              <Link href="/contact" className="inline-flex h-14 min-w-56 items-center justify-center border border-[#172019]/30 px-7 font-semibold text-[#172019] hover:bg-white/30">Contact us</Link>
+              <HomeAction className="inline-flex h-14 min-w-56 items-center justify-center gap-2 bg-[#172019] px-7 font-semibold text-white hover:bg-[#26352a]" signedIn="Open dashboard" guest="Compare pilot and trial" guestHref="/pricing#pilot" />
+              <a href="https://drapixai.com/" rel="noreferrer" className="inline-flex h-14 min-w-56 items-center justify-center border border-[#172019]/30 px-7 font-semibold text-[#172019] hover:bg-white/30">Join the waitlist</a>
             </div>
           </div>
         </section>

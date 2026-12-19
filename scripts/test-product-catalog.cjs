@@ -43,6 +43,31 @@ function load(products) {
 
 const base = load(actual);
 const { plans, shared, info, offer, feed, access } = base;
+{
+  const launch = web('./app/lib/launch-info');
+  const { publicTrialQuote } = api('./src/lib/launch-pricing');
+  const { creditValue } = api('./src/lib/subscription-credits');
+  assert.deepEqual(launch.pilot, { brands: 5, days: 14, quota: 120, inviteHours: 72 });
+  assert.deepEqual(launch.publicTrial, {
+    days: 10, quota: 50, amountMinor: { INR: 1000, USD: 100 }, reminderHours: 48,
+  });
+  for (const [market, currency] of [['IN', 'INR'], ['US', 'USD']]) {
+    const quote = publicTrialQuote(market, currency);
+    assert.equal(quote.feeMinor, launch.publicTrial.amountMinor[currency]);
+    assert.equal(quote.days, launch.publicTrial.days);
+    assert.equal(quote.quota, launch.publicTrial.quota);
+    assert.equal(quote.quality, 'standard');
+  }
+  assert.deepEqual(launch.topUp, { minimum: 80, days: 90, standard: 1, hd: 2 });
+  for (const quality of ['standard', 'hd']) {
+    assert.throws(() => creditValue(launch.topUp.minimum - 1, quality), /INVALID_CREDIT_COUNT/);
+    for (const count of [launch.topUp.minimum, 100, 101]) {
+      const units = launch.topUp[quality];
+      assert.deepEqual(creditValue(count, quality), { deliveries: Math.floor(count / units), remainder: count % units });
+    }
+  }
+  console.log('PASS Website pilot, future trial quotes and top-up estimates agree with launch rules');
+}
 assert.equal(access.ENABLE_LOWER_BODY, false);
 assert.equal(feed.detectCatalogCategory({ category: 'Jeans' }), null);
 assert.deepEqual(info.uploadCategories('lower').map(option => option.value), ['']);
@@ -96,20 +121,42 @@ assert.ok(read('apps/api/src/legal/terms-' + terms.version + '.json').includes(
 ), 'Current legal terms disagree with trial pricing. Review and version the terms before release.');
 const docPath = 'docs/public-api-v1.md';
 const doc = read(docPath);
+const launch = web('./app/lib/launch-info');
+const { pilot, publicTrial, topUp, developer } = launch;
 const block = [
   '<!-- product-catalog:start -->',
-  info.monthlyNames + ' require a recurring card mandate' + (offer.upiAvailable ? ' or, for eligible INR payments, UPI AutoPay. ' : '. ')
-    + 'The one-time trial invoice is ' + offer.trialPrice + ' for ' + trial.days + ' days. '
-    + 'The selected monthly plan renews after day ' + trial.days + ' unless canceled before renewal. '
-    + offer.trialAvailability + ' Eligible merchants can review the Razorpay Test Mode offer under **Subscription** in a configured billing sandbox.',
+  '### Planned offers · enrollment closed',
   '',
-  '| Plan | Price | Included successful try-ons |',
+  launch.pilotSummary + ' Pilot invitations last ' + pilot.inviteHours + ' hours. The free pilot has no automatic conversion.',
+  '',
+  launch.trialSummary + ' The merchant selects a paid plan and authorizes AutoPay at checkout. '
+    + 'Send the amount and conversion date ' + publicTrial.reminderHours + ' hours before charging. '
+    + 'Hitting the allowance early pauses try-ons until a voluntary upgrade or scheduled conversion.',
+  '',
+  'One subscription covers one quality at a time. Changes apply at renewal. Manual top-ups start at '
+    + topUp.minimum + ' credits and last ' + topUp.days + ' days from purchase while subscribed. '
+    + 'Each confirmed Standard delivery costs ' + topUp.standard + ' top-up credit and HD costs ' + topUp.hd + '.',
+  '',
+  'Developer accounts require two-factor authentication before the first production key. Up to '
+    + developer.activeKeys + ' active keys can each have a tax-inclusive spending limit. '
+    + 'Prepaid keys share a wallet with manual funding from ' + info.inr(developer.minimumMinor.INR)
+    + ' in India or US$' + developer.minimumMinor.USD / 100 + ' internationally. Postpaid keys require active AutoPay.',
+  '',
+  launch.launchScope,
+  '',
+  '### Closed sandbox and earlier agreements',
+  '',
+  'Use these values only for the existing test configuration and reconciliation. Preserve each signed agreement. '
+    + 'The older trial requires a recurring card mandate' + (offer.upiAvailable ? ' or eligible INR UPI AutoPay.' : '.')
+    + ' ' + offer.trialAvailability,
+  '',
+  '| Sandbox plan | Price | Included confirmed deliveries |',
   '| --- | --- | ---: |',
   '| ' + trial.name + ' | ' + offer.trialPrice + ' for ' + trial.days + ' days | ' + trial.quota + ' |',
   ...info.monthlyPlans.map(plan => '| ' + plan.name + ' | ' + info.pricePair(plan.monthlyAmountMinor)
     + ' per month | ' + plan.quota.toLocaleString('en-US') + ' |'),
   '| ' + apiMetered.name + ' | ' + info.inr(apiMetered.unitAmountMinor)
-    + ' per successful REST try-on, billed monthly in INR | Metered, no subscription or base fee |',
+    + ' per confirmed REST delivery, billed monthly in INR | Metered, no subscription or base fee |',
   '| ' + actual.enterprise.name + ' | Custom | By agreement |',
   '',
   info.garmentSummary + ' ' + info.garmentReview,
@@ -119,7 +166,7 @@ const section = /<!-- product-catalog:start -->[\s\S]*?<!-- product-catalog:end 
 assert.match(doc, section);
 if (process.argv[2] === '--write-docs') fs.writeFileSync(path.join(root, docPath), doc.replace(section, () => block));
 else assert.equal(doc.match(section)[0], block, 'Run npm run sync:product-docs and review the offer.');
-console.log('PASS Current terms and API guide agree with the customer offer');
+console.log('PASS API guide separates planned offers from the closed checkout catalog and its versioned terms');
 
 for (const invalidate of [
   p => p.starter.quota = -1, p => p.growth.monthlyAmountMinor.INR = 0.2,

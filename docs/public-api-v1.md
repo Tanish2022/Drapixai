@@ -25,7 +25,7 @@ The public REST API and storefront SDK use the same Standard stock FASHN v1.5 tr
 
 ## Authentication
 
-Exchange the server key:
+Use the API origin assigned to your approved environment. The examples use the planned public origin for illustration. Exchange the server key on your backend.
 
 ```bash
 curl -X POST https://api.drapixai.com/v1/tokens \
@@ -42,12 +42,12 @@ The server key requires `api:token:issue`. Requested scopes must also exist on t
 
 ## Standard try-on
 
-Use a private temporary file for `PRIVATE_RESPONSE_HEADERS`. Never log it. After full receipt, read the lowercase hexadecimal nonce in `x-drapixai-delivery-nonce` and the numeric `x-drapixai-tryon-result-id`. Hash the exact returned bytes with SHA-256 to lowercase hex, then SHA-256 the UTF-8 string `nonce:hexHash` to lowercase hex. Within five minutes post JSON `{"proof":"<digest>"}` with the same scoped bearer credential to `/v1/tryons/{id}/confirm`. HTTP 204 confirms settlement, including repeat acknowledgements. Retry only the proof on transient errors. Delete the temporary headers even on failure. A completed webhook records generation only. The browser SDK handles the equivalent `/sdk/delivery` exchange after successful image decoding.
+Obtain an adult declaration and explicit photo permission first. Use a private temporary file for `PRIVATE_RESPONSE_HEADERS`. Never log it. After full receipt, read the lowercase hexadecimal nonce in `x-drapixai-delivery-nonce` and the numeric `x-drapixai-tryon-result-id`. Hash the exact returned bytes with SHA-256 to lowercase hex, then SHA-256 the UTF-8 string `nonce:hexHash` to lowercase hex. Within five minutes post JSON `{"proof":"<digest>"}` with the same scoped bearer credential to `/v1/tryons/{id}/confirm`. HTTP 204 confirms settlement, including repeat acknowledgements. Retry only the proof on transient errors. Delete the temporary headers even on failure. A completed webhook records generation only. The browser SDK handles the equivalent `/sdk/delivery` exchange after successful image decoding.
 
 ```bash
 curl -X POST https://api.drapixai.com/v1/tryons \
   -H "Authorization: Bearer $DRAPIXAI_ACCESS_TOKEN" \
-  -H "Idempotency-Key: 1f564712-2b77-4a1f-9953-93374977bb16" \
+  -H "Idempotency-Key: ${REQUEST_ID:?Set a unique ID per logical request}" \
   -F "person_image=@person.jpg" \
   -F "productId=SH-1042" \
   -F "garment_type=upper" \
@@ -62,17 +62,31 @@ Successful responses contain PNG bytes and the same `x-drapixai-*` quality and l
 
 ## API usage pricing
 
-The storefront SDK and REST API share one account quota for each subscription billing period. All public plans use the same Standard generation pipeline.
+The storefront SDK and subscription REST API share the merchant’s allowance. Independent developer keys have separate funding rules. The current test path uses Standard. Public access and HD pricing are pending approval.
 
 <!-- product-catalog:start -->
-Starter and Growth require a recurring card mandate or, for eligible INR payments, UPI AutoPay. The one-time trial invoice is ₹1 or US$1 for 10 days. The selected monthly plan renews after day 10 unless canceled before renewal. Trial enrollment is currently closed. Eligible merchants can review the Razorpay Test Mode offer under **Subscription** in a configured billing sandbox.
+### Planned offers · enrollment closed
 
-| Plan | Price | Included successful try-ons |
+The first 5 invited brands get 14 days and up to 120 confirmed try-ons each, free of charge. Your team tests first, then invites shoppers. Pilot invitations last 72 hours. The free pilot has no automatic conversion.
+
+At public launch, the 10-day trial will include up to 50 Standard try-ons for ₹10 in India or US$1 equivalent elsewhere. The merchant selects a paid plan and authorizes AutoPay at checkout. Send the amount and conversion date 48 hours before charging. Hitting the allowance early pauses try-ons until a voluntary upgrade or scheduled conversion.
+
+One subscription covers one quality at a time. Changes apply at renewal. Manual top-ups start at 80 credits and last 90 days from purchase while subscribed. Each confirmed Standard delivery costs 1 top-up credit and HD costs 2.
+
+Developer accounts require two-factor authentication before the first production key. Up to 10 active keys can each have a tax-inclusive spending limit. Prepaid keys share a wallet with manual funding from ₹1,000 in India or US$10 internationally. Postpaid keys require active AutoPay.
+
+We’re testing tops, bottoms and one-piece outfits separately in Standard and HD. Only approved combinations will open to shoppers. Saris and complex layered outfits are excluded.
+
+### Closed sandbox and earlier agreements
+
+Use these values only for the existing test configuration and reconciliation. Preserve each signed agreement. The older trial requires a recurring card mandate or eligible INR UPI AutoPay. Trial enrollment is currently closed.
+
+| Sandbox plan | Price | Included confirmed deliveries |
 | --- | --- | ---: |
 | Trial | ₹1 or US$1 for 10 days | 120 |
 | Starter | ₹2,999 or US$39 per month | 500 |
 | Growth | ₹5,999 or US$79 per month | 2,000 |
-| Pay-as-you-go API | ₹8 per successful REST try-on, billed monthly in INR | Metered, no subscription or base fee |
+| Pay-as-you-go API | ₹8 per confirmed REST delivery, billed monthly in INR | Metered, no subscription or base fee |
 | Enterprise | Custom | By agreement |
 
 Standard previews support approved tops. Selected bottoms require private beta access and individual approval. Dresses and other one-piece garments are in development. Beta categories requiring extra review include short kurti, hoodie, sweatshirt. Unsupported product types include outerwear, long kurta, sari, complex layered outfits.
@@ -101,9 +115,9 @@ For a funded Standard developer key, `GET /v1/usage` returns the key’s funding
 
 ### Monthly billing for third-party apps
 
-The historical monthly sandbox uses **Subscription** to opt in. Postpaid API keys belonging to that account share one bill. Prepaid usage never enters that invoice. Each first publishable result adds the published unit price to the month in which the result settles. Failed and quality-rejected requests cost ₹0. Calls authenticated through the storefront cannot spend on this plan.
+The historical monthly sandbox uses **Subscription** to opt in. Postpaid API keys belonging to that account share one bill. Prepaid usage never enters that invoice. The first valid delivery confirmation adds the applicable rate to the settlement month. Failed and quality-rejected requests cost ₹0. Calls authenticated through the storefront cannot spend on this plan.
 
-The billing period starts at midnight on the 1st in Asia/Kolkata. The merchant dashboard shows current usage, the running INR total and issued bills with the customer ID and a unique bill number. Zero usage generates no bill. A bill can be paid individually in a configured Razorpay sandbox. There is no recurring debit. Use the [monthly calculator](https://drapixai.com/pricing#calculator) to estimate a bill.
+The billing period starts at midnight on the 1st in Asia/Kolkata. The merchant dashboard shows current usage, the running INR total and issued bills with the customer ID and a unique bill number. Zero usage generates no bill. A bill can be paid individually in a configured Razorpay sandbox. There is no recurring debit. Use the calculator at `/pricing#calculator` on the main app to estimate a bill. The public prelaunch site hosts the waitlist.
 
 For the legacy monthly billing fixture, `GET /v1/usage` returns `billing_mode: "monthly_metered"`, `currency: "INR"`, the current rate in paise as `unit_amount_minor`, and `accrued_amount_minor`. The `quota` and `remaining` fields are null. Duplicate requests use the existing 24-hour idempotency policy below.
 

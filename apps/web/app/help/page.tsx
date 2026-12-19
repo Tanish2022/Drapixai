@@ -166,51 +166,46 @@ const autoAttachSnippet = `<script src="${getSdkScriptUrl()}"></script>
   });
 </script>`;
 
-const curlTryOn = `# Run this token exchange on your backend, never in shopper JavaScript.
-TOKEN=$(curl -sS -X POST '${PUBLIC_API_BASE_URL}/sdk/storefront-token' \\
-  -H "Authorization: Bearer $DRAPIXAI_SERVER_KEY" \\
-  -H 'Content-Type: application/json' \\
-  --data '{"channel":"web","productIds":["sku-12345"]}' | jq -r '.token')
-
-curl -X POST '${PUBLIC_API_BASE_URL}/sdk/tryon' \\
-  -H "Authorization: Bearer $TOKEN" \\
-  -H 'Origin: https://store.example.com' \\
-  -F 'productId=sku-12345' \\
-  -F 'person_image=@./person.jpg' \\
-  -F 'garment_type=upper' \\
-  -F 'quality=standard' \\
-  --output tryon-result.png`;
-
-const pythonExample = `import os
+const pythonExample = `import hashlib
+import re
 import requests
 
-api_base = "${PUBLIC_API_BASE_URL}"
-store_origin = "https://store.example.com"
-token_response = requests.post(
-    f"{api_base}/sdk/storefront-token",
-    headers={"Authorization": f"Bearer {os.environ['DRAPIXAI_SERVER_KEY']}"},
-    json={"channel": "web", "productIds": ["sku-12345"]},
-    timeout=10,
-)
-token_response.raise_for_status()
-shopper_token = token_response.json()["token"]
+api = "${PUBLIC_API_BASE_URL}/v1"
 
-with open("person.jpg", "rb") as person_image:
-    response = requests.post(
-        f"{api_base}/sdk/tryon",
-        headers={"Authorization": f"Bearer {shopper_token}", "Origin": store_origin},
-        data={
-            "productId": "sku-12345",
-            "garment_type": "upper",
-            "quality": "standard",
-        },
-        files={"person_image": person_image},
-        timeout=180,
+def preview(token, product_id, request_id, photo, *, adult, consent):
+    if adult is not True or consent is not True:
+        raise ValueError("Adult declaration and photo consent required")
+    auth = {"Authorization": f"Bearer {token}"}
+    result = requests.post(
+        f"{api}/tryons", timeout=120, allow_redirects=False,
+        headers={**auth, "Idempotency-Key": request_id,
+                 "X-DrapixAI-Eligibility": "adult"},
+        data={"productId": product_id, "garment_type": "upper",
+              "quality": "standard", "shopper_consent": "true",
+              "privacy_policy_version": "2026-10-18"},
+        files={"person_image": photo},
     )
+    result.raise_for_status()
+    if result.status_code != 200 or not result.content.startswith(bytes.fromhex("89504e470d0a1a0a")):
+        raise ValueError("Expected an approved PNG preview")
+    result_id = result.headers["x-drapixai-tryon-result-id"]
+    nonce = result.headers["x-drapixai-delivery-nonce"]
+    if not re.fullmatch("[1-9][0-9]*", result_id) or not re.fullmatch("[a-f0-9]{64}", nonce):
+        raise ValueError("Invalid delivery headers")
+    digest = hashlib.sha256(result.content).hexdigest()
+    proof = hashlib.sha256(f"{nonce}:{digest}".encode()).hexdigest()
+    return result.content, result_id, proof
 
-response.raise_for_status()
-with open("tryon-result.png", "wb") as output:
-    output.write(response.content)`;
+# Call only after the client receives the full preview.
+def confirm(token, result_id, proof):
+    if not re.fullmatch("[1-9][0-9]*", result_id):
+        raise ValueError("Invalid result ID")
+    receipt = requests.post(
+        f"{api}/tryons/{result_id}/confirm", timeout=15, allow_redirects=False,
+        headers={"Authorization": f"Bearer {token}"}, json={"proof": proof},
+    )
+    if receipt.status_code != 204:
+        raise RuntimeError("Delivery confirmation failed")`;
 
 export default function HelpPage() {
   return (
@@ -403,10 +398,8 @@ export default function HelpPage() {
               </div>
 
               <div className="mt-8">
-                <p className="mb-3 text-sm font-semibold">Direct API try-on example</p>
-                <pre tabIndex={0} role="region" aria-label="Code example" className="overflow-x-auto whitespace-pre-wrap border border-black/10 bg-[#101712] p-5 text-sm leading-7 text-[#d3ddd5]">
-{curlTryOn}
-                </pre>
+                <Link href="/docs#api-example" className="font-semibold text-[#183f32] underline underline-offset-4">Run the REST API test with curl</Link>
+                <p className="mt-2 leading-7 text-[#5d6961]">An approved preview reserves usage. The browser SDK confirms delivery after decoding the image. Direct API clients must confirm separately within five minutes.</p>
               </div>
             </section>
 
@@ -450,7 +443,8 @@ export default function HelpPage() {
               </div>
 
               <div className="border-t border-black/10 pt-6">
-                <h3 className="text-lg font-semibold mb-3">Python example</h3>
+                <h3 className="text-lg font-semibold mb-3">Python example for your backend</h3>
+                <p className="mb-4 leading-7 text-[#5d6961]">Use a scoped token from the <Link className="underline" href="/docs#api-example">server exchange</Link>, a fresh UUID per try-on and a binary photo file. Collect the adult declaration and photo permission first. Keep the same request ID for retries. After delivery, call confirm with the same token, result ID and proof. If that call times out, retry only the confirmation.</p>
                 <pre tabIndex={0} role="region" aria-label="Code example" className="overflow-x-auto whitespace-pre-wrap border border-black/10 bg-[#101712] p-5 text-sm leading-7 text-[#d3ddd5]">
 {pythonExample}
                 </pre>
@@ -464,8 +458,9 @@ export default function HelpPage() {
               </div>
               <div className="space-y-4 text-[#5d6961]">
                 <p>On {monthlyNames}, your widget and API share one allowance. Check <Link href="/pricing" className="underline">Plans and Pricing</Link> for monthly limits.</p>
-                <p>If a count looks wrong, check the billing period and successful previews in your dashboard.</p>
-                <p>For a {catalog.apiMetered.name} account, compare the bill with the previous month’s successful results in India time.</p>
+                <p>A pending preview may reserve one place. Only confirmed deliveries count. Check your dashboard if a total looks wrong.</p>
+                <p>Our invitation-only pilot is separate from the planned paid trial. <Link href="/pricing#pilot" className="underline">Compare pilot and trial terms</Link> or <Link href="/pricing#top-ups" className="underline">review planned top-ups</Link>.</p>
+                <p>For a {catalog.apiMetered.name} account, check each key’s confirmed usage. For postpaid keys, compare the monthly bill with the previous month’s confirmed deliveries in India time.</p>
               </div>
             </section>
 

@@ -165,7 +165,7 @@ export default function MerchantOnboarding() {
           {!summary.storeVerified && setup.stage < 2 && (
             <aside className="mb-5 border border-black/10 bg-white p-5">
               <h2 className="text-lg font-semibold">Connect your store before starting a trial</h2>
-              <p className="mt-2 text-sm leading-6">Verify your homepage or connect Shopify. Shopify stores can use their myshopify.com address.</p>
+              <p className="mt-2 text-sm leading-6">Verify your homepage or connect Shopify. Shopify stores can use their myshopify.com address. Verification does not start a trial. Invited brands review a private preview with their team before shoppers get access.</p>
               <div className="mt-2 flex flex-wrap gap-x-5">
                 <Link prefetch={false} className="inline-flex min-h-11 items-center font-semibold underline" href="/settings#store-basics">Verify my website</Link>
                 <Link prefetch={false} className="inline-flex min-h-11 items-center font-semibold underline" href="/sdk-install">Open Shopify setup</Link>

@@ -2,7 +2,7 @@
 
 DrapixAI connects a merchant’s catalog, a shopper’s browser and a private GPU workstation. The merchant links a ready garment to a product. The shopper opens try-on on the store and supplies a photo. DrapixAI checks access and allowance, generates a preview, and decides whether to show it. Buying the garment stays with the merchant’s store. DrapixAI’s own billing covers the merchant’s service subscription.
 
-This guide describes the code and deployment profiles in the Windows checkout reviewed on **30 November 2026**. The first diagram shows how the product fits together when inference is enabled. The deployment table shows which connections each environment enables. Live service status requires a check in that environment.
+The deployment profiles below reflect the **30 November 2026** review. The delivery sequence was checked against the local code on **19 December 2026**. The optional queue and developer funding controls require matching deployments and migrations. See the [release checklist](launch-remaining.md) for outstanding verification. The [product guide](public-api-v1.md#api-usage-pricing) separates closed sandbox offers from launch plans.
 
 ## 1. Who connects to what
 
@@ -51,8 +51,15 @@ sequenceDiagram
     W-->>I: Publish output reference and scores via GPU Redis
     I-->>A: Return image bytes and quality signals
     alt Preview passes
-        A->>D: Record result metadata and count usage once
-        A-->>S: Return preview image
+        A->>D: Save metadata and hold quota pending delivery
+        A-->>S: Return preview, result ID and delivery nonce
+        alt Client confirms within five minutes
+            S->>A: Send proof after receiving the preview
+            A->>D: Verify account, key, product and proof, commit usage once
+            A-->>S: HTTP 204 including a valid repeat confirmation
+        else No confirmation by deadline
+            A->>D: Release expired delivery hold during cleanup and record a miss
+        end
     else Quality gate rejects preview
         A->>D: Record rejection and release reserved quota
         A-->>S: Return HTTP 422

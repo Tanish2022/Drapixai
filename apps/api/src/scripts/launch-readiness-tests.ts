@@ -1984,6 +1984,8 @@ assertIncludes(threeTenantPublicApiBenchmark, 'cross_response.status_code != 404
 assertIncludes(threeTenantPublicApiBenchmark, 'shopper_consent', 'Three-tenant certification must use the privacy consent contract');
 assertNotIncludes(threeTenantPublicApiBenchmark, '"token":', 'Three-tenant benchmark manifests must not embed tenant tokens');
 assertIncludes(publicApiSpec, "'x-drapixai-usage-billing'", 'OpenAPI must define successful-result billing semantics');
+assertIncludes(publicApiSpec, "'/tryons/{id}/confirm'", 'OpenAPI must document the delivery confirmation endpoint');
+assertIncludes(publicApiSpec, 'Receiving HTTP 200 alone does not settle usage', 'OpenAPI must agree with storefront billing');
 assertIncludes(publicApiSpec, 'HTTP 422 quality-gate rejection', 'OpenAPI must state that quality rejections do not consume usage');
 assertIncludes(pricingPage, 'monthlyPlans.map', 'Pricing must use the same plan data as billing and quota enforcement');
 for (const plan of PUBLIC_PLAN_KEYS) {
@@ -1999,7 +2001,9 @@ assertNotIncludes(publicApiDocs, '| Pro |', 'Public API docs must omit the retir
 assertIncludes(publicApiDocs, 'a duplicate idempotency key after an already-counted result', 'Public API docs must prevent duplicate-key double billing');
 assertNotIncludes(pricingPage, "price: '$499'", 'Pricing page must omit the previous unapproved Pro price');
 assertNotIncludes(pricingPage, "volume: '25,000 successful try-ons / month'", 'Pricing page must omit the retired Pro quota');
-assertIncludes(pricingPage, 'The first successful, publishable HTTP 200 try-on result.', 'Pricing page must explain which API result consumes quota');
+assertIncludes(pricingPage, 'An HTTP 200 response alone does not use a credit.', 'Generation alone cannot settle usage');
+assertIncludes(pricingPage, "['Counted once', deliveryRule]", 'Pricing page must explain the delivery requirement');
+assertIncludes(read('apps/web/app/lib/launch-info.ts'), 'confirms delivery of an approved preview', 'Only confirmed delivery counts');
 assertIncludes(pricingPage, 'shopper preview bytes are not retained.', 'Pricing page must explain privacy-safe duplicate billing behavior');
 assertIncludes(developerDocsPage, 'API usage pricing', 'Developer quickstart must expose API pricing');
 assertIncludes(developerDocsPage, 'No automatic overages at launch.', 'Developer quickstart must disclose the hard quota policy');

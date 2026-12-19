@@ -56,7 +56,7 @@ export default function MeteredApiBilling() {
 
   return <section id="metered-api" className="my-8 border border-black/15 bg-white p-6 text-[#172019]">
     <h2 id="metered-heading" className="text-2xl font-bold">{catalog.apiMetered.name} billing</h2>
-    <p className="mt-2">{money(rate)} per successful API try-on. Bills are issued on the 1st of each month in India time.</p>
+    <p className="mt-2">{money(rate)} per confirmed API delivery. Monthly bills are issued on the 1st of each month in India time. Pending reservations are excluded until confirmed.</p>
     {statement?.enrolled && <p className="mt-3 font-semibold">This month: {statement.current.units} successful try-ons · {money(statement.current.amountMinor)}</p>}
     {statement && !statement.enrolled && (statement.enabled ?
       <form className="mt-4" aria-labelledby="metered-heading" onSubmit={event => { event.preventDefault(); void submit(); }}>

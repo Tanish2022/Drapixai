@@ -212,8 +212,8 @@ function RegisterPageContent() {
               ))}
             </ol>
             <div className="mt-10 border-l-4 border-[#183f32] bg-white px-5 py-5">
-              <p className="flex items-center gap-2 text-sm font-bold"><Check className="h-4 w-4 text-[#31725b]" /> Paid trial enrollment</p>
-              <p className="mt-2 text-sm text-[#68736b]">{trialAvailability} <Link href={trialDetailsUrl} className="underline">View trial details</Link></p>
+              <p className="flex items-center gap-2 text-sm font-bold"><Check className="h-4 w-4 text-[#31725b]" /> Workspace access</p>
+              <p className="mt-2 text-sm text-[#68736b]">A workspace saves your setup. Pilot access is by invitation. {trialAvailability} <Link href={trialDetailsUrl} className="underline">View trial details</Link></p>
             </div>
           </div>
         </aside>

@@ -4,7 +4,16 @@ For a subscription support request, use the merchant's permanent Customer ID
 to find their verified access status and validity date. See [Find a merchant
 by Customer ID](client-billing-records.md#find-a-merchant-by-customer-id).
 
-## Razorpay Subscriptions sandbox
+## Before a launch rehearsal
+
+Keep checkout closed. The [planned trial](public-api-v1.md#api-usage-pricing) is distinct from both the free pilot and the older Razorpay fixture below. Existing invoices and acceptance records retain their original terms. Run `npm run test:product-catalog` before comparing the proposed offer with checkout.
+
+1. Verify the store and billing country before requesting a mandate. Check one trial across a brand's parent domain and aliases. Use the verified shop identity for independent Shopify stores.
+2. Test ₹10 in India and a US$1 equivalent abroad for 50 confirmed Standard deliveries over ten days. Check the chosen recurring plan, quality, currency, mandate, consent version and conversion date against the quote.
+3. Verify the 48-hour reminder and cancellation. At the usage limit, pause until scheduled conversion or an explicit early upgrade. Race both conversion paths and verify one first payment and one invoice.
+4. Reconcile SDK and subscription API usage with delivery confirmations. Test prepaid and postpaid developer keys separately. A failed charge must not reset a postpaid budget. Keep historical pay-by-link tests separate from the planned AutoPay flow.
+
+## Earlier Razorpay Subscriptions sandbox
 
 For monthly postpaid REST access, apply migration `20261207000000_metered_api_billing` and grant the API SELECT, INSERT and UPDATE on `ApiUsageBill`. Enable `DRAPIXAI_METERED_API_ENABLED=1` in the intended environment for enrollment and new metered renders. Existing monthly subscriptions retain their quota rules. The scheduled API process issues all closed, nonempty months every minute, including after downtime. The dashboard shows the bill even if payment processing is disabled. For optional one-time Test Mode settlement, subscribe the existing signed Razorpay webhook to `payment_link.paid` and `refund.processed`. Verify delivery before enabling merchant access.
 

@@ -180,6 +180,11 @@ async function main() {
     assert.equal(created.status, 200);
     const info = await created.json() as {id:number;encryptedKey:string};
     assert.ok(info.encryptedKey && !('apiKey' in info));
+    const snapshot = await call('/analytics/developer-keys',dashboard);
+    assert.equal(snapshot.status,200);
+    const {keys} = await snapshot.json() as {keys: Array<{id:number;spentMinor:number;heldMinor:number;remainingMinor:number}>};
+    const budget = keys.find(k => k.id === info.id);
+    assert.deepEqual([budget?.spentMinor,budget?.heldMinor,budget?.remainingMinor],[0,0,1600]);
     assert.equal((await funded('limit', 4, { keyId: info.id, monthlyLimitMinor: 0 })).status, 200);
     assert.equal((await prisma.apiKey.findUniqueOrThrow({ where: { id: info.id } })).monthlyLimitMinor, 0);
     assert.equal((await funded('revoke', 5, { keyId: info.id })).status, 200);
