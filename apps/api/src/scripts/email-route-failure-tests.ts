@@ -11,6 +11,7 @@ export const verifyEmailFailureRoutes = async () => {
   const user = {id:42,email:'current@example.invalid',role:'brand_admin'};
   const routes = new Map<string, (...args: any[]) => Promise<unknown>>();
   let existing = false;
+  let keyKind = 'manual';
   let issued = 0;
   let deliveries: Array<{sent:boolean;skipped:boolean;error?:string;logError?:string}> = [];
   const env: NodeJS.ProcessEnv = {NODE_ENV:'production',SMTP_HOST:'smtp.example.invalid'};
@@ -28,6 +29,8 @@ export const verifyEmailFailureRoutes = async () => {
     };
     const adapters: Record<string, unknown> = {
       express:{Router:()=>router}, crypto:{},
+      '../services/catalog-feed-worker':{queueFeedImport:()=>assert.fail('Unexpected feed import during email test')},
+      '@prisma/client':{Prisma:{}},
       '../lib/prisma':{prisma:{user:{findUnique:async ({where}:any)=>where.id || existing ? user : null}}},
       '../lib/rate-limit':{createRateLimitMiddleware:()=>()=>{}},
       '../lib/verification':verification,
@@ -36,7 +39,7 @@ export const verifyEmailFailureRoutes = async () => {
         sendOtpEmail:async()=>{const result=deliveries.shift();assert.ok(result,'Missing synthetic send result');return result;},
       },
       '../lib/admin-mfa':{requiresAdminMfa:(email:string,role:string)=>role==='system_admin'||email===env.DRAPIXAI_ADMIN_EMAIL},
-      '../lib/api-key-auth':{resolveActiveApiKey:async()=>({userId:user.id})},
+      '../lib/api-key-auth':{resolveActiveApiKey:async()=>({userId:user.id,kind:keyKind})},
       '../lib/authorization':{hasPermission:()=>true},
       '../lib/password-hash':{isPasswordHashBusy:()=>false},
     };
@@ -59,6 +62,10 @@ export const verifyEmailFailureRoutes = async () => {
   assert.deepEqual(await call('/register/request-otp',{email:'new@example.invalid'}),{status:503,body:{error:'EMAIL_DELIVERY_UNAVAILABLE'}});
   deliveries=[{sent:true,skipped:false,logError:'EMAIL_LOG_WRITE_FAILED'}];
   assert.deepEqual(await call('/register/request-otp',{email:'new@example.invalid'}),{status:200,body:{ok:true}});
+  const beforeManual = issued;
+  assert.equal((await call('/email/request-change',{newEmail:'new@example.invalid'})).status,401);
+  assert.equal(issued,beforeManual);
+  keyKind = 'dashboard';
   deliveries=[{sent:true,skipped:false},{sent:false,skipped:false,error:'ETIMEDOUT'}];
   assert.deepEqual(await call('/email/request-change',{newEmail:'new@example.invalid'}),{status:503,body:{error:'EMAIL_DELIVERY_UNAVAILABLE'}});
   deliveries=[{sent:false,skipped:false,error:'EAUTH'},{sent:true,skipped:false}];

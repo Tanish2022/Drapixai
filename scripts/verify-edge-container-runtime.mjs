@@ -163,7 +163,7 @@ try {
         assert.ok(nonce);
         const html = await response.text();
         assert.ok(html.includes('nonce="' + nonce + '"'));
-        assert.ok(html.includes('Let’s start with your brand.'));
+        assert.ok(/<h1\b[^>]*>Create your workspace\.<\/h1>/.test(html));
         const protectedPage = await fetch('http://127.0.0.1:3000/onboarding', { redirect: 'manual', signal: AbortSignal.timeout(5000) });
         assert.equal(protectedPage.status, 307);
         assert.ok(protectedPage.headers.get('location').includes('/auth/login'));
