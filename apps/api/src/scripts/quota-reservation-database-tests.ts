@@ -310,8 +310,19 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     const app = await prisma.user.create({ data: { email: `billing-metered-${marker}@example.invalid`,
       passwordHash: 'synthetic', planType: 'api_metered' } });
     ownedUsers.push(app.id);
-    const appKey = await prisma.apiKey.create({ data: { userId: app.id, keyHash: crypto.randomBytes(32).toString('hex'), kind: 'manual', domainWhitelist: 'fixture.example.invalid' } });
+    const unit = products.apiMetered.unitAmountMinor;
+    const mandateValidUntil = new Date(at.getTime() + 3600000);
+    await prisma.developerAccount.create({ data: { userId: app.id, approvedLimitMinor: 2 * unit, mandateValidUntil } });
+    const manualKey = { userId: app.id, kind: 'manual', domainWhitelist: 'fixture.example.invalid' };
+    const unfunded = await prisma.apiKey.create({ data: { ...manualKey, keyHash: crypto.randomBytes(32).toString('hex') } });
     process.env.DRAPIXAI_METERED_API_ENABLED = '1';
+    assert.deepEqual(await reserveTryOnUsage(prisma, app.id, unfunded.id, crypto.randomUUID(), 'tryon', at, true),
+      { ok: false, reason: 'KEY_FUNDING_REQUIRED' });
+    await prisma.user.update({ where: { id: app.id }, data: { merchantMfaEnabled: true } });
+    const appKey = await prisma.apiKey.create({ data: {
+      ...manualKey, keyHash: crypto.randomBytes(32).toString('hex'), fundingMode: 'postpaid',
+      serviceQuality: 'standard', monthlyLimitMinor: 2 * unit,
+    } });
     const reserveApi = async (id = crypto.randomUUID()) => {
       const result = await reserveTryOnUsage(prisma, app.id, appKey.id, id, 'tryon', at, true);
       assert.ok(result.ok);
@@ -352,7 +363,6 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     console.log('PASS monthly bill issuance catches up and runs twice with exactly one bill at the India month boundary');
 
     const userId = app.id;
-    const unit = products.apiMetered.unitAmountMinor;
     const fundedKey = (fundingMode: string) => prisma.apiKey.create({ data: {
       userId, kind:'manual', fundingMode, monthlyLimitMinor:unit, serviceQuality:'standard',
       domainWhitelist:'example.invalid', keyHash:crypto.randomBytes(32).toString('hex'),
@@ -361,7 +371,8 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
     const second = await fundedKey('prepaid');
     const postpaid = await fundedKey('postpaid');
     const request = (id:number, db=prisma) => reserveTryOnUsage(db,userId,id,crypto.randomUUID(),'tryon',at,true);
-    await prisma.developerAccount.create({ data: { userId, approvedLimitMinor: 2*unit } });
+    await prisma.user.update({ where:{id:userId}, data:{merchantMfaEnabled:false} });
+    await prisma.developerAccount.update({ where:{userId}, data:{mandateValidUntil:null} });
     try {
       assert.deepEqual(await request(prepaid.id), { ok:false, reason:'MFA_REQUIRED' });
       await prisma.user.update({ where:{ id:userId },data:{ merchantMfaEnabled:true } });
@@ -394,9 +405,10 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
       console.log('PASS prepaid cross-key wallet, concurrent hard cap, unpaid period, mandate withdrawal and single-source debit');
     } finally {
       await prisma.walletDeposit.deleteMany({where:{userId}});
-      await prisma.developerAccount.delete({where:{userId}});
     }
 
+    // Reauthorize the sandbox account so each missed delivery reaches the real settlement path.
+    await prisma.developerAccount.update({where:{userId},data:{mandateValidUntil}});
     for (let miss = 1; miss <= 3; miss++) {
       const admission = await reserveTryOnUsage(prisma, app.id, apiSuccess.apiKeyId, crypto.randomUUID(), 'tryon', new Date(), true);
       assert.ok(admission.ok);
