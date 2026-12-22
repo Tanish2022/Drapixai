@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -12,6 +13,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--gitleaks", default="gitleaks")
     args = parser.parse_args()
+    scanner = shutil.which(args.gitleaks)
+    if not scanner:
+        raise AssertionError("GITLEAKS_NOT_FOUND")
     root = Path(__file__).resolve().parents[2]
     policy = root / ".gitleaks.toml"
     with tempfile.TemporaryDirectory(prefix="drapixai-scanner-control-") as temporary:
@@ -26,10 +30,10 @@ def main() -> None:
         def scan(config: Path, report_name: str) -> tuple[int, list]:
             report = work / report_name
             result = subprocess.run(
-                [args.gitleaks, "dir", "--config", str(config), "--redact",
+                [str(Path(scanner).resolve()), "dir", "--config", str(config), "--redact",
                  "--no-banner", "--no-color", "--report-format", "json",
-                 "--report-path", str(report), str(fixtures)],
-                capture_output=True, text=True, timeout=30, check=False,
+                 "--report-path", str(report), "."],
+                cwd=fixtures, capture_output=True, text=True, timeout=30, check=False,
             )
             if result.returncode not in (0, 1) or not report.is_file():
                 raise AssertionError("SCANNER_EXECUTION_FAILED")
@@ -59,7 +63,35 @@ def main() -> None:
         assert status == 1 and any(item.get("RuleID") == "github-pat" for item in findings), (
             "PUBLIC_PLACEHOLDER_MUST_NOT_SUPPRESS_ADJACENT_CREDENTIAL"
         )
-        print("PASS secret scanner policy: default detection active; disabled-rule negative control rejected")
+        # Reproduce both historical matches. Keep the synthetic input separate
+        # from the policy so a broader rule cannot silently pass these controls.
+        (fixtures / "synthetic.txt").write_text("", encoding="utf-8")
+        label = "private-30m-v1"
+        examples = {
+            "apps/api/src/routes/sdk.ts": "res.setHeader('x-drapixai-media-retention', '{}');",
+            "docs/launch-remaining.md": "Send `x-drapixai-preview-consent: {}`",
+        }
+        for path, example in examples.items():
+            target = fixtures / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(example.format(label) + "\n", encoding="utf-8")
+        status, findings = scan(policy, "retention.json")
+        assert status == 0 and not findings, "REVIEWED_RETENTION_LABEL_REJECTED"
+
+        for path, example in examples.items():
+            (fixtures / (path + ".bak")).write_text(example.format(label) + "\n", encoding="utf-8")
+            (fixtures / path).write_text(
+                example.format(label + "-other") + "\n" + example.format(label) + ' token = "' + canary + '"\n',
+                encoding="utf-8",
+            )
+        status, findings = scan(policy, "retention-controls.json")
+        detected = {(Path(row["File"]).as_posix(), row["StartLine"], row["RuleID"]) for row in findings}
+        assert status == 1
+        for path in examples:
+            assert (path + ".bak", 1, "generic-api-key") in detected, "RETENTION_EXCEPTION_ESCAPED_PATH"
+            assert (path, 1, "generic-api-key") in detected, "RETENTION_EXCEPTION_ESCAPED_LITERAL"
+            assert (path, 2, "github-pat") in detected, "RETENTION_EXCEPTION_HID_ADJACENT_TOKEN"
+        print("PASS secret scanner policy: default detection, negative controls and exact retention scope")
 
 
 if __name__ == "__main__":

@@ -59,3 +59,9 @@ id = "generic-api-key"
   paths = ['''^scripts/verify-container-resources\.mjs$''']
   regexTarget = "secret"
   regexes = ['''^private-stock-fashn-v15-upper-v1$''']
+  [[rules.allowlists]]
+  description = "Public preview retention policy in the SDK and launch notes"
+  condition = "AND"
+  paths = ['''^(?:apps/api/src/routes/sdk\.ts|docs/launch-remaining\.md)$''']
+  regexTarget = "secret"
+  regexes = ['''^private-30m-v1$''']
