@@ -9,13 +9,16 @@ const run=(gate,data)=>validateRollout(gate,Buffer.from(JSON.stringify(data)),co
 test('audit gate cannot clear the original incident using a good isolated report or PASS flag', () => {
   const report = (site, rows, enabled) => ({
     site, verifiedReadOnlyTarget:true, continuityPassed:true,
-    audit:{rows,unverified:0,linkBreaks:0,firstError:null,firstInvalidEntryId:null,passed:true},
+    audit:{rows,minimumRows:rows,verified:rows,malformed:0,anchorMatched:true,unverified:0,linkBreaks:0,firstError:null,firstInvalidEntryId:null,passed:true},
     mfa:{enabled,stored:enabled,aligned:true,activeKey:true,readable:enabled,passed:true},
   });
   const ok = {releaseCommit:commit,privateStaging:true,livePayments:false,
-    original:report('original',796,2),isolated:report('isolated',165,8)};
+    original:report('original',796,2),isolated:report('isolated',242,8)};
   const verify = data => run('audit-chain-staging',data);
   verify(ok);
+  const appended = structuredClone(ok);
+  appended.isolated.audit.rows = appended.isolated.audit.verified = 253;
+  verify(appended);
   const incident = structuredClone(ok);
   Object.assign(incident.original.audit,{unverified:1,firstError:'ENTRY_HASH_MISMATCH',firstInvalidEntryId:463,passed:false});
   incident.original.continuityPassed=false;
@@ -24,8 +27,10 @@ test('audit gate cannot clear the original incident using a good isolated report
   incident.original.audit.passed=true;
   assert.throws(()=>verify(incident),/AUDIT_HISTORY/);
   for (const change of [
-    e=>delete e.original, e=>delete e.isolated, e=>{e.original=e.isolated;},
-    e=>{e.original.audit.rows=795;}, e=>{e.isolated.audit.rows=164;},
+    e=>{e.isolated.audit.anchorMatched=null;}, e=>delete e.original, e=>delete e.isolated, e=>{e.original=e.isolated;},
+    e=>{e.original.audit.rows=795;}, e=>{e.isolated.audit.rows=e.isolated.audit.verified=e.isolated.audit.minimumRows=241;},
+    e=>{e.isolated.audit.verified=241;}, e=>{e.isolated.audit.malformed=1;},
+    e=>{e.isolated.audit.anchorMatched=false;}, e=>{e.isolated.audit.minimumRows=243;},
     e=>{e.original.audit.linkBreaks=1;}, e=>{e.isolated.audit.unverified=1;},
     e=>{e.isolated.mfa.readable=7;}, e=>{e.original.mfa.activeKey=false;},
     e=>{e.original.mfa.stored=1;}, e=>{e.isolated.verifiedReadOnlyTarget=false;},

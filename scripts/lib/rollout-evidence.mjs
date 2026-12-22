@@ -145,13 +145,16 @@ function containment(e) {
 // Keep the old merchant history and the isolated Oracle run distinguishable.
 function auditContinuity(e) {
   check(e.privateStaging === true && e.livePayments === false, 'UNSAFE_AUDIT_SCOPE');
-  for (const [site, minimumRows, minimumFactors] of [['original', 796, 2], ['isolated', 165, 8]]) {
+  for (const [site, minimumRows, minimumFactors] of [['original', 796, 2], ['isolated', 242, 8]]) {
     const report = e[site];
     check(report?.site === site && report.verifiedReadOnlyTarget === true &&
       report.continuityPassed === true, 'AUDIT_TARGET_UNVERIFIED');
     const audit = report.audit;
     check(audit?.passed === true && count(audit.rows) && audit.rows >= minimumRows &&
       audit.unverified === 0 && audit.linkBreaks === 0 && audit.firstError === null &&
+      audit.malformed === 0 && audit.verified === audit.rows &&
+      (site !== 'isolated' || (audit.anchorMatched === true && count(audit.minimumRows)
+        && audit.minimumRows >= minimumRows && audit.rows >= audit.minimumRows)) &&
       audit.firstInvalidEntryId === null, 'AUDIT_HISTORY_UNVERIFIED');
     const mfa = report.mfa;
     check(mfa?.passed === true && mfa.aligned === true && mfa.activeKey === true &&

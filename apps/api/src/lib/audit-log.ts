@@ -103,13 +103,24 @@ export const appendSecurityAuditInTransaction = async (transaction: Prisma.Trans
 
 // Report every mismatch during a cutover. Keep the first failure for the
 // existing verifier and never include event contents or signatures in reports.
-export const inspectSecurityAuditChain = async (prisma: Pick<Prisma.TransactionClient, 'securityAuditLog'>) => {
+export const inspectSecurityAuditChain = async (
+  prisma: Pick<Prisma.TransactionClient, 'securityAuditLog'>,
+  anchor?: { rows: number; digest: string },
+) => {
   const entries = await prisma.securityAuditLog.findMany({ orderBy: { id: 'asc' } });
   const secrets = auditVerificationSecrets();
-  let linkBreaks = 0, unverified = 0;
+  let linkBreaks = 0, unverified = 0, malformed = 0;
+  // IDs can have gaps after transaction rollbacks. Bind their actual order to
+  // the signed records without exporting any row, entry hash or key.
+  const prefix = crypto.createHash('sha256');
+  let anchorMatched = !anchor;
+  const canonicalHash = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
   let firstFailure: { invalidEntryId: typeof entries[number]['id'], reason: string } | undefined;
   let expectedPreviousHash = 'GENESIS';
-  for (const entry of entries) {
+  for (const [index, entry] of entries.entries()) {
+    prefix.update(JSON.stringify([entry.id, entry.entryHash]) + '\n');
+    if (anchor && index + 1 === anchor.rows) anchorMatched = prefix.copy().digest('hex') === anchor.digest;
+    if (!canonicalHash(entry.entryHash) || (index > 0 && !canonicalHash(entry.previousHash))) malformed++;
     if (entry.previousHash !== expectedPreviousHash) {
       linkBreaks++;
       firstFailure ??= { invalidEntryId: entry.id, reason: 'PREVIOUS_HASH_MISMATCH' };
@@ -127,7 +138,7 @@ export const inspectSecurityAuditChain = async (prisma: Pick<Prisma.TransactionC
       previousHash: entry.previousHash,
       createdAt: entry.createdAt.toISOString(),
     };
-    const hashMatches = /^[a-f0-9]{64}$/.test(entry.entryHash)
+    const hashMatches = canonicalHash(entry.entryHash)
       && secrets.some((secret) => {
         const expectedHash = buildAuditHash(hashPayload, secret);
         return crypto.timingSafeEqual(Buffer.from(entry.entryHash, 'hex'), Buffer.from(expectedHash, 'hex'));
@@ -138,7 +149,8 @@ export const inspectSecurityAuditChain = async (prisma: Pick<Prisma.TransactionC
     }
     expectedPreviousHash = entry.entryHash;
   }
-  return { valid: !firstFailure, checked: entries.length, invalidEntryId: firstFailure?.invalidEntryId ?? null,
+  return { valid: !firstFailure && !malformed && anchorMatched, checked: entries.length, malformed,
+    digest: prefix.digest('hex'), anchorMatched, invalidEntryId: firstFailure?.invalidEntryId ?? null,
     reason: firstFailure?.reason ?? null, linkBreaks, unverified };
 };
 

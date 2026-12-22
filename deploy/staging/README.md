@@ -14,6 +14,14 @@ Before routing traffic, run `node dist/scripts/verify-staging-continuity.js --is
 
 Require exit 0, site `isolated`, a verified read-only target, zero unverified entries, zero link breaks and all enabled factors aligned and readable. Exit 1 means the check could not run. Exit 2 means continuity failed. Stop the cutover on either error, a shortened inventory or a target discrepancy. Never export the runtime profile or reset enrollments to clear a failure. The [original database procedure](../../docs/launch-remaining.md#original-neon-continuity-recheck) uses a separate profile and its result remains independent.
 
+For the isolated service, verify at least 242 rows, zero malformed hashes and at least eight enabled factors. Require every signature and every factor to verify in the same read-only repeatable-read snapshot. The optional VM wrapper `deploy/scripts/verify-oracle-read-only.sh` uses the candidate verifier and fails closed on older API images without it.
+
+A first successful check produces `audit.checkpoint` in `rows:sha256` format. Compare the inventory with independent records before retaining the checkpoint in protected operator storage outside the database. Supply the most recent trusted value as `DRAPIXAI_ISOLATED_AUDIT_CHECKPOINT` on subsequent checks. The verifier compares the ordered prefix of IDs and signed hashes, allowing signed appends. A count floor alone cannot detect removal of a valid tail above the floor. Only accept release evidence with `anchorMatched` true. Advance the retained checkpoint after review and retain prior values. Never bootstrap trust from a suspected rollback.
+
+### Local RC1 migration drill
+
+With the pinned local PostgreSQL image available, the API dependencies installed and `DRAPIXAI_S3_KMS_KEY_ID` set to the approved Mumbai ARN, run `node scripts/rehearse-rc1-upgrade.mjs` from the repository root. It renders Compose without starting services and runs Prisma against a new loopback-only PostgreSQL container. It checks 28 migrations (the 27 from `93f05573` plus the store-domain migration), a seeded dump, the three RC1 migrations, staging grants and a restore into a separate database. The fixture uses the names required by the staging SQL. No staging connection or off-site evidence is produced.
+
 ### Private network and placement
 
 Follow the [private staging decision](../../docs/architecture.md#private-staging-decision). Run the web app, merchant API and API Redis in Oracle. Do not use the workstation API or a Windows relay for this cutover. Inference, cache and merchant garment photo storage are separate from this account test.

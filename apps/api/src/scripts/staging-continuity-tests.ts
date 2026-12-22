@@ -22,7 +22,7 @@ function fixture(userId: number, key: string) {
 async function run() {
   const entries: SecurityAuditLog[] = [];
   const factors = [fixture(1, key1), fixture(2, key2)];
-  const target = { db: NEON_STAGING.database, role: NEON_STAGING.runtimeRole, branch: NEON_STAGING.branchId, readonly: 'on' };
+  const target = { db: NEON_STAGING.database, role: NEON_STAGING.runtimeRole, branch: NEON_STAGING.branchId, readonly: 'on', isolation:'repeatable read' };
   const writer = {
     $queryRaw: async () => [{ acquired: true }],
     securityAuditLog: {
@@ -33,7 +33,7 @@ async function run() {
   const reader = {
     $executeRawUnsafe: async (sql: string) => assert.equal(sql, 'SET TRANSACTION READ ONLY'),
     $queryRaw: async () => [target],
-    securityAuditLog: { findMany: async () => entries },
+    securityAuditLog: { count: async () => entries.length, findMany: async () => entries },
     user: { count: async () => factors.length },
     merchantAuthenticator: { findMany: async () => factors },
   } as unknown as Prisma.TransactionClient;
@@ -155,15 +155,66 @@ async function run() {
   await assert.rejects(start(), /STAGING_CONTINUITY_CHECK_UNAVAILABLE/);
   await assert.rejects(start(isolated), /STAGING_MFA_CONTINUITY_FAILED/);
   for (let id = 3; id <= 8; id++) factors.push(fixture(id, key2));
-  const suffix = entries.splice(165);
+  delete env.DRAPIXAI_ISOLATED_AUDIT_CHECKPOINT;
+  const suffix = entries.splice(242);
   await start(isolated);
   const last = entries.pop()!;
   await assert.rejects(start(isolated), /STAGING_AUDIT_CONTINUITY_FAILED/);
   entries.push(last);
-  entries[12].action = 'tampered';
-  await assert.rejects(start(isolated), /STAGING_AUDIT_CONTINUITY_FAILED/);
-  entries[12].action = 'fixture';
+  const inspectIsolated = () => checkStagingContinuity(reader,isolated);
+  const baseline = await inspectIsolated();
+  assert.equal(baseline.audit.verified,242);
+  assert.equal(baseline.mfa.readable,8);
+  assert.ok(baseline.audit.checkpoint);
+  env.DRAPIXAI_ISOLATED_AUDIT_CHECKPOINT = baseline.audit.checkpoint;
+  entries.push(...suffix.splice(0,3));
   await start(isolated);
+  const advanced = await inspectIsolated();
+  assert.equal(advanced.audit.anchorMatched,true);
+  assert.equal(advanced.audit.verified,245);
+  assert.ok(advanced.audit.checkpoint);
+  console.log('PASS 242-row floor, signed growth and eight readable, aligned factors');
+  // First isolate link, encoding and signature validation from the optional anchor.
+  delete env.DRAPIXAI_ISOLATED_AUDIT_CHECKPOINT;
+  const rejectAudit = () => assert.rejects(start(isolated), /STAGING_AUDIT_CONTINUITY_FAILED/);
+  const [removed] = entries.splice(12,1);
+  assert.equal((await inspectIsolated()).audit.linkBreaks,1);
+  await rejectAudit();
+  entries.splice(12,0,removed);
+  const originalRow = {...entries[12]};
+  for (const mutation of [{action:'tampered'}, {entryHash:'malformed'}, {entryHash:'0'.repeat(64)},
+    {previousHash:'a'.repeat(64)}]) {
+    Object.assign(entries[12],mutation);
+    await rejectAudit();
+    Object.assign(entries[12],originalRow);
+  }
+  const end = entries[entries.length-1];
+  const signed = end.entryHash;
+  end.entryHash = 'f'.repeat(64);
+  const invalidTail = await inspectIsolated();
+  assert.equal(invalidTail.audit.linkBreaks,0);
+  assert.equal(invalidTail.audit.unverified,1);
+  assert.equal(invalidTail.audit.checkpoint,undefined);
+  await rejectAudit();
+  end.entryHash = signed;
+  console.log('PASS under-floor truncation, interior deletion, altered payload, malformed hash, bad signature, broken link and invalid tail reject');
+  env.DRAPIXAI_ISOLATED_AUDIT_CHECKPOINT = advanced.audit.checkpoint;
+  const validTail = entries.pop()!;
+  await rejectAudit(); // still 244 correctly signed rows
+  entries.push(validTail);
+  entries[12].id += 1000;
+  await rejectAudit();
+  entries[12].id = originalRow.id;
+  env.DRAPIXAI_ISOLATED_AUDIT_CHECKPOINT = '241:' + 'a'.repeat(64);
+  await assert.rejects(start(isolated), /STAGING_CONTINUITY_CHECK_UNAVAILABLE/);
+  env.DRAPIXAI_ISOLATED_AUDIT_CHECKPOINT = advanced.audit.checkpoint;
+  const encrypted = factors[7].secretCipher;
+  factors[7].secretCipher = 'invalid';
+  await assert.rejects(start(isolated), /STAGING_MFA_CONTINUITY_FAILED/);
+  factors[7].secretCipher = encrypted;
+  await start(isolated);
+  delete env.DRAPIXAI_ISOLATED_AUDIT_CHECKPOINT;
+  console.log('PASS retained checkpoint rejects above-floor rollback and changed prefix, invalid floor and unreadable MFA fail closed');
   entries.push(...suffix);
   factors.splice(2);
   Object.assign(target, original);
@@ -177,7 +228,7 @@ async function run() {
   assert.deepEqual(await verifySecurityAuditChain(reader), {
     valid: false, checked: 755, invalidEntryId: 5, reason: 'ENTRY_HASH_MISMATCH',
   });
-  for (const field of ['db', 'role', 'branch', 'readonly'] as const) {
+  for (const field of ['db', 'role', 'branch', 'readonly', 'isolation'] as const) {
     const previous = target[field];
     Object.assign(target, { [field]: 'wrong' });
     await assert.rejects(inspect, /STAGING_TARGET_REJECTED/);
