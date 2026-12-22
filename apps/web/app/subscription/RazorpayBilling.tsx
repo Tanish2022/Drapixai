@@ -6,20 +6,20 @@ import { requestJson, userError, WebsiteError } from '@/app/lib/user-feedback';
 import { trialAvailability, trialDetailsUrl, upiAvailable } from '@/app/lib/trial-offer';
 import { storefrontScope } from '../lib/product-info';
 import planCatalog, { isPublicPlan, type PublicPlanKey } from '../../../api/src/lib/product-catalog';
+import { matchesTrialTerms, trialTerms, type TrialTerms } from '../../../api/src/lib/trial-terms';
 
-type Offer = {
+type Offer = TrialTerms & {
   plan: PublicPlanKey;
+  quality: 'standard' | 'hd';
   currency: 'INR' | 'USD';
-  trialAmountMinor: number;
   monthlyAmountMinor: number;
-  trialDays: number;
   totalCount: number;
 };
 
 const endpoint = '/api/dashboard/proxy/billing/razorpay';
 const buttonStyle = 'inline-flex min-h-11 items-center justify-center bg-[#183f32] px-4 py-2 text-sm font-semibold text-white hover:bg-[#245a48] disabled:cursor-not-allowed disabled:opacity-60';
-const offerKey = (offer: Offer) => `${offer.plan}-${offer.currency}`;
-const planName = (offer: Offer) => planCatalog[offer.plan].name;
+const offerKey = (offer: Offer) => `${offer.plan}-${offer.currency}-${offer.quality}`;
+const planName = (offer: Offer) => planCatalog[offer.plan].name + (offer.quality === 'hd' ? ' HD' : ' Standard');
 const money = (amount: number, currency: Offer['currency']) => new Intl.NumberFormat(
   currency === 'INR' ? 'en-IN' : 'en-US',
   { style: 'currency', currency, minimumFractionDigits: amount % 100 === 0 ? 0 : 2 },
@@ -30,8 +30,10 @@ function isOffer(value: unknown): value is Offer {
   const offer = value as Partial<Offer>;
   return isPublicPlan(offer.plan)
     && (offer.currency === 'INR' || offer.currency === 'USD')
-    && offer.trialDays === planCatalog.trial.days && offer.trialAmountMinor === planCatalog.trial.amountMinor[offer.currency]
-    && offer.monthlyAmountMinor === planCatalog[offer.plan].monthlyAmountMinor[offer.currency]
+    && (offer.trialVersion === 'legacy-v1' || offer.trialVersion === 'public-v1')
+    && matchesTrialTerms(offer, trialTerms(offer.currency, offer.trialVersion))
+    && (offer.quality === 'standard' ? offer.monthlyAmountMinor === planCatalog[offer.plan].monthlyAmountMinor[offer.currency]
+      : offer.quality === 'hd' && Number.isSafeInteger(offer.monthlyAmountMinor) && Number(offer.monthlyAmountMinor) > 0)
     && typeof offer.totalCount === 'number' && Number.isSafeInteger(offer.totalCount) && offer.totalCount > 0;
 }
 
@@ -54,7 +56,7 @@ function openRazorpayUrl(address: string) {
 // Reuse the same attempt if the merchant returns from hosted checkout or reloads
 // this tab. The API also scopes the key to the authenticated account.
 function checkoutAttemptKey(offer: Offer, fallback: Map<string, { key: string; expires: number }>) {
-  const slot = `drapixai.razorpay.test.${offerKey(offer)}.${offer.monthlyAmountMinor}.${offer.totalCount}.${offer.trialDays}.${offer.trialAmountMinor}`;
+  const slot = `drapixai.razorpay.test.${offer.trialVersion}.${offerKey(offer)}.${offer.monthlyAmountMinor}.${offer.totalCount}.${offer.trialDays}.${offer.trialAmountMinor}`;
   let stored = fallback.get(slot);
   try {
     const saved = window.sessionStorage.getItem(slot);
@@ -103,7 +105,8 @@ export function RazorpayCheckout() {
       const key = checkoutAttemptKey(offer, keys.current);
       const payload = await requestJson<{ url: string }>(`${endpoint}/checkout`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
-        body: JSON.stringify({ plan: offer.plan, currency: offer.currency, monthlyAmountMinor: offer.monthlyAmountMinor, totalCount: offer.totalCount, trialDays: offer.trialDays, trialAmountMinor: offer.trialAmountMinor, consent: true }),
+        body: JSON.stringify({ plan: offer.plan, quality: offer.quality, currency: offer.currency, monthlyAmountMinor: offer.monthlyAmountMinor,
+          totalCount: offer.totalCount, ...trialTerms(offer.currency, offer.trialVersion), mode: 'test', consent: true }),
         cache: 'no-store',
       }, { fallback: 'Checkout could not open. Refresh the page to check the current offer before trying again.' });
       openRazorpayUrl(payload.url);
@@ -138,6 +141,7 @@ export function RazorpayCheckout() {
         <>
           <div className="border-l-2 border-[#77a08b] pl-4 text-sm leading-6">
             <p><strong>{money(offer.trialAmountMinor, offer.currency)} for the {offer.trialDays}-day trial.</strong> The trial fee is a separate one-time charge.</p>
+            <p>Try-ons pause after {offer.trialQuota} successful Standard deliveries. Reaching the limit won’t start monthly billing early. The renewal reminder is scheduled {offer.reminderHours} hours before the first monthly charge.</p>
             <p>Then {money(offer.monthlyAmountMinor, offer.currency)} {offer.currency} per month for {planName(offer)}, for up to {offer.totalCount} monthly payments. Cancel in your subscription settings before the first renewal to avoid the monthly charge.</p>
             <p>Your monthly plan includes {planCatalog[offer.plan].quota.toLocaleString('en-US')} successful {storefrontScope.toLowerCase()} try-ons shared across the storefront and API.</p>
             <p>{offer.currency === 'INR' && upiAvailable ? 'Authorize by card or UPI AutoPay where available.' : 'Authorize recurring payments by card.'}</p>

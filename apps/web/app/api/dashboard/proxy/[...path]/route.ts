@@ -30,8 +30,8 @@ const isAllowedDashboardPath = (segments: string[], method: string) => {
       || (method === 'POST' && segments.length === 3 && (action === 'enroll' || action === 'pay'));
   }
   if (root === 'billing' && second === 'razorpay' && segments.length === 3) {
-    return (method === 'GET' && (action === 'offers' || action === 'trial-invoice'))
-      || (method === 'POST' && (action === 'checkout' || action === 'cancel'));
+    return (method === 'GET' && ['offers','trial-invoice','credits','pay-top-up'].includes(action))
+      || (method === 'POST' && ['checkout','cancel','switch','top-up'].includes(action));
   }
   return false;
 };

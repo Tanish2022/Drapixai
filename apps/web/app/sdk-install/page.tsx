@@ -31,7 +31,8 @@ async function loadProductSetup(signal: AbortSignal) {
 type Installation = { status: string; shopName?: string; shopDomain: string; lastSyncedAt?: string; lastSyncStatus?: string; themeEditorUrl?: string };
 async function loadShopify(signal: AbortSignal) {
   const opts = { cache: 'no-store', signal } as const;
-  const result = await requestJson<{installation: Installation | null}>('/api/dashboard/proxy/shopify/status', opts);
+  const result = await requestJson<{enabled?: boolean; installation: Installation | null}>('/api/dashboard/proxy/shopify/status', opts);
+  if (result.enabled === false) return { disabled: true as const };
   if (!Object.hasOwn(result, 'installation')) throw new Error('Invalid store status');
   const store = result.installation;
   if (store?.status !== 'active') return { store: null, counts: {}, setup: null };
@@ -82,6 +83,12 @@ function ShopifyGuide() {
   const { data, error, refresh } = useInstallData(loadShopify);
   const { feedback, notify, busy, run } = useFeedback();
   if (!data) return <Loading error={error} retry={refresh} />;
+  if (data.disabled) return <section className={card}>
+    <h2 className="font-serif text-3xl">Shopify setup is currently unavailable</h2>
+    <p className={body}>Shopify connections are turned off here. You can return to your checklist or contact us for help with your store.</p>
+    <Link className={primary + ' mt-5'} href="/contact">Request Shopify setup</Link>
+    <Link className="ml-4 font-semibold underline" href="/onboarding">Back to onboarding</Link>
+  </section>;
   const { store, counts, setup } = data;
   if (!store) return <section className={card}>
     <h2 className="font-serif text-3xl">Connect your Shopify store</h2>

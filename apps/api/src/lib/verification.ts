@@ -5,11 +5,19 @@ import { PrismaClient } from '@prisma/client';
 const OTP_LENGTH = 6;
 const OTP_TTL_MINUTES = 10;
 const OTP_MAX_ATTEMPTS = 5;
+const OTP_HASH_COST = 10;
 
 export const normalizeEmail = (value: string) => value.trim().toLowerCase();
 
 export const generateOtpCode = () =>
   crypto.randomInt(0, 10 ** OTP_LENGTH).toString().padStart(OTP_LENGTH, '0');
+
+// Match the work of a real challenge without persisting a usable code.
+export const generateDecoyOtp = async () => {
+  const code = generateOtpCode();
+  await bcrypt.hash(code, OTP_HASH_COST);
+  return code;
+};
 
 export const issueVerificationCode = async (
   prisma: PrismaClient,
@@ -21,7 +29,7 @@ export const issueVerificationCode = async (
 ) => {
   const email = normalizeEmail(params.email);
   const code = generateOtpCode();
-  const codeHash = await bcrypt.hash(code, 10);
+  const codeHash = await bcrypt.hash(code, OTP_HASH_COST);
   const expiresAt = new Date(Date.now() + OTP_TTL_MINUTES * 60 * 1000);
 
   await prisma.verificationCode.updateMany({
@@ -72,6 +80,8 @@ export const consumeVerificationCode = async (
   });
 
   if (!record) {
+    // A missing signup challenge must not make a guessed code cheaper to reject.
+    if (params.purpose === 'signup') await generateDecoyOtp();
     return false;
   }
 

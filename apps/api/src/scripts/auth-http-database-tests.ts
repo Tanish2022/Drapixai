@@ -33,6 +33,7 @@ export const validateAuthHttpFixtureEnv = (env: NodeJS.ProcessEnv) => {
 
 const main = async () => {
   const redisUrl = validateAuthHttpFixtureEnv(process.env);
+  process.env.DRAPIXAI_PUBLIC_REGISTRATION_ENABLED = '1';
 
   const prisma = new PrismaClient();
   const redis = createClient({ url: redisUrl.toString(), socket: { connectTimeout: 1000, reconnectStrategy: false } });
@@ -98,6 +99,10 @@ const main = async () => {
     assert.equal(registered.status, 200, 'Real HTTP signup must succeed');
     let a = await prisma.user.findUniqueOrThrow({ where: { email: emails[0] } });
     assert.ok(a.passwordHash.startsWith('scrypt$v1$'));
+    assert.equal(a.verifiedStoreDomain,null);
+    assert.equal(a.storeDomain,null);
+    assert.equal(await prisma.founderAward.count({where:{userId:a.id}}),0);
+    pass('Independent signup needs no store URL and does not allocate founder inventory');
     const signupRecord = await prisma.accountTermsAcceptance.findUniqueOrThrow({ where: { userId_documentVersion: { userId: a.id, documentVersion: CURRENT_TERMS.version } } });
     assert.equal(signupRecord.flow, 'password_signup'); assert.equal(signupRecord.documentHash, CURRENT_TERMS.documentHash);
     pass('HTTP signup rejects absent, declined and stale terms before OTP consumption and records affirmative acceptance with account creation');

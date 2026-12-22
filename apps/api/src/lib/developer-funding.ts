@@ -2,6 +2,8 @@ import { createHash, verify, type KeyObject } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { runDatabaseTransaction } from './database-transaction';
 import { wallet, validLimit } from './developer-spend';
+import { developer } from './launch-offers.json';
+import { fetchRazorpayPayment, getRazorpayAccountId, razorpayMode } from './razorpay';
 import { lockAccountUsage } from './usage';
 
 // Private reconciliation boundary, never an HTTP handler. An independent
@@ -11,7 +13,8 @@ type Entry = {
   version: 1; environment: 'sandbox'; database: string; eventRef: string;
   operationRef: string; signedAt: number; userId: number; customerId: string;
 } & (
-  | {kind:'deposit'|'chargeback'|'refund'; amountMinor:number; sourceRef:string; currency:'INR'}
+  | {kind:'deposit'; provider:'razorpay'; mode:'test'; accountId:string; amountMinor:number; sourceRef:string; currency:'INR'|'USD'}
+  | {kind:'chargeback'|'refund'; amountMinor:number; sourceRef:string; currency:'INR'|'USD'}
   | {kind:'mandate'; revision:number; validUntil:number}
   | {kind:'revocation'; revision:number}
   | {kind:'closure'}
@@ -32,8 +35,13 @@ function decode(body:Buffer, signature:Buffer, key:KeyObject):Entry {
     case 'refund':
     case 'chargeback':
       fields.push('currency','sourceRef','amountMinor');
-      if (!ref(e.sourceRef) || e.currency!=='INR' || !positive(e.amountMinor) ||
-          (e.kind==='deposit' && e.amountMinor<100000)) throw Error('INVALID_AMOUNT');
+      if (!ref(e.sourceRef) || (e.currency!=='INR' && e.currency!=='USD') || !positive(e.amountMinor)) throw Error('INVALID_AMOUNT');
+      if (e.kind==='deposit') {
+        fields.push('provider','mode','accountId');
+        if (e.amountMinor < developer.minimumMinor[e.currency as 'INR'|'USD']) throw Error('INVALID_AMOUNT');
+        if (e.provider!=='razorpay' || e.mode!=='test' || !/^pay_[a-zA-Z0-9]{1,64}$/.test(e.sourceRef) ||
+            razorpayMode()!=='test' || e.accountId!==getRazorpayAccountId()) throw Error('INVALID_PROVIDER');
+      }
       break;
     case 'mandate':
     case 'revocation':
@@ -53,11 +61,14 @@ function decode(body:Buffer, signature:Buffer, key:KeyObject):Entry {
 }
 
 export async function reconcileFunding(db:PrismaClient, body:Buffer, signature:Buffer, key:KeyObject) {
+  if (process.env.DRAPIXAI_API_ENVIRONMENT!=='sandbox') throw Error('SANDBOX_REQUIRED');
   const e=decode(body,signature,key);
   // Redelivery with a new transport ID or signing time may not change economics.
   const entries=Object.entries(e).filter(([k])=>k!=='signedAt' && k!=='eventRef').sort(([a],[b])=>a.localeCompare(b));
   const bodyHash=createHash('sha256').update(JSON.stringify(entries)).digest('hex');
-  return runDatabaseTransaction(db,async tx=>{
+  // No provider request while holding a DB lock. Repeat authorization and
+  // deduplication after the read, including on a transaction retry.
+  const apply = (verified:boolean) => runDatabaseTransaction(db,async tx=>{
     const [connection]=await tx.$queryRaw<{name:string;role:string;now:Date}[]>
       `SELECT current_database()::text AS name, current_user::text AS role, clock_timestamp() AS now`;
     if (connection.role!=='drapixai_staging_funding' || connection.name!==e.database ||
@@ -76,16 +87,18 @@ export async function reconcileFunding(db:PrismaClient, body:Buffer, signature:B
       return 'duplicate';
     }
     if (!await tx.user.findFirst({where:{id:userId,customerId:e.customerId,planType:'api_metered'},select:{id:true}})) throw Error('INVALID_ACCOUNT');
+    if (e.kind==='deposit' && !verified) return 'verify';
     // A developer can register a mandate before creating their first key.
     await tx.$executeRaw`INSERT INTO "DeveloperAccount" ("userId") VALUES (${userId}) ON CONFLICT DO NOTHING`;
     const account=await tx.developerAccount.findUniqueOrThrow({where:{userId}});
     if ((account.closedAt || account.fundingBlockedAt) && !['refund','chargeback','revocation'].includes(e.kind)) {
       throw Error('FUNDING_SUSPENDED');
     }
+    if ('currency' in e && account.currency!==e.currency) throw Error('CURRENCY_MISMATCH');
     switch(e.kind) {
       case 'deposit':
-        await tx.$executeRaw`INSERT INTO "WalletDeposit" ("paymentRef","userId","amountMinor")
-          VALUES (${e.sourceRef},${userId},${e.amountMinor})`;
+        await tx.$executeRaw`INSERT INTO "WalletDeposit" ("paymentRef","userId","amountMinor","currency")
+          VALUES (${e.sourceRef},${userId},${e.amountMinor},${e.currency})`;
         break;
       case 'chargeback':
       case 'refund': {
@@ -116,9 +129,17 @@ export async function reconcileFunding(db:PrismaClient, body:Buffer, signature:B
         break;
     }
     await tx.developerFundingEvent.create({data:{
-      eventRef:e.eventRef,operationRef:e.operationRef,bodyHash,userId,kind:e.kind,
+      eventRef:e.eventRef,operationRef:e.operationRef,bodyHash,userId,kind:e.kind,currency:account.currency,
       ...('amountMinor' in e && {amountMinor:e.amountMinor,sourceRef:e.sourceRef}),
     }});
     return 'recorded';
   });
+  const outcome = await apply(false);
+  if (outcome !== 'verify' || e.kind !== 'deposit') return outcome;
+  const payment = await fetchRazorpayPayment(e.sourceRef);
+  if (payment.status!=='captured' || !payment.captured || payment.amount_refunded!==0 || payment.invoice_id ||
+      payment.walletCustomer!==e.customerId || payment.currency!==e.currency || payment.amount!==e.amountMinor) {
+    throw Error('PAYMENT_MISMATCH');
+  }
+  return apply(true);
 }

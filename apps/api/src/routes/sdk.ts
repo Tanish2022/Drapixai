@@ -9,9 +9,11 @@ import { aiFetch, aiTransportFailure } from '../lib/ai-client';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { acquireTryOnSlot, queueEnabled, queueReference, pollQueue, cancelQueue } from '../lib/tryon-concurrency';
-import { limitShopperBuffers, shopperByteLimit } from '../lib/shopper-upload';
+import { limitShopperBuffers, parseShopperUpload } from '../lib/shopper-upload';
 import { dispatchTryOnWithUsage } from '../lib/tryon-dispatch';
 import { aiRequestSignal } from '../lib/ai-request-signal';
+import { bindTryOn, lookupTryOn, recoveryStatus } from '../lib/tryon-recovery';
+import { previewService } from '../services/preview-recovery';
 import { requireTryOnIntake } from '../lib/tryon-intake';
 import { getExpectedCacheVersion, stockFashnReceipt, stockPreparationKey, stockSkuApproved } from '../lib/stock-fashn-receipt';
 import { PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
@@ -42,7 +44,8 @@ import {
   unavailableStorefrontProducts,
   upsertCatalogProductsForUser,
 } from '../lib/catalog-matching';
-import { getPlanAccessContext } from '../lib/plans';
+import { getPlanAccessContext, inferenceQuality } from '../lib/plans';
+import { remainingDeliveries } from '../lib/subscription-credits';
 import { meteredEnabled } from '../lib/metered-api';
 import {
   buildProductAccuracyReport,
@@ -63,7 +66,7 @@ import {
 } from '../lib/security';
 import { getUserQuotaUsage } from '../lib/usage';
 import {
-  QuotaTicket, reserveTryOnUsage, releaseUndispatchedUsage,
+  QuotaTicket, reserveTryOnUsage, releaseUndispatchedUsage, TryOnAuthorizationChanged,
   releaseProvenNoResultUsage, commitTryOnResultUsage, deliveryDigest, confirmDelivery,
 } from '../lib/quota-reservations';
 import { hasPermission, ownsTenantResource } from '../lib/authorization';
@@ -152,16 +155,20 @@ const requireLegacyAsyncRender = (req: any, res: any, next: any) => {
   next();
 };
 
-// Configure multer for file uploads
-const UPLOAD_ROOT = getUploadRoot();
-const upload = multer({
-  dest: UPLOAD_ROOT,
-  limits: { fileSize: MAX_UPLOAD_BYTES, fieldSize: 8 * 1024, fields: 20 },
+// Only authenticated dashboard garment imports need the bounded scratch mount.
+// A callback keeps Multer from creating a directory when this module loads.
+const garmentUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, done) => {
+      const root = getUploadRoot();
+      fs.mkdir(root, { recursive: true }, error => done(error, root));
+    },
+  }),
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: 20, fieldSize: 8 * 1024, fields: 20, parts: 40 },
   fileFilter: (_req, file, callback) => {
     callback(null, isAllowedImageUpload(file));
   }
 });
-if (!fs.existsSync(UPLOAD_ROOT)) fs.mkdirSync(UPLOAD_ROOT, { recursive: true });
 
 const rejectInvalidMultipartFields = (req: any, res: any) => {
   const failure = validateMultipartFields(req.body);
@@ -189,12 +196,6 @@ const parseNumberHeader = (value: string | null): number | null => {
 const parseWarningsHeader = (value: string | null): string[] => {
   if (!value) return [];
   return value.split(',').map((item) => item.trim()).filter(Boolean);
-};
-
-const normalizeSdkQuality = (value: unknown) => {
-  const requested = String(value || 'standard').trim().toLowerCase();
-  if (!requested || requested === 'standard') return 'standard';
-  return null;
 };
 
 const normalizeGarmentType = (value: unknown) => {
@@ -258,12 +259,14 @@ const getAiHeaders = (headers: Record<string, string> = {}) => ({
 });
 
 const getUserPlanContext = (user: {
+  subscriptionQuality?: string | null;
   planType?: string | null;
   subscriptionStatus?: string | null;
   subscriptionProvider?: string | null;
   subscriptionCurrentPeriodEndsAt?: Date | null;
   trialExpiresAt?: Date | null;
 }) => getPlanAccessContext({
+  subscriptionQuality: user.subscriptionQuality,
   planType: user.planType,
   subscriptionStatus: user.subscriptionStatus,
   subscriptionProvider: user.subscriptionProvider,
@@ -434,13 +437,15 @@ const serverApiKeyMiddleware = async (req: any, res: any, next: any) => {
 };
 
 const getRequestDomain = (req: any): string | null => {
-  const origin = req.headers.origin || req.headers.referer;
+  const origin = req.headers.origin ?? req.headers.referer;
   if (origin && typeof origin === 'string') {
     try {
       const url = new URL(origin);
+      if (url.username || url.password || (req.headers.origin != null && url.origin !== origin)) return null;
+      if (process.env.NODE_ENV === 'production' && (url.protocol !== 'https:' || url.port)) return null;
       return url.hostname.toLowerCase();
     } catch {
-      // ignore
+      return null;
     }
   }
   if (process.env.NODE_ENV === 'production') return null;
@@ -581,11 +586,52 @@ router.post('/queue', authMiddleware, requireTryOnIntake, async (req: any, res) 
   }
 });
 
+const previewSession = (req: any) => {
+  const session = req.headers['x-drapixai-preview-session'];
+  return req.headers['x-drapixai-preview-consent'] === 'private-30m-v1'
+    && typeof session === 'string' && /^[a-f0-9]{64}$/.test(session) ? session : undefined;
+};
+
+router.post('/tryon-recovery', authMiddleware, async (req: any, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const productId = req.body?.productId;
+  if (!requireShopperCredential(req, res) || !await enforceSdkRequestDomain(req, res)
+      || !enforceStorefrontProductScope(req, res, productId)) return;
+  const publicApi = res.locals.publicRecovery === true;
+  const key = publicApi ? req.headers['idempotency-key'] : req.body?.queueNonce ?? req.headers['idempotency-key'];
+  const row = await lookupTryOn(prisma, { userId: req.user.id, apiKeyId: req.apiKey.id, productId, publicApi },
+    key, req.body?.reservationId);
+  if (!row) return res.status(404).json({ error: 'TRYON_NOT_FOUND' });
+  const status = recoveryStatus(row);
+  const receipt = { reservationId: row.id, status, resultId: row.tryOnResultId };
+  if (status === 'expired') return res.status(410).json(receipt);
+  if (!row.tryOnResultId) {
+    res.setHeader('Retry-After', '2');
+    return res.status(202).json(receipt);
+  }
+  const session = previewSession(req), vault = previewService(req.app);
+  if (session && vault && key) {
+    const preview = await vault.read(row, session, async () =>
+      Boolean(await prisma.tryOnResult.findFirst({ where: { id: row.tryOnResultId!, userId: row.userId,
+        apiKeyId: row.apiKeyId, productId, requestId: row.requestId, status: 'generated' } })));
+    if (!preview) return res.status(410).json(receipt);
+    const mime = detectImageMimeType(preview.bytes);
+    if (!mime) return res.status(410).json(receipt);
+    res.setHeader('Content-Type', mime);
+    res.setHeader('x-drapixai-tryon-result-id', String(row.tryOnResultId));
+    res.setHeader('x-drapixai-delivery-nonce', preview.nonce);
+    return res.send(preview.bytes);
+  }
+  return res.json(receipt);
+});
+
 router.post('/delivery', authMiddleware, async (req: any, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!requireShopperCredential(req, res) || !await enforceSdkRequestDomain(req, res)) return;
   const ok = await confirmDelivery(prisma, req.user.id, req.apiKey.id, req.body?.resultId,
     req.body?.proof, product => isStorefrontProductAllowed(req.storefrontContext, product));
+  if (ok) await previewService(req.app)?.confirm(prisma, req.user.id, req.apiKey.id, req.body.resultId)
+    .catch(() => console.error('PREVIEW_CONFIRMATION_UNAVAILABLE'));
   return ok ? res.status(204).end() : res.status(404).json({ error: 'DELIVERY_NOT_FOUND' });
 });
 
@@ -682,7 +728,8 @@ router.post('/validate', authMiddleware, async (req: any, res: any) => {
       rendersUsed,
       quotaReserved,
       purchasedCredits, nextCreditExpiry,
-      quotaRemaining: Math.max(0, plan.quota - rendersUsed - quotaReserved) + purchasedCredits,
+      subscriptionQuality: plan.quality,
+      quotaRemaining: Math.max(0, plan.quota - rendersUsed - quotaReserved) + remainingDeliveries(purchasedCredits, plan.quality),
       quota: plan.quota,
       domain: finalWhitelist,
       selectedPlan: user.selectedPlan || null,
@@ -703,18 +750,7 @@ router.post('/render', authMiddleware, legacyRenderGone);
  * POST /sdk/tryon
  * Direct binary try-on (person + cloth) via AI service
  */
-// Shopper files never use the garment uploader's disk destination. Bound the
-// number of multipart bodies per process before Multer buffers a single byte.
-const shopperUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: shopperByteLimit,
-    files: 2, fieldSize: 8192, fields: 20, parts: 23 },
-  fileFilter: (_req, file, callback) => callback(null, isAllowedImageUpload(file)),
-});
-router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, shopperUpload.fields([
-  { name: 'person_image', maxCount: 1 },
-  { name: 'cloth_image', maxCount: 1 }
-]), async (req: any, res: any) => {
+router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, parseShopperUpload, async (req: any, res: any) => {
   res.setHeader('Cache-Control','private, no-store');
   if (rejectInvalidMultipartFields(req, res)) return;
   let usageTicket: QuotaTicket | null = null;
@@ -724,29 +760,15 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
     const files = req.files as { [fieldname: string]: Express.Multer.File[] };
     const personFile = files?.person_image?.[0];
     const clothFile = files?.cloth_image?.[0];
-    const cleanupTryOnUploadFiles = () => {
-      removeUploadedFile(personFile);
-      removeUploadedFile(clothFile);
-    };
-    if (!requireShopperCredential(req, res)) {
-      cleanupTryOnUploadFiles();
-      return;
-    }
-    if (!(await enforceSdkRequestDomain(req, res))) {
-      cleanupTryOnUploadFiles();
-      return;
-    }
+    if (!requireShopperCredential(req, res)) return;
+    if (!(await enforceSdkRequestDomain(req, res))) return;
 
     const explicitGarmentId = req.body.garment_id as string | undefined;
     const requestedProductId = req.body.productId as string | undefined;
     const garmentId = explicitGarmentId || requestedProductId;
-    if (!enforceStorefrontProductScope(req, res, requestedProductId)) {
-      cleanupTryOnUploadFiles();
-      return;
-    }
+    if (!enforceStorefrontProductScope(req, res, requestedProductId)) return;
 
     if (!personFile) {
-      cleanupTryOnUploadFiles();
       return res.status(400).json({
         error: 'Person image required',
         message: 'Please upload a person image'
@@ -756,7 +778,6 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
     const shopperConsent = String(req.body?.shopper_consent || '').trim().toLowerCase();
     const privacyPolicyVersion = String(req.body?.privacy_policy_version || '').trim();
     if (shopperConsent !== 'true' || privacyPolicyVersion !== SHOPPER_PRIVACY_POLICY_VERSION) {
-      cleanupTryOnUploadFiles();
       return res.status(400).json({
         error: 'SHOPPER_CONSENT_REQUIRED',
         message: 'Explicit consent to transient try-on processing is required.',
@@ -767,7 +788,6 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
     res.setHeader('x-drapixai-training-use', SHOPPER_TRAINING_USE);
 
     if (!(await isAllowedImageFileContent(personFile)) || (clothFile && !(await isAllowedImageFileContent(clothFile)))) {
-      cleanupTryOnUploadFiles();
       return res.status(400).json({
         error: 'INVALID_IMAGE_CONTENT',
         message: 'Uploaded image content must match a supported JPEG, PNG, or WebP file.'
@@ -775,7 +795,6 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
     }
 
     if (!garmentId) {
-      cleanupTryOnUploadFiles();
       return res.status(409).json({ error: 'APPROVED_STOCK_GARMENT_REQUIRED' });
     }
 
@@ -784,7 +803,6 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
     const publicApi = Boolean(res.locals.publicTryOnReceipt);
     const metered = publicApi && user.planType === 'api_metered' && meteredEnabled();
     if (!metered && !plan.active) {
-      cleanupTryOnUploadFiles();
       return res.status(403).json({
         error: 'No active subscription',
         reason: plan.blockedReason,
@@ -798,16 +816,21 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
 
     const garmentType = normalizeGarmentType(req.body.garment_type || 'upper');
     if (!garmentType) {
-      cleanupTryOnUploadFiles();
       return res.status(400).json({ error: 'UNSUPPORTED_GARMENT_TYPE' });
     }
     if (garmentType === 'lower' && !ENABLE_LOWER_BODY) {
-      cleanupTryOnUploadFiles();
       return res.status(403).json({ error: 'LOWER_BODY_NOT_ENABLED' });
     }
 
     const requestStartedAt = Date.now();
     const requestId = crypto.randomUUID();
+    const key = publicApi ? String(req.headers['idempotency-key'] ?? '').trim()
+      : req.body?.queueNonce ?? req.headers['idempotency-key'];
+    if (key !== undefined && (typeof key !== 'string' || !/^[A-Za-z0-9._:-]{16,128}$/.test(key))) {
+      return res.status(400).json({ error: 'INVALID_RECOVERY_KEY' });
+    }
+    const session = previewSession(req);
+    const vault = session && key ? previewService(req.app) : undefined;
 
     await appendSecurityAudit(prisma, {
       actorUserId: user.id,
@@ -821,7 +844,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
         privacyPolicyVersion,
         eligibility: 'adult_declaration',
         productId: requestedProductId || null,
-        mediaRetention: SHOPPER_MEDIA_RETENTION,
+        mediaRetention: vault ? 'private-30m-v1' : SHOPPER_MEDIA_RETENTION,
         modelTrainingUse: SHOPPER_TRAINING_USE,
       },
     });
@@ -851,10 +874,10 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
         return res.status(409).json({ error: 'GARMENT_CACHE_QUALITY_MISMATCH',
           message: 'Rebuild and review this garment cache before storefront try-on.' });
       }
-      const selectedQuality = normalizeSdkQuality(req.body.quality || plan.quality);
+      const selectedQuality = inferenceQuality(req.body.quality, metered ? 'standard' : plan.quality, garmentType);
       if (!selectedQuality) {
         return res.status(400).json({ error: 'INVALID_QUALITY',
-          message: 'DrapixAI storefront SDK supports Standard quality for production try-on.' });
+          message: 'The requested quality is unavailable for this subscription or garment.' });
       }
       const garmentReviewUrl = garment.thumbnailUrl || garment.originalUrl || undefined;
       const payload = {
@@ -869,10 +892,26 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
         cloth_cache_key: garment.cacheKey,
       };
 
+      const owner = { userId: user.id, apiKeyId: apiKey.id, productId: garmentId, publicApi };
+      const binding = bindTryOn(owner, key ?? requestId, personBytes, [
+        garment.garmentId, garment.cacheKey, selectedQuality, garmentType, payload.garment_category, session,
+      ]);
       personBytes.fill(0);
-      const admission = await reserveTryOnUsage(prisma, user.id, apiKey.id, requestId, 'tryon', now, publicApi);
+      const admission = await reserveTryOnUsage(prisma, user.id, apiKey.id, requestId, 'tryon', now, publicApi, binding, selectedQuality);
+      if (!admission.ok && admission.reason === 'IDEMPOTENCY_CONFLICT') return res.status(409).json({ error: admission.reason });
+      if (!admission.ok && admission.reason === 'REQUEST_ALREADY_RESERVED') {
+        const previous = await lookupTryOn(prisma, owner, key);
+        if (!previous) return res.status(409).json({ error: admission.reason });
+        const status = recoveryStatus(previous);
+        return res.status(status === 'expired' ? 410 : previous.tryOnResultId ? 200 : 202)
+          .json({ reservationId: previous.id, status, resultId: previous.tryOnResultId });
+      }
       if (!admission.ok) return res.status(admission.reason === 'QUOTA_EXCEEDED' ? 429 : 403).json({ error: admission.reason });
       usageTicket = admission.ticket;
+      res.setHeader('x-drapixai-reservation-id', usageTicket.id);
+      const connection = aiRequestSignal(req, res);
+      let disconnectedAt: number | undefined;
+      connection.addEventListener('abort', () => { disconnectedAt = Date.now(); }, { once: true });
       const slot = await acquireTryOnSlot(user.id, aiRequestSignal(req, res),
         queueReference(user.id, apiKey.id, requestedProductId, req.body?.queueNonce));
       if (!slot.ok) {
@@ -890,10 +929,12 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
 
       const publicReceipt: PublicTryOnReceipt | undefined = res.locals.publicTryOnReceipt;
       const aiResponse = await dispatchTryOnWithUsage(prisma, usageTicket, slot.lease, (reservationId) => {
+        if (!inferenceQuality(payload.quality, admission.plan.quality, payload.garment_type)) throw new TryOnAuthorizationChanged();
         if (publicReceipt) res.locals.publicTryOnOutcomePending = true;
         return aiFetch(`${AI_URL}/ai/tryon/base64`, {
           method: 'POST',
-          signal: AbortSignal.any([slot.lease.signal, aiRequestSignal(req, res)]),
+          // Keep listening for the bounded worker receipt after the shopper leaves.
+          signal: slot.lease.signal,
           headers: getAiHeaders({
             'Content-Type': 'application/json',
             'X-Request-ID': slot.lease.token,
@@ -916,7 +957,8 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
       const buffer = Buffer.from(await aiResponse.arrayBuffer());
       const contentType = detectImageMimeType(buffer);
       const modelReceipt = stockFashnReceipt(aiResponse.headers, garmentType);
-      if (!contentType || !modelReceipt) {
+      const returnedQuality = aiResponse.headers.get('x-drapixai-quality-mode') ?? 'standard';
+      if (!contentType || !modelReceipt || returnedQuality !== selectedQuality) {
         try {
           if (!await releaseProvenNoResultUsage(prisma, usageTicket, 'ai_terminal_failure')) {
             throw new Error('QUOTA_RESERVATION_ALREADY_SETTLED');
@@ -963,7 +1005,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
         warnings: latencyWarnings,
         timingJson: storedTimingJson,
       });
-      const resultStatus = AUTO_REJECT_BAD_RESULTS && shouldAutoRejectTryOn({
+      const resultStatus = (AUTO_REJECT_BAD_RESULTS || latencyWarnings.some(w => w.startsWith('PERCEPTUAL_EVALUATION_'))) && shouldAutoRejectTryOn({
         qualityScore: parsedQualityScore,
         latencyMs,
         warnings: latencyWarnings,
@@ -974,6 +1016,11 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
 
       const nonce = crypto.randomBytes(32).toString('hex');
       const proof = deliveryDigest(nonce, crypto.createHash('sha256').update(buffer).digest('hex'));
+      const retain = vault && session && resultStatus === 'generated';
+      if (retain) {
+        await vault.save(usageTicket, session, buffer, nonce, disconnectedAt);
+        res.setHeader('x-drapixai-media-retention', 'private-30m-v1');
+      }
       const tryOnResult = await commitTryOnResultUsage(prisma, usageTicket, {
           userId: user.id,
           apiKeyId: apiKey.id,
@@ -996,14 +1043,14 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
         await appendSecurityAuditInTransaction(transaction, {
           actorUserId: user.id,
           actorRole: user.role,
-          action: 'privacy.tryon_media.not_retained',
+          ...(retain ? { action: 'privacy.tryon_preview.encrypted' } : { action: 'privacy.tryon_media.not_retained' }),
           targetType: 'tryon_result',
           targetId: String(result.id),
           requestId,
           ip: req.ip,
           metadata: {
             personImageStored: false,
-            resultImageStored: false,
+            resultImageStored: Boolean(retain),
             modelTrainingUse: 'none',
             garmentAssetStored: Boolean(garmentReviewUrl),
           },
@@ -1046,13 +1093,15 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, s
       res.setHeader('x-drapixai-garment-cache-version', getExpectedCacheVersion(garmentType));
       res.send(buffer);
     } finally {
-      cleanupTryOnUploadFiles();
       if (usageTicket) {
         await releaseUndispatchedUsage(prisma, usageTicket).catch((error) =>
           console.error('Quota cleanup failed:', formatLogError(error)));
       }
     }
   } catch (error) {
+    if (error instanceof TryOnAuthorizationChanged) {
+      return res.status(403).json({ error: 'TRYON_AUTHORIZATION_CHANGED' });
+    }
     console.error('Try-on error:', formatLogError(error));
     const failure = aiTransportFailure(error) || (res.locals.publicTryOnOutcomePending
       ? aiTransportFailure(new Error('AI_WORK_OUTCOME_UNCONFIRMED')) : undefined);
@@ -1111,7 +1160,7 @@ router.post('/tryon-feedback', authMiddleware, async (req: any, res: any) => {
  * POST /sdk/garments
  * Upload + preprocess garment, store cache key
  */
-router.post('/garments', authMiddleware, requireDashboardProxy, requireTryOnIntake, upload.single('cloth_image'), async (req: any, res: any) => {
+router.post('/garments', authMiddleware, requireDashboardProxy, requireTryOnIntake, garmentUpload.single('cloth_image'), async (req: any, res: any) => {
   if (rejectInvalidMultipartFields(req, res)) return;
   try {
     const user = req.user;
@@ -1246,7 +1295,7 @@ router.post('/garments', authMiddleware, requireDashboardProxy, requireTryOnInta
  * POST /sdk/garments/bulk
  * Bulk upload garments as standalone assets
  */
-router.post('/garments/bulk', authMiddleware, requireDashboardProxy, requireTryOnIntake, upload.array('cloth_images', 20), async (req: any, res: any) => {
+router.post('/garments/bulk', authMiddleware, requireDashboardProxy, requireTryOnIntake, garmentUpload.array('cloth_images', 20), async (req: any, res: any) => {
   if (rejectInvalidMultipartFields(req, res)) return;
   try {
     const user = req.user;

@@ -14,7 +14,7 @@ import {
 } from '../lib/api-key-auth';
 import { createRateLimitMiddleware, rateLimitRouteKey } from '../lib/rate-limit';
 import { getPlanAccessContext } from '../lib/plans';
-import { meteredEnabled, meteredPeriod, meteredRate } from '../lib/metered-api';
+import { meteredEnabled, meteredPeriod, meteredTerms } from '../lib/metered-api';
 import { getUserQuotaUsage } from '../lib/usage';
 import { appendSecurityAudit } from '../lib/audit-log';
 import {
@@ -25,6 +25,7 @@ import { spend } from '../lib/developer-spend';
 import { PUBLIC_TRYON_ROUTE, PublicTryOnReceipt, publicTryOnReceiptOwner } from '../lib/public-tryon-completion';
 import { formatLogError } from '../lib/security';
 import { requireTryOnIntake } from '../lib/tryon-intake';
+import { previewService } from '../services/preview-recovery';
 import { confirmDelivery } from '../lib/quota-reservations';
 import openApiV1 from '../openapi/v1';
 
@@ -128,7 +129,7 @@ const isSafeWebhookUrl = (value: unknown) => {
 const replayIdempotentResult = async (req: any, res: any, record: any) => {
   if (!record.tryOnResultId) return false;
   const result = await prisma.tryOnResult.findFirst({
-    where: { id: record.tryOnResultId, userId: req.user.id },
+    where: { id: record.tryOnResultId, userId: req.user.id, apiKeyId: req.apiKey.id },
   });
   if (!result || !isStorefrontProductAllowed(req.publicApiContext, result.productId)) return false;
   if (record.responseStatus === 422 || result.status === 'rejected') {
@@ -207,10 +208,11 @@ router.get('/usage', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireS
   const plan = getPlanAccessContext(req.user);
   if (plan.normalizedPlan === 'api_metered') {
     const { periodStart, periodEnd } = meteredPeriod();
+    const {currency,unitMinor} = await meteredTerms(prisma,req.user.id);
     if (req.apiKey.fundingMode) {
       const { spent, held } = await spend(prisma, req.user.id, req.apiKey.id, new Date());
       return res.json({ environment: getApiEnvironment(), billing_mode: req.apiKey.fundingMode,
-        quality: req.apiKey.serviceQuality, currency: 'INR', period_start: periodStart, period_end: periodEnd,
+        quality: req.apiKey.serviceQuality, currency, unit_amount_minor: unitMinor, period_start: periodStart, period_end: periodEnd,
         budget_minor: req.apiKey.monthlyLimitMinor, spent_minor: spent, reserved_minor: held,
         remaining_budget_minor: Math.max(0, req.apiKey.monthlyLimitMinor - spent - held) });
     }
@@ -219,7 +221,7 @@ router.get('/usage', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireS
     return res.json({ environment: getApiEnvironment(), billing_mode: 'monthly_metered', active: meteredEnabled(),
       period: periodStart.toISOString() + '/' + periodEnd.toISOString(), period_start: periodStart, period_end: periodEnd,
       approved_tryons: bill?.units ?? 0, reserved_tryons: pending, quota: null, remaining: null,
-      currency: 'INR', unit_amount_minor: meteredRate, accrued_amount_minor: bill?.amountMinor ?? 0 });
+      currency, unit_amount_minor: unitMinor, accrued_amount_minor: bill?.amountMinor ?? 0 });
   }
   const { used, reserved, purchasedCredits = 0, nextCreditExpiry, period: usagePeriod } = await getUserQuotaUsage(prisma, req.user.id);
   res.json({
@@ -252,6 +254,7 @@ router.post('/tryons', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requir
   const record = await prisma.apiIdempotencyRecord.findUnique({
     where: { userId_route_keyHash: { userId: req.user.id, route: PUBLIC_TRYON_ROUTE, keyHash } },
   });
+  if (record && record.apiKeyId !== req.apiKey.id) return res.status(409).json({ error: 'IDEMPOTENCY_CONFLICT' });
   if (record?.state === 'completed') {
     if (await replayIdempotentResult(req, res, record)) return;
     return res.status(409).json({
@@ -310,10 +313,18 @@ router.post('/tryons', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requir
   sdkRoutes(req, res, next);
 });
 
+router.post('/tryons/recover', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireScope('api:tryon'), (req, res, next) => {
+  res.locals.publicRecovery = true;
+  req.url = '/tryon-recovery';
+  sdkRoutes(req, res, next);
+});
+
 router.post('/tryons/:id/confirm', accessTokenAuth, apiKeyRateLimit, tenantRateLimit, requireScope('api:tryon'), async (req: any, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const ok = /^[1-9]\d{0,9}$/.test(req.params.id) && await confirmDelivery(prisma, req.user.id, req.apiKey.id,
     Number(req.params.id), req.body?.proof, product => isStorefrontProductAllowed(req.publicApiContext, product));
+  if (ok) await previewService(req.app)?.confirm(prisma, req.user.id, req.apiKey.id, Number(req.params.id))
+    .catch(() => console.error('PREVIEW_CONFIRMATION_UNAVAILABLE'));
   return ok ? res.status(204).end() : res.status(404).json({ error: 'DELIVERY_NOT_FOUND' });
 });
 

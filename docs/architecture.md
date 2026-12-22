@@ -76,10 +76,37 @@ Two exceptions matter in support. **If the connection drops after dispatch**, th
 | API Redis | Handles short-lived coordination such as rate limits and GPU capacity leases across API processes. The durable record of a merchant’s quota reservation lives in PostgreSQL. [Concurrency leases](../apps/api/src/lib/tryon-concurrency.ts) · [Quota reservations](../apps/api/src/lib/quota-reservations.ts) |
 | GPU Redis, temporary files and worker | Python queues job and file references in its own Redis instance in the split deployment. The AI service writes temporary inputs, the worker reads them and writes the result, and the AI service reads the result. Cleanup removes temporary files, including expired leftovers. The normal try-on record stores metadata about the result. Shopper photos and preview bytes are transient and excluded from training. [Queue and result handling](../drapixai_ai/services/tryon_service.py) · [Worker](../drapixai_ai/worker/gpu_worker.py) · [Temporary files](../drapixai_ai/services/transient_spool.py) · [Privacy contract](public-api-v1.md) |
 | Catalog storage and model files | The API uses object storage for merchant assets. CPU staging uses a restricted S3 identity. The GPU service has a reusable garment cache, and the workstation profile mounts model files read-only. The cache and weights have a longer lifetime than a shopper’s request. [API storage](../apps/api/src/lib/storage.ts) · [Garment cache](../drapixai_ai/services/garment_cache.py) · [Workstation cache mounts](../deploy/staging/docker-compose.workstation-cache.yml) |
-| Billing | Razorpay’s implemented checkout uses Test Mode. A signed provider webhook updates local billing state. The API uses provider invoice and payment references to find the individual bill. Stripe has a separate integration. [Billing runbook](billing-security-runbook.md) · [Razorpay events](../apps/api/src/routes/razorpay.ts) |
+| Billing | New checkout uses Razorpay in INR or USD. Signed events and provider reads reconcile invoices and payments. The retired Stripe checkout returns 503. Historical account servicing and reconciliation remain available. [Razorpay events](../apps/api/src/routes/razorpay.ts) |
 | Email and merchant callbacks | Outbound email uses SMTP. Signed Resend events update delivery and suppression records. Merchants using the direct `/v1/tryons` API can subscribe to signed completion or rejection events at their own endpoints. The API schedules delivery retries. [Email delivery](../apps/api/src/services/emailer.ts) · [Resend events](../apps/api/src/routes/email-webhooks.ts) · [Public API completion](../apps/api/src/lib/public-tryon-completion.ts) · [Callback delivery](../apps/api/src/services/webhooks.ts) |
 
+### Founder registration and developer funding
+
+The [founder registration step](../apps/api/src/lib/founders.ts) runs after email and store verification. Both `DRAPIXAI_PUBLIC_REGISTRATION_ENABLED` and `DRAPIXAI_FOUNDER_REGISTRATION_ENABLED` default to off. A trusted eligibility import must bind a verified account to its historical rank, canonical store hash from `trialIdentities` and actual invitation time. The API role can only read invitations. Waitlist signup reserves nothing.
+
+The authenticated dashboard posts the selected plan to `/billing/razorpay/founders/register` within 72 hours. The API locks inventory, claims every verified alias and returns the same slot on retry. Ranks 1–20 keep 25%. Later replacements receive 20% Standard or 15% HD when released. Checkout requires a separate, verified monthly plan such as `DRAPIXAI_RAZORPAY_FOUNDER_PLAN_STARTER_INR_STANDARD_25`. The discount covers twelve monthly charges from the first recurring start. A missing plan suppresses checkout. Cancellation permanently consumes the slot. A late payment at or beyond 72 hours after the due date requires provider reconciliation and cannot extend discounted access.
+
+Developers can enroll at `/billing/metered/enroll` without a store. The account retains one currency and the accepted tax-inclusive unit price. INR uses the catalog. USD enrollment requires an approved price in cents via `DRAPIXAI_METERED_USD_UNIT_MINOR`. Each currency needs four approved gross postpaid ceilings in `DRAPIXAI_POSTPAID_CEILINGS_INR_MINOR` or `DRAPIXAI_POSTPAID_CEILINGS_USD_MINOR`, separated by commas. These cover zero, one, three and six fully paid cycles. The account approval and each key budget still apply. Missing or malformed schedules block postpaid spend.
+
+The [sandbox funding worker](../apps/api/src/scripts/reconcile-sandbox-funding.ts) accepts signed statements through stdin under a [separate database role](../deploy/staging/funding-grants.sql). A deposit includes `provider=razorpay`, `mode=test`, the configured `accountId`, payment ID in `sourceRef`, currency and gross minor units. A fresh payment read must confirm capture, no refund, no invoice, matching amount and currency, and the account customer ID in `notes.drapixai_wallet_customer`. Minimum deposits are ₹1,000 or US$10. All prepaid keys share the non-expiring balance. A change of funding method requires a new MFA-authorized key.
+
 ## 4. Where it runs
+
+### Private staging decision
+
+The target is to host the website and merchant API on separate Oracle VMs. Keep account, billing and dashboard access independent of the GPU workstation and the deployment laptop. A tester may use Bastion to reach private staging.
+
+| Component | Target location | If the workstation is offline |
+| --- | --- | --- |
+| Next.js website, sign-in, 2FA, dashboard and admin UI | Private Oracle E2.1.Micro web VM | Continue serving authorized users |
+| Express API, API Redis, usage accounting and scheduled application jobs | Separate private Oracle A1.Flex backend VM | Continue serving account, catalog and billing data |
+| Merchant records, product metadata, billing and account security | Staging Neon | Remain accessible to the Oracle API |
+| Private inference, try-on cache and merchant garment photos | GPU workstation, pending a separate private storage integration | Report generation and photo operations unavailable. Keep metadata readable. Do not charge credits or claim to have saved a photo. |
+
+**Transition status, 21 December 2026.** The [private store2 release](launch-remaining.md#private-oracle-merchant-signup) runs on the Oracle website and Arm API VMs with an isolated Neon database at migration 28. The original staging database remains at 27 migrations and has separate authentication and audit continuity requirements. Leave the legacy Windows relay disconnected and the workstation out of the [cutover](launch-remaining.md#oracle-staging-cutover). The planned garment storage boundary does not change shopper photo retention rules or authorize moving any files.
+
+Store setup saves a pending domain on the merchant record. New dashboard sessions inherit that domain when rotating keys. Only the ownership check can mark a pending domain verified. Changing it clears the old proof and rotates the challenge. With Shopify disabled, only the authenticated status read is mounted for the setup guide. Installation and sync stay unavailable.
+
+### Deployment profiles
 
 | Environment | Connections and feature state |
 | --- | --- |
@@ -89,6 +116,23 @@ Two exceptions matter in support. **If the connection drops after dispatch**, th
 | Public production design | The edge design puts Cloudflare in front of the public origin. Nginx routes web and API hostnames to different services. The API retains the private connection to the GPU. Public enrollment is closed in the current website offer. A release decision requires evidence tied to the exact candidate. [Edge design](private-production-network.md) · [Nginx routing](../deploy/nginx/drapixai.conf) · [Trial availability](../apps/web/app/lib/trial-offer.ts) · [Release checks](security-release-gate.md) |
 
 **How the GPU containers exchange photos.** Each GPU deployment gives its AI API and worker a shared, 256 MiB RAM-backed volume at `/dev/shm/drapixai-tryon-spool`. Staging and production use separate volumes. Redis carries a reference, the worker reads the input from the volume, and the API reads and removes the output after rendering. The workstation’s SSD holds model and garment caches. A two-container test exercises both directions and checks cleanup using synthetic bytes. When rolling out this change, check that both running containers mount the same volume at that path. The private CPU stage runs independently. [Staging GPU Compose](../deploy/staging/docker-compose.ai.yml) · [Workstation override](../deploy/staging/docker-compose.workstation-cache.yml) · [Production GPU Compose](../deploy/docker-compose.ai.yml) · [Cross-container test](../deploy/scripts/test-shared-transient-spool.py)
+
+### Private FASHN checkpoint evaluation
+
+The default remains stock FASHN v1.5 on `tops:standard`, with `DRAPIXAI_TRYON_INTAKE_ENABLED=0`. The following settings apply only to an isolated evaluation service and its worker. They grant no release approval. HD, bottoms and one-piece remain closed for public use pending the 300-attempt human review and the other release gates.
+
+| Setting | Contract for an authorized evaluation |
+| --- | --- |
+| `DRAPIXAI_FASHN_PACKAGE_MODE` | Use `finetuned` only with a full v1.5 checkpoint. A failed check stops loading and readiness. |
+| `DRAPIXAI_FASHN_WEIGHTS_DIR` and `U2NET_HOME` | Mount the dedicated package root read-only and point U²-Net at its `garment-preprocessing` subdirectory. Keep caches outside the package. |
+| `DRAPIXAI_FASHN_PACKAGE_SHA256` | Pin the SHA-256 of the exact UTF-8 bytes of `model-manifest.json` from an independently reviewed release record. Never derive the trusted pin from the candidate mount at startup. |
+| `DRAPIXAI_FASHN_RELEASE_CELLS` | List authorized `category:quality` pairs separated by commas without spaces. Each must appear in the manifest. Bottoms also require `DRAPIXAI_ENABLE_LOWER_BODY=1` and a matching worker on the lower queue. |
+
+The [version 1 schema](../deploy/scripts/fashn-package-v1.schema.json) lists every required file and runtime field. Generate the preprocessing and scorer digests with [`code_digests()`](../drapixai_ai/services/fashn_package.py) in the candidate image. With those settings, run `python deploy/scripts/verify-model-artifacts.py <package-root>` against the single read-only root. The worker additionally verifies installed versions, precision and the loaded package before registering. Replace a package by starting a fresh service and worker on an immutable mount.
+
+The private request specifies `category` (`tops`, `bottoms`, `one-piece`), `quality` (`standard`, `hd`) and optionally `garment_photo_type` (`flat-lay`, `model`). Use the same values for preprocessing and rendering. The package digest, cell, photo type and native dimensions travel through the cache, queue and result. The [pinned FASHN pipeline](https://github.com/fashn-AI/fashn-vton-1.5/blob/7c0f10af3f91ad4048fe9729c470a13ef905d25a/src/fashn_vton/pipeline.py) removes padding after sampling. The worker checks the 576×864 or 864×1296 sampling grid before that crop and skips final upscaling for fine-tuned renders.
+
+Output safety always has veto power, including on the final pixels. [Perceptual evaluators](../drapixai_ai/quality/tryon_scorer.py) are disabled by default. Inject only blinded-data-calibrated evaluators with explicit minimum scores. A missing, invalid or below-threshold score withholds the result. Keep embeddings inside the evaluator. One-piece renders carry a review warning and still use the upper-body heuristic pending calibration.
 
 ## 5. Where to start when something fails
 

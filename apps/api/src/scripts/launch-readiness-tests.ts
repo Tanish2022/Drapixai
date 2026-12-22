@@ -1,4 +1,5 @@
 import { tmpdir } from 'node:os';
+import { productionBillingErrors } from '../lib/billing-enrollment';
 import { readCatalogCursor, catalogPage } from '../lib/catalog-page';
 import assert from 'assert';
 import { execFileSync } from 'child_process';
@@ -446,7 +447,8 @@ assertIncludes(sdkRoute, "const status = 'pending'", 'Prepared garments must awa
 assertIncludes(apiProductionExample, 'DRAPIXAI_LOWER_BODY_ADMIN_REVIEW_REQUIRED=1', 'API production example must keep lower-body review required by default');
 assertIncludes(sdkRoute, 'const EXPECTED_GARMENT_CACHE_WIDTH', 'SDK must know expected garment cache width');
 assertIncludes(sdkRoute, 'const EXPECTED_GARMENT_CACHE_HEIGHT', 'SDK must know expected garment cache height');
-assertIncludes(sdkRoute, 'normalizeSdkQuality', 'SDK must normalize and reject non-Standard quality requests server-side');
+assertIncludes(sdkRoute, 'inferenceQuality(req.body.quality', 'SDK must reject requests outside the current quality entitlement');
+assertIncludes(sdkRoute, 'inferenceQuality(payload.quality, admission.plan.quality', 'Recheck the admitted tier before inference');
 const slowAccurateTryOn = {
   qualityScore: 0.97,
   latencyMs: 13_000,
@@ -702,7 +704,7 @@ assertIncludes(authRoute, "error: 'INVALID_OR_EXPIRED_OTP'", 'Password reset mus
 assertIncludes(authRoute, "return res.json({ ok: true });", 'Password reset request must avoid account enumeration');
 assertIncludes(authRoute, 'const publicAuthFailure =', 'Auth route must centralize public error sanitization');
 assertNotIncludes(authRoute, "error: 'AUTH_CONFIGURATION_ERROR'", 'Password authentication must not depend on an account JWT configuration');
-assertIncludes(authRoute, "error: 'EMAIL_ALREADY_REGISTERED'", 'Auth register flow must use stable public error codes');
+assertNotIncludes(authRoute, 'EMAIL_ALREADY_REGISTERED', 'Signup must not disclose whether an email is registered');
 assertNotIncludes(authRoute, "err.message || 'OTP_REQUEST_FAILED'", 'Auth OTP route must not return raw exception messages');
 assertNotIncludes(authRoute, "err.message || 'PASSWORD_RESET_OTP_REQUEST_FAILED'", 'Password reset OTP route must not return raw exception messages');
 assertNotIncludes(authRoute, "err.message || 'PASSWORD_RESET_FAILED'", 'Password reset confirm route must not return raw exception messages');
@@ -861,7 +863,7 @@ assertIncludes(analyticsRoute, "router.post('/sdk-preview-token'", 'Dashboard pr
 assertIncludes(analyticsRoute, 'issueDashboardPreviewToken', 'Dashboard preview endpoint must use centralized signed token issuance');
 assertIncludes(analyticsRoute, 'getUserDailyUsage, getUserQuotaUsage', 'Dashboard analytics must aggregate completed usage and durable holds across the brand account');
 assertIncludes(sdkRoute, 'getUserQuotaUsage(prisma, user.id, now)', 'SDK reporting must include account usage and pending holds');
-assertIncludes(sdkRoute, 'storage: multer.memoryStorage()', 'Shopper photos must stay out of the garment upload directory');
+assertIncludes(read('apps/api/src/lib/shopper-upload.ts'), 'const storage = multer.memoryStorage()', 'Shopper photos must stay out of the garment upload directory');
 assertIncludes(sdkRoute, 'reserveTryOnUsage', 'SDK inference must reserve account quota before dispatch');
 assertIncludes(sdkRoute, 'commitTryOnResultUsage', 'SDK result creation and usage settlement must be atomic');
 assertNotIncludes(sdkRoute, 'incrementApiKeyUsage(', 'SDK routes must not bypass durable quota reservations');
@@ -1142,7 +1144,15 @@ for (const [source, label] of [
 }
 
 assertIncludes(plans, "quality: 'standard'", 'Every plan must resolve to Standard quality');
-assertIncludes(pipeline, 'return "standard"', 'AI pipeline must normalize every request to Standard');
+const packageVerifier = read('drapixai_ai/services/fashn_package.py');
+const renderProfile = read('drapixai_ai/services/render_profile.py');
+assertIncludes(aiSettings, 'os.getenv("DRAPIXAI_FASHN_PACKAGE_MODE", "stock")', 'Serving must default to the stock package');
+assertIncludes(packageVerifier, 'return frozenset({"tops:standard"})', 'Only tops Standard may be routed by default');
+assertIncludes(packageVerifier, 'if not enabled <= supported:', 'A release cannot enable cells missing from its package');
+assertIncludes(renderProfile, 'not in release_cells(config)', 'Disabled cells must be refused before dispatch');
+assertIncludes(pipeline, 'return normalize_quality(quality)', 'Explicit quality must be validated without silent downgrades');
+assertIncludes(tryonService, 'profile = dispatch_profile(', 'Queue admission must verify the requested profile');
+assertIncludes(gpuWorker, 'payload.get("render_profile") != expected', 'Workers must reject jobs for another release profile');
 assertIncludes(aiSettings, 'DRAPIXAI_GARMENT_CONDITION_MAX_EDGE', 'AI settings must cap oversized garment conditioning work');
 assertIncludes(aiProductionExample, 'DRAPIXAI_GARMENT_CONDITION_MAX_EDGE=1536', 'Production AI env must pin the garment conditioning ceiling');
 assertIncludes(validateEnv, 'require_equals DRAPIXAI_GARMENT_CONDITION_MAX_EDGE "1536"', 'Production validation must enforce the tested garment conditioning ceiling');
@@ -1202,7 +1212,7 @@ assertIncludes(validateEnv, 'require_equals DRAPIXAI_TRYON_ENGINE "fashn_vton"',
 assertIncludes(validateEnv, 'DRAPIXAI_TRYON_ENGINE', 'AI validator must verify the stock engine');
 assertIncludes(validateEnv, 'require_equals DRAPIXAI_CANDIDATE_COUNT "1"', 'AI env validation must enforce Standard-only candidate count');
 assertIncludes(validateEnv, 'require_equals DRAPIXAI_REVIEW_RETENTION_DAYS "0"', 'API env validation must prohibit persistent shopper review media');
-assertIncludes(validateEnv, 'require_equals DRAPIXAI_TRYON_INTAKE_ENABLED "1"', 'API env validation must require an explicit enabled intake state');
+assertIncludes(validateEnv, 'DRAPIXAI_TRYON_INTAKE_ENABLED must be 0 or 1', 'API validation must accept explicitly closed intake and reject missing or malformed switches');
 assertIncludes(edgeCompose, 'DRAPIXAI_TRYON_INTAKE_ENABLED:?set DRAPIXAI_TRYON_INTAKE_ENABLED to 0 or 1', 'Production Compose must not silently enable try-on intake');
 assertIncludes(stagingEdgeCompose, 'DRAPIXAI_TRYON_INTAKE_ENABLED:?set DRAPIXAI_TRYON_INTAKE_ENABLED to 0 or 1', 'Staging Compose must not silently enable try-on intake');
 assertIncludes(validateEnv, 'require_equals DRAPIXAI_TRANSIENT_SPOOL_DIR "/dev/shm/drapixai-tryon-spool"', 'AI env validation must keep shopper media on volatile memory storage');
@@ -1638,7 +1648,7 @@ assertIncludes(shopifyWebhookRoutes, "topic === 'shop/redact'", 'Shopify shop-re
 assertIncludes(shopifyWebhookRoutes, "status: { in: ['received', 'failed'] }", 'Failed Shopify webhooks must remain retryable');
 assertIncludes(shopifyWebhookRoutes, "status: 'processing', receivedAt:", 'Stale in-progress Shopify webhooks must be reclaimable after a crash');
 assertIncludes(shopifyWebhookRoutes, "error.code === 'P2002'", 'Concurrent Shopify webhook deliveries must be idempotent');
-assertIncludes(shopifyWebhookRoutes, 'redactShopifyInstallationData(prisma, shop)', 'Shop redaction must invoke physical cleanup and cancel acquisition even before an installation exists');
+assertIncludes(shopifyWebhookRoutes, 'redactShopifyInstallationData(prisma, shop, triggeredAt!)', 'Shop redaction must invoke physical cleanup with event ordering and cancel acquisition even before an installation exists');
 assertIncludes(shopifyWebhookRoutes, '/^SHOPIFY_[A-Z0-9_]+$/', 'Webhook failure records must not persist raw upstream error details');
 assertNotIncludes(shopifyWebhookRoutes, 'JSON.parse(rawBody', 'Shopify compliance handlers must not retain unnecessary customer payload data');
 assertIncludes(shopifyRedactionService, '/ai/garment/cache/delete', 'Shop redaction must delete the AI garment cache');
@@ -2055,7 +2065,39 @@ assertIncludes(externalSecrets, 'SecretsManagerClient', 'Production secrets must
 assertIncludes(externalSecrets, "provider === 'mounted-file'", 'Production secrets must support a read-only orchestrator mount');
 assertIncludes(externalSecrets, 'MANAGED_SECRET_SET_INCOMPLETE', 'Production managed-secret providers must supply the complete required secret set');
 assertIncludes(externalSecrets, "'DRAPIXAI_STRIPE_WEBHOOK_SECRET'", 'Stripe webhook verification material must be loaded from the managed provider');
+assertIncludes(apiServer, 'weak.push(...productionBillingErrors(process.env))', 'Invalid provider configuration must fail production startup');
+for (const validator of [validateEnv, validateProductionEnvSet, validateProductionEnvSetPowerShell]) {
+  assertIncludes(validator, 'Live API requires at least one billing provider', 'Preflight must reject a live API without a provider');
+}
+const productionDefaults = Object.fromEntries(apiProductionExample.split('\n')
+  .filter(line => /^DRAPIXAI_[A-Z0-9_]+=/.test(line)).map(line => line.split('=', 2)));
+for (const flag of ['STRIPE_BILLING_ENABLED', 'STRIPE_LIVE_MODE', 'RAZORPAY_BILLING_ENABLED',
+  'PUBLIC_ENROLLMENT_ENABLED', 'PUBLIC_REGISTRATION_ENABLED', 'TRYON_INTAKE_ENABLED']) {
+  assert.strictEqual(productionDefaults['DRAPIXAI_' + flag], '0', flag + ' must default to closed');
+}
+assert.strictEqual(productionDefaults.DRAPIXAI_API_ENVIRONMENT, 'live');
+assert.deepStrictEqual(productionBillingErrors(productionDefaults),
+  ['DRAPIXAI_RAZORPAY_BILLING_ENABLED|DRAPIXAI_STRIPE_BILLING_ENABLED']);
+const razorpayOnly = { ...productionDefaults, DRAPIXAI_RAZORPAY_BILLING_ENABLED: '1' };
+assert.deepStrictEqual(productionBillingErrors(razorpayOnly), []);
+const bothEnabled = { ...razorpayOnly, DRAPIXAI_STRIPE_BILLING_ENABLED: '1', DRAPIXAI_STRIPE_CURRENCY: 'usd' };
+assert.deepStrictEqual(productionBillingErrors(bothEnabled), ['DRAPIXAI_STRIPE_LIVE_MODE']);
+assert.deepStrictEqual(productionBillingErrors({ ...bothEnabled, DRAPIXAI_STRIPE_LIVE_MODE: '1',
+  DRAPIXAI_STRIPE_CURRENCY: 'inr' }), ['DRAPIXAI_STRIPE_CURRENCY']);
+assert.deepStrictEqual(productionBillingErrors({ ...bothEnabled, DRAPIXAI_STRIPE_LIVE_MODE: '1' }), []);
+assert.deepStrictEqual(productionBillingErrors({ DRAPIXAI_API_ENVIRONMENT: 'sandbox' }), []);
+assert.deepStrictEqual(productionBillingErrors({ ...razorpayOnly, DRAPIXAI_STRIPE_BILLING_ENABLED: 'true' }),
+  ['DRAPIXAI_STRIPE_BILLING_ENABLED']);
 assertIncludes(apiBootstrap, "await loadExternalSecrets()", 'Managed secrets must load before the API server imports');
+const profileReady = apiBootstrap.indexOf('await loadExternalSecrets()');
+const serviceSelected = apiBootstrap.indexOf('const service = stagingService(process.env)');
+const stagingPinned = apiBootstrap.indexOf('normalizeNeonStagingUrl(process.env.DATABASE_URL, service)');
+const stagingClient = apiBootstrap.indexOf("await import('./lib/staging-runtime')");
+const continuityReady = apiBootstrap.indexOf('await prepareStagingClient(service)');
+const startHttpAndJobs = apiBootstrap.indexOf("await import('./server')");
+assert.ok(profileReady < serviceSelected && serviceSelected < stagingPinned && stagingPinned < stagingClient &&
+  stagingClient < continuityReady && continuityReady < startHttpAndJobs,
+  'Verify both staging profiles before loading the HTTP server and scheduled writers');
 assertIncludes(apiDockerfile, 'dist/bootstrap.js', 'The production API container must enter through managed-secret bootstrap');
 assertIncludes(cloudflareWaf, 'http_request_firewall_managed', 'Cloudflare must execute a managed WAF ruleset');
 assertIncludes(cloudflareWaf, 'http_ratelimit', 'Cloudflare must enforce coarse edge rate limits');
@@ -2088,10 +2130,10 @@ assertIncludes(monitoringAlerts, 'DrapixAIGpuQueueCritical', 'Monitoring must pa
 assertIncludes(monitoringAlerts, 'DrapixAIWebhookDeliveryFailures', 'Monitoring must alert on webhook failures');
 assertIncludes(monitoringAlerts, 'DrapixAITryOnIntakePaused', 'Monitoring must page when emergency intake is paused');
 assertIncludes(operationalMetrics, 'drapixai_tryon_intake_enabled', 'Operational metrics must expose the intake state');
-assertIncludes(tryOnIntake, "process.env.NODE_ENV !== 'production'", 'Production try-on intake must fail closed without explicit configuration');
-assertIncludes(sdkRoute, "authMiddleware, requireTryOnIntake, limitShopperBuffers, shopperUpload.fields", 'SDK intake must reject requests before parsing private shopper uploads');
-assertIncludes(sdkRoute, "requireDashboardProxy, requireTryOnIntake, upload.single('cloth_image')", 'Garment preparation intake must reject requests before parsing uploads');
-assertIncludes(sdkRoute, "requireDashboardProxy, requireTryOnIntake, upload.array('cloth_images', 20)", 'Bulk garment preparation must respect emergency intake containment');
+assertIncludes(tryOnIntake, "return configured === '1';", 'Try-on intake must fail closed in every environment without explicit configuration');
+assertIncludes(sdkRoute, "router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, parseShopperUpload,", 'SDK intake must reject requests before parsing private shopper uploads');
+assertIncludes(sdkRoute, "requireDashboardProxy, requireTryOnIntake, garmentUpload.single('cloth_image')", 'Garment preparation intake must reject requests before parsing uploads');
+assertIncludes(sdkRoute, "requireDashboardProxy, requireTryOnIntake, garmentUpload.array('cloth_images', 20)", 'Bulk garment preparation must respect emergency intake containment');
 assertIncludes(publicApiRoute, "requireScope('api:tryon'), requireTryOnIntake", 'Public API try-on must share the emergency intake gate');
 assertIncludes(publicRoute, 'createRateLimitMiddleware(3, 24 * 60 * 60 * 1000),\n  requireTryOnIntake,', 'Public demo must share the emergency intake gate');
 assertIncludes(publicRoute, 'const slot = await acquireTryOnSlot(0,', 'Public demo must consume the shared GPU capacity lease bound to request cancellation');

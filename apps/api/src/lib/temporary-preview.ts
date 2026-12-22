@@ -15,7 +15,20 @@ type RecordState = {
   removal?: Promise<void>; reported: Set<string>;
 };
 type DeletionIncident = { id: string; due: number; detected: number; reason: 'failed' | 'deadline' };
-const fiveMinutes = 300000, halfHour = 1800000;
+export const fiveMinutes = 300000, halfHour = 1800000;
+export function sealPreview(id: string, key: Buffer, bytes: Buffer) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(id));
+  return Buffer.concat([iv, cipher.update(bytes), cipher.final(), cipher.getAuthTag()]);
+}
+
+export function openPreview(id: string, key: Buffer, sealed: Buffer) {
+  const decrypt = createDecipheriv('aes-256-gcm', key, sealed.subarray(0, 12));
+  decrypt.setAAD(Buffer.from(id));
+  decrypt.setAuthTag(sealed.subarray(-16));
+  return Buffer.concat([decrypt.update(sealed.subarray(12, -16)), decrypt.final()]);
+}
 const idFor = (s:Scope) => {
   if (!/^[a-f0-9]{64}$/.test(s.session) || !s.requestId || !s.productId || !Number.isSafeInteger(s.userId)
       || !Number.isSafeInteger(s.keyId)) throw Error('INVALID_PREVIEW_SCOPE');
@@ -36,10 +49,8 @@ export class PrivatePreviewVault {
     const due=Math.min(now,disconnectedAt ?? now)+fiveMinutes;
     if (!Number.isSafeInteger(due) || due<=now || !bytes.length || bytes.length>64*1024*1024 ||
         this.jobs.has(id) || this.jobs.size>=100) throw Error('PREVIEW_UNAVAILABLE');
-    const key=randomBytes(32), iv=randomBytes(12);
-    const cipher=createCipheriv('aes-256-gcm',key,iv);
-    cipher.setAAD(Buffer.from(id));
-    const sealed=Buffer.concat([iv,cipher.update(bytes),cipher.final(),cipher.getAuthTag()]);
+    const key=randomBytes(32);
+    const sealed=sealPreview(id,key,bytes);
     const state:RecordState={key,due,deleting:false,writing:true,reported:new Set()};
     this.jobs.set(id,state);
     try {
@@ -79,10 +90,7 @@ export class PrivatePreviewVault {
     if(!state || state.writing || state.deleting || this.now()>=state.due) return null;
     const sealed=await this.store.get(id);
     if(!sealed || !await hasCurrentConsent() || this.jobs.get(id)!==state || state.deleting || this.now()>=state.due) return null;
-    const decrypt=createDecipheriv('aes-256-gcm',state.key,sealed.subarray(0,12));
-    decrypt.setAAD(Buffer.from(id));
-    decrypt.setAuthTag(sealed.subarray(-16));
-    return { bytes:Buffer.concat([decrypt.update(sealed.subarray(12,-16)),decrypt.final()]), expiresAt:state.due };
+    return { bytes:openPreview(id,state.key,sealed), expiresAt:state.due };
   }
 
   async cancel(scope:Scope) {

@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { DatabaseLockBusy, runDatabaseTransaction } from './database-transaction';
+import { verifiedStagingClient } from './staging-runtime';
 
 type AuditInput = {
   actorUserId?: number | null;
@@ -58,6 +59,8 @@ export const appendSecurityAudit = async (prisma: PrismaClient, input: AuditInpu
 // Call through runDatabaseTransaction so a busy chain lock rolls back the whole
 // operation before retry. READ COMMITTED reads the latest locked predecessor.
 export const appendSecurityAuditInTransaction = async (transaction: Prisma.TransactionClient, input: AuditInput) => {
+  // Also protect direct CLI writers that construct their own Prisma client.
+  verifiedStagingClient();
   const createdAt = new Date();
   const [lock] = await transaction.$queryRaw<Array<{ acquired: boolean }>>`SELECT pg_try_advisory_xact_lock(hashtext('drapixai-security-audit-chain')) AS acquired`;
   if (!lock?.acquired) throw new DatabaseLockBusy();
@@ -98,12 +101,18 @@ export const appendSecurityAuditInTransaction = async (transaction: Prisma.Trans
   });
 };
 
-export const verifySecurityAuditChain = async (prisma: PrismaClient) => {
+// Report every mismatch during a cutover. Keep the first failure for the
+// existing verifier and never include event contents or signatures in reports.
+export const inspectSecurityAuditChain = async (prisma: Pick<Prisma.TransactionClient, 'securityAuditLog'>) => {
   const entries = await prisma.securityAuditLog.findMany({ orderBy: { id: 'asc' } });
+  const secrets = auditVerificationSecrets();
+  let linkBreaks = 0, unverified = 0;
+  let firstFailure: { invalidEntryId: typeof entries[number]['id'], reason: string } | undefined;
   let expectedPreviousHash = 'GENESIS';
   for (const entry of entries) {
     if (entry.previousHash !== expectedPreviousHash) {
-      return { valid: false, checked: entries.length, invalidEntryId: entry.id, reason: 'PREVIOUS_HASH_MISMATCH' };
+      linkBreaks++;
+      firstFailure ??= { invalidEntryId: entry.id, reason: 'PREVIOUS_HASH_MISMATCH' };
     }
     const hashPayload = {
       actorUserId: entry.actorUserId,
@@ -119,16 +128,21 @@ export const verifySecurityAuditChain = async (prisma: PrismaClient) => {
       createdAt: entry.createdAt.toISOString(),
     };
     const hashMatches = /^[a-f0-9]{64}$/.test(entry.entryHash)
-      && auditVerificationSecrets().some((secret) => {
+      && secrets.some((secret) => {
         const expectedHash = buildAuditHash(hashPayload, secret);
         return crypto.timingSafeEqual(Buffer.from(entry.entryHash, 'hex'), Buffer.from(expectedHash, 'hex'));
       });
-    if (
-      !hashMatches
-    ) {
-      return { valid: false, checked: entries.length, invalidEntryId: entry.id, reason: 'ENTRY_HASH_MISMATCH' };
+    if (!hashMatches) {
+      unverified++;
+      firstFailure ??= { invalidEntryId: entry.id, reason: 'ENTRY_HASH_MISMATCH' };
     }
     expectedPreviousHash = entry.entryHash;
   }
-  return { valid: true, checked: entries.length, invalidEntryId: null, reason: null };
+  return { valid: !firstFailure, checked: entries.length, invalidEntryId: firstFailure?.invalidEntryId ?? null,
+    reason: firstFailure?.reason ?? null, linkBreaks, unverified };
+};
+
+export const verifySecurityAuditChain = async (prisma: Pick<Prisma.TransactionClient, 'securityAuditLog'>) => {
+  const { valid, checked, invalidEntryId, reason } = await inspectSecurityAuditChain(prisma);
+  return { valid, checked, invalidEntryId, reason };
 };

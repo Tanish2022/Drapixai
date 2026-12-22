@@ -26,8 +26,30 @@ export async function verifyMeteredHttp(db: PrismaClient, origin: string, localF
   assert.equal((await api('/enroll', terms)).status, 200);
   assert.equal((await api('/enroll', terms)).status, 200);
   assert.equal((await db.user.findUniqueOrThrow({ where: { id: merchant.id } })).subscriptionId, null);
-  await issueApiKeyForUser(db, merchant.id, { kind: 'manual' });
-  const manual = await db.apiKey.findFirstOrThrow({ where: { userId: merchant.id, kind: 'manual' } });
+  assert.equal(merchant.storeDomain,null);
+  const independent=await db.user.create({data:{email:crypto.randomUUID()+'@example.invalid',
+    passwordHash:'fixture',emailVerifiedAt:new Date(),planType:'none'}});
+  await db.$transaction(tx=>recordAccountTermsAcceptance(tx,independent.id,
+    {accepted:true,version:CURRENT_TERMS.version,documentHash:CURRENT_TERMS.documentHash},'authenticated_account'));
+  const independentKey=await issueApiKeyForUser(db,independent.id,{kind:'dashboard'});
+  const enrollUsd=()=>localFetch(origin+'/billing/metered/enroll',{method:'POST',
+    headers:{...headers,authorization:'Bearer '+independentKey},
+    body:JSON.stringify({consent:true,currency:'USD',unitAmountMinor:17})});
+  delete process.env.DRAPIXAI_METERED_USD_UNIT_MINOR;
+  assert.equal((await enrollUsd()).status,400);
+  process.env.DRAPIXAI_METERED_USD_UNIT_MINOR='17';
+  assert.equal((await enrollUsd()).status,200);
+  const usd=await db.developerAccount.findUniqueOrThrow({where:{userId:independent.id},include:{user:true}});
+  assert.deepEqual([usd.user.planType,usd.user.storeDomain,usd.currency,usd.unitMinor],['api_metered',null,'USD',17]);
+  assert.equal((await api('/enroll',{consent:true,currency:'USD',unitAmountMinor:17})).status,409);
+  console.log('PASS Independent INR and USD enrollment without a store binds the configured gross rate and currency');
+  await db.user.update({where:{id:merchant.id},data:{merchantMfaEnabled:true}});
+  await db.developerAccount.update({where:{userId:merchant.id},data:{approvedLimitMinor:1600,
+    mandateValidUntil:new Date(Date.now()+86400000)}});
+  process.env.DRAPIXAI_POSTPAID_CEILINGS_INR_MINOR='800,1600,2400,3200';
+  const manual = await db.apiKey.create({data:{userId:merchant.id,kind:'manual',fundingMode:'postpaid',
+    keyHash:crypto.randomBytes(32).toString('hex'),domainWhitelist:'server.invalid',serviceQuality:'standard',
+    scopes:'api:token:issue,api:usage,api:tryon',monthlyLimitMinor:1600}});
   process.env.DRAPIXAI_STOREFRONT_TOKEN_SECRET = crypto.randomBytes(48).toString('hex');
   const token = issuePublicApiToken({ apiKeyId: manual.id, userId: merchant.id, productIds: ['fixture-top'],
     environment: 'sandbox', scopes: ['api:tryon','api:usage'] });
@@ -71,11 +93,11 @@ export async function verifyMeteredHttp(db: PrismaClient, origin: string, localF
   const usage = async () => {
     const res = await localFetch(origin + '/v1/usage', { headers: appHeaders });
     assert.equal(res.status, 200);
-    return res.json() as Promise<{ accrued_amount_minor: number; approved_tryons: number; quota: null }>;
+    return res.json() as Promise<{ spent_minor:number;reserved_minor:number;remaining_budget_minor:number }>;
   };
   const invalid = await localFetch(origin + '/v1/tryons', { method: 'POST', headers: { ...appHeaders, 'idempotency-key': 'short' } });
   assert.equal(invalid.status, 400, await invalid.text());
-  assert.equal((await usage()).accrued_amount_minor, 0);
+  assert.equal((await usage()).spent_minor, 0);
   // Settle a synthetic publishable result using the same transaction and public receipt as the GPU path.
   const receipt = await db.apiIdempotencyRecord.create({ data: { userId: merchant.id, apiKeyId: manual.id,
     route: PUBLIC_TRYON_ROUTE, keyHash: crypto.createHash('sha256').update(logicalKey).digest('hex'),
@@ -97,18 +119,19 @@ export async function verifyMeteredHttp(db: PrismaClient, origin: string, localF
     method: 'POST', headers: { ...appHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ proof }),
   });
   assert.equal((await confirm('0'.repeat(64))).status, 404);
-  assert.equal((await usage()).accrued_amount_minor, 0);
+  assert.equal((await usage()).spent_minor, 0);
   const confirmations = await Promise.all([confirm(proof), confirm(proof)]);
   assert.deepEqual(confirmations.map(response => response.status), [204, 204]);
   const duplicate = await localFetch(origin + '/v1/tryons', { method: 'POST', headers: appHeaders });
   assert.equal(duplicate.status, 409);
   assert.equal((await duplicate.json() as any).error.code, 'IDEMPOTENT_RESPONSE_NOT_RETAINED');
   const summary = await usage();
-  assert.equal(summary.approved_tryons, 1);
-  assert.equal(summary.accrued_amount_minor, meteredRate);
-  assert.equal(summary.quota, null);
+  assert.equal(summary.spent_minor, meteredRate);
+  assert.equal(summary.reserved_minor,0);
+  assert.equal(summary.remaining_budget_minor,1600-meteredRate);
   const current = await (await api('')).json() as any;
   assert.equal(current.current.amountMinor, meteredRate);
+  assert.equal(current.current.units,1);
   assert.equal(current.bills.length, 0);
   console.log('PASS dashboard opt-in without subscription; REST validation failure is free and same-key HTTP replay leaves the bill at INR 8');
 

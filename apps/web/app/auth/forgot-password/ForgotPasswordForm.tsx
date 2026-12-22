@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { newPasswordConstraints, newPasswordHint } from '@/app/lib/new-password';
 import { ArrowRight, CheckCircle2, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { FormEvent, useState } from 'react';
-import { PUBLIC_API_BASE_URL } from '@/app/lib/public-env';
 import FeedbackMessage from '@/app/components/FeedbackMessage';
 import { requestJson, userError, errorField, type FeedbackTone } from '@/app/lib/user-feedback';
 
@@ -21,7 +20,7 @@ export default function ForgotPasswordForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const requestOtp = async () => {
-    await requestJson(`${PUBLIC_API_BASE_URL}/auth/password-reset/request-otp`, {
+    await requestJson('/api/merchant/auth/password-reset/request-otp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email }),
@@ -32,7 +31,7 @@ export default function ForgotPasswordForm() {
   };
 
   const confirmReset = async () => {
-    await requestJson(`${PUBLIC_API_BASE_URL}/auth/password-reset/confirm`, {
+    await requestJson('/api/merchant/auth/password-reset/confirm', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, otp, password }),

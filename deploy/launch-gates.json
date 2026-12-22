@@ -456,7 +456,7 @@
     },
     {
       "id": "audit-chain-staging",
-      "label": "Staging immutable audit hash chain verifies as valid"
+      "label": "Original and isolated staging audit chains and merchant authenticators verify independently"
     },
     {
       "id": "retention-staging",
@@ -476,7 +476,7 @@
     },
     {
       "id": "alerts",
-      "label": "Security, availability, queue, and quality alerts delivered to an operator"
+      "label": "Critical alerts and reminders reach the founder and technical lead via email, WhatsApp and Admin Dashboard until acknowledged"
     },
     {
       "id": "sdk-quality-parity",
@@ -484,11 +484,11 @@
     },
     {
       "id": "three-tenant-gpu",
-      "label": "Three stores meet quality, latency, isolation and VRAM limits with at least 398/400 technical completions and a separate 48-hour load test"
+      "label": "Three stores meet quality, latency, isolation and VRAM limits with at least 398/400 technical completions, a separate 48-hour load test and per-route standard and slow-mobile speed evidence"
     },
     {
       "id": "quality-matrix",
-      "label": "Each enabled fine-tuned category and mode has at least 45/50 approved unseen previews and no unacceptable result shown"
+      "label": "All 300 attempts recorded across six fine-tuned combinations, with at least 45/50 approved unseen previews and zero unacceptable results shown for each enabled combination"
     },
     {
       "id": "authorized-pentest",
@@ -516,7 +516,7 @@
     },
     {
       "id": "failure-containment",
-      "label": "Queue saturation, GPU OOM, worker loss, dependency outage, tenant fairness, and emergency disable are contained"
+      "label": "FIFO, resource failures and emergency controls verified with separate automatic rollback drills for critical functional, security and performance regressions"
     },
     {
       "id": "legal-privacy-approval",

@@ -1,7 +1,7 @@
-import { Router } from 'express';
-import { Prisma } from '@prisma/client';
-import { prisma } from '../lib/prisma';
-import { normalizeShopDomain, verifyShopifyWebhookHmac } from '../lib/shopify-auth';
+import { Router, type RequestHandler } from 'express';
+import { Prisma, type PrismaClient } from '@prisma/client';
+import { prisma as defaultClient } from '../lib/prisma';
+import { normalizeShopDomain, shopifyEventTime, verifyShopifyWebhookHmac } from '../lib/shopify-auth';
 import { formatLogError } from '../lib/security';
 import { markShopifyCatalogDirty } from '../services/shopify';
 import { redactShopifyInstallationData } from '../services/shopify-redaction';
@@ -10,7 +10,7 @@ import { deactivateShopifyInstallation } from '../services/shopify-catalog-state
 const router = Router();
 
 type WebhookClaim = {state: 'claimed'; receivedAt: Date} | {state: 'processed' | 'busy' | 'conflict'};
-const claimWebhook = async (webhookId: string, shopDomain: string, topic: string): Promise<WebhookClaim> => {
+const claimWebhook = async (prisma: PrismaClient, webhookId: string, shopDomain: string, topic: string): Promise<WebhookClaim> => {
   const existing = await prisma.shopifyWebhookEvent.findUnique({ where: { webhookId } });
   if (existing && (existing.topic !== topic || (existing.shopDomain !== shopDomain
     && !(existing.status === 'processed' && existing.shopDomain === 'redacted.invalid')))) return {state: 'conflict'};
@@ -43,7 +43,7 @@ const claimWebhook = async (webhookId: string, shopDomain: string, topic: string
   }
 };
 
-router.post('/', async (req, res) => {
+export const shopifyWebhookHandler = (prisma: PrismaClient): RequestHandler => async (req, res) => {
   if (!Buffer.isBuffer(req.body)) return res.status(401).end();
   const rawBody = req.body;
   const shop = normalizeShopDomain(req.headers['x-shopify-shop-domain']);
@@ -53,7 +53,11 @@ router.post('/', async (req, res) => {
     return res.status(401).end();
   }
 
-  const claim = await claimWebhook(webhookId, shop, topic);
+  if (shop !== req.headers['x-shopify-shop-domain']) return res.status(401).end();
+  const lifecycle = topic === 'app/uninstalled' || topic === 'shop/redact';
+  const triggeredAt = shopifyEventTime(req.headers['x-shopify-triggered-at']);
+  if (lifecycle && !triggeredAt) return res.status(400).end();
+  const claim = await claimWebhook(prisma, webhookId, shop, topic);
   if (claim.state === 'processed') return res.status(200).end();
   if (claim.state !== 'claimed') {
     res.setHeader('Retry-After', '5');
@@ -62,9 +66,12 @@ router.post('/', async (req, res) => {
 
   try {
     if (topic === 'app/uninstalled') {
-      await deactivateShopifyInstallation(prisma, shop, 'uninstalled');
+      await deactivateShopifyInstallation(prisma, shop, 'uninstalled', triggeredAt!);
     } else if (topic === 'shop/redact') {
-      await redactShopifyInstallationData(prisma, shop);
+      await redactShopifyInstallationData(prisma, shop, triggeredAt!);
+    } else if (topic === 'customers/data_request' || topic === 'customers/redact') {
+      // No Shopify customer IDs, profiles or orders are imported. Record the
+      // authenticated receipt only. Never persist the customer payload.
     } else if (['products/create', 'products/update', 'products/delete'].includes(topic)) {
       await markShopifyCatalogDirty(prisma, shop, topic.replace('/', '_').toUpperCase());
     }
@@ -86,6 +93,7 @@ router.post('/', async (req, res) => {
     });
     return res.status(500).end();
   }
-});
+};
 
+router.post('/', shopifyWebhookHandler(defaultClient));
 export default router;

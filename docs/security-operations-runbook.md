@@ -17,6 +17,22 @@ This runbook applies to public production. Every action needs an incident or cha
 
 Emergency rotation skips normal notice but not evidence, staging where feasible, or post-change verification.
 
+### Merchant authenticator continuity
+
+The merchant authenticator key is independent of the audit signing key. Verify the source and destination profiles separately under the approved change. For the original private Neon database, follow the [read-only verification procedure](launch-remaining.md#original-neon-continuity-recheck). Never use the staging-specific tool on production.
+
+- Preserve the encrypted factor, account identifier, replay counter and remaining recovery hashes together. Compare the restored backup with the source before and after migration.
+- The service reads the current `DRAPIXAI_MERCHANT_MFA_KEY` and one `DRAPIXAI_MERCHANT_MFA_PREVIOUS_KEY`. Successful authentication with the previous key does **not** re-encrypt the factor. Keep that key available until an approved rotation or re-enrollment has removed every dependency on it. Do not rotate again while a second historical key is still needed.
+- A read-only check never submits a TOTP or consumes a recovery code. Test fresh sign-in and replay denial separately with an authorized disposable account. Leave existing accounts unchanged.
+- If an audit signature fails, preserve the original record and identify its writer from independent deployment evidence. Check approved historical key versions in place. Never exclude a record, overwrite its signature or use matching predecessor links as a substitute for authentication. Hold cutover until the security owner has resolved the discrepancy.
+
+## Suspected developer key exposure
+
+1. Identify the account, environment and affected key ID. Keep the key value out of tickets and logs. Revoke that key in the merchant dashboard using a fresh second factor. A zero spending limit stops new billable work but leaves other permissions intact.
+2. Verify the old key and its issued tokens no longer authorize access. Check pre-dispatch denials, released holds, confirmed deliveries, outstanding requests and actual billing entries separately. A request already dispatched may still settle. Preserve the audit trail and reconcile before adjusting any bill.
+3. Review the other keys on the account. Prepaid keys share a wallet and postpaid keys share an account ceiling. Block funding through the authorized operator process if the account itself is compromised.
+4. Remove the exposure before replacing the key. Set the smallest appropriate tax-inclusive limit. Prefer manual prepaid funding for a strict cash budget. Check external provider spending independently. A merchant budget does not cap infrastructure, mail or storage charges.
+
 ## Emergency try-on intake
 
 Pause only new generation while preserving health checks, authentication,

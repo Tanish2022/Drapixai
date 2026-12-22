@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import type { Request, Response } from 'express';
 import { createClient } from 'redis';
 import { createRateLimitMiddleware, closeRateLimitForTests, RATE_LIMIT_CONSUME_SCRIPT } from '../lib/rate-limit';
+import { authRateLimit } from '../lib/auth-rate-limit';
 
 // Called only by the guarded disposable-Redis suite. Clean up exact fixture keys
 // and the synthetic ACL user; never flush a database or change an existing user.
@@ -79,6 +80,7 @@ export const verifyRateLimitRedis = async (control: ReturnType<typeof createClie
     }));
     assert.equal(accepted, 5); assert.equal(statuses.filter(code => code === 429).length, 19);
     assert.equal(await control.get(actualKey), '24'); assert.ok(await control.pTTL(actualKey) > 0);
+    await verifyPrivateAuthLimits(control, fixtureKeys);
     console.log('PASS real Redis rate limits: 32 two-client claims; orphan repair without reset; non-sliding TTL; physical expiry; ACL failure negative control; 24 middleware requests admit 5 and reject 19');
   } finally {
     Date.now = realNow;
@@ -89,3 +91,53 @@ export const verifyRateLimitRedis = async (control: ReturnType<typeof createClie
     if (fixtureKeys.length) await control.del(fixtureKeys);
   }
 };
+
+async function verifyPrivateAuthLimits(control: ReturnType<typeof createClient>, keys: string[]) {
+  const previous = { ...process.env };
+  const key = crypto.randomBytes(32).toString('hex');
+  const makeId = () => crypto.randomBytes(16).toString('hex');
+  const first = makeId(), second = makeId();
+  const timestamp = Math.floor(Date.now() / 1000);
+  const proof = (id: string, at = timestamp, context = 'auth-client-v1:') => {
+    const tag = at + '.' + id;
+    return tag + '.' + crypto.createHmac('sha256', key).update(context + tag).digest('hex');
+  };
+  const check = (value?: string, path = '/login') => new Promise<number>((resolve, reject) => {
+    const req = { ip:'127.0.0.1', baseUrl:'/auth', path, headers: {
+      'x-drapixai-auth-client': value, 'x-forwarded-for': '192.0.2.' + crypto.randomInt(1, 254)
+    } } as unknown as Request;
+    const res = { setHeader() {}, status(code: number) { resolve(code); return this; }, json() {} };
+    authRateLimit(req, res as unknown as Response, err => err ? reject(err) : resolve(200));
+  });
+  const env = { DRAPIXAI_DASHBOARD_PROXY_TOKEN:key, DRAPIXAI_API_ENVIRONMENT:'sandbox', DRAPIXAI_PRIVATE_AUTH_CLIENTS:'1' };
+  const bucket = Math.floor(timestamp / 900);
+  for (const name of ['auth:gateway', 'auth:gateway:logout', 'auth:client:' + first,
+    'auth:client:' + second, 'auth:logout:' + first, '127.0.0.1:/auth:/auth']) {
+    const redisKey = 'drapixai:rate-limit:' + crypto.createHash('sha256').update(name).digest('hex') + ':' + bucket;
+    assert.equal(await control.exists(redisKey), 0, 'Requires a fresh disposable Redis');
+    keys.push(redisKey);
+  }
+  try {
+    Object.assign(process.env, env);
+    assert.equal(await check(proof(first, timestamp - 31)), 403);
+    assert.equal(await check(proof(first, timestamp + 31)), 403);
+    assert.equal(await check(proof(first).replace(first, second)), 403);
+    assert.equal(await check(proof(first, timestamp, 'cookie:')), 403);
+    for (let i = 0; i < 10; i++) assert.equal(await check(proof(first)), 200);
+    assert.equal(await check(proof(first)), 429);
+    assert.equal(await check(proof(second)), 200);
+    assert.equal(await check(proof(first), '/logout'), 200);
+    for (let i = 0; i < 88; i++) assert.equal(await check(proof(first)), 429);
+    assert.equal(await check(proof(second)), 429, 'Gateway ceiling includes rejected bursts');
+    for (let i = 0; i < 10; i++) assert.equal(await check(), 200);
+    assert.equal(await check(), 429, 'Forwarded IP cannot partition direct limits');
+    process.env.DRAPIXAI_API_ENVIRONMENT = 'live';
+    assert.equal(await check(proof(second)), 429, 'Live traffic must use the direct IP policy');
+    console.log('PASS private auth browser isolation, proof validity, logout, direct and aggregate caps');
+  } finally {
+    for (const name of Object.keys(env)) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+  }
+}

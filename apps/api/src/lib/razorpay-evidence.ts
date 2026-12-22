@@ -1,14 +1,15 @@
 import { trialLineFor } from './product-catalog';
+import { matchesTrialTerms, trialTerms, type TrialVersion } from './trial-terms';
 import type { BillingCheckoutAttempt, Prisma } from '@prisma/client';
 import {
-  fetchRazorpayPayment, fetchRazorpaySubscriptionInvoices,
+  fetchRazorpayPayment, fetchRazorpaySubscriptionInvoices, razorpayMode,
   type RazorpayInvoice, type RazorpaySubscription,
 } from './razorpay';
 
-export function matchesRazorpayAgreement(subscription: RazorpaySubscription, attempt: BillingCheckoutAttempt) {
+export function matchesRazorpayAgreement(subscription: RazorpaySubscription, attempt: BillingCheckoutAttempt, expectedSchedule = false) {
   return subscription.notes.drapixai_attempt === attempt.id
     && subscription.plan_id === attempt.providerPlanId && subscription.quantity === 1
-    && subscription.total_count === attempt.billingCycles && !subscription.has_scheduled_changes
+    && subscription.total_count === attempt.billingCycles && (expectedSchedule || !subscription.has_scheduled_changes)
     && subscription.start_at != null && subscription.start_at * 1000 === attempt.recurringStartAt?.getTime();
 }
 
@@ -18,7 +19,8 @@ export type RazorpayEvidence = { trial: PaidInvoice | null; renewal: PaidPeriod 
 
 // Read the consent recorded atomically with this checkout. A future catalog
 // edit must never reprice a payment, a delayed webhook or an old invoice.
-export async function recordedTrial(db: Pick<Prisma.TransactionClient, 'securityAuditLog'>, attempt: BillingCheckoutAttempt) {
+type RecordedTrial = { fee: number; days: number; upi: boolean; version?: TrialVersion };
+export async function recordedTrial(db: Pick<Prisma.TransactionClient, 'securityAuditLog'>, attempt: BillingCheckoutAttempt): Promise<RecordedTrial> {
   const entry = await db.securityAuditLog.findFirst({
     where: { action: 'billing.razorpay.trial_consent', targetType: 'billing_checkout', targetId: attempt.id,
       actorUserId: attempt.userId, outcome: 'success' },
@@ -26,7 +28,7 @@ export async function recordedTrial(db: Pick<Prisma.TransactionClient, 'security
   });
   const data = entry?.metadata;
   if (!data || typeof data !== 'object' || Array.isArray(data)
-    || data.currency !== attempt.currency || data.plan !== attempt.plan
+    || data.currency !== attempt.currency || data.plan !== attempt.plan || (data.quality ?? 'standard') !== attempt.quality
     || typeof data.trialAmountMinor !== 'number' || !Number.isSafeInteger(data.trialAmountMinor) || data.trialAmountMinor <= 0
     || typeof data.trialDays !== 'number' || !Number.isSafeInteger(data.trialDays) || data.trialDays <= 0
     || attempt.recurringStartAt?.getTime() !== attempt.expiresAt.getTime() + data.trialDays * 86400000) {
@@ -34,7 +36,17 @@ export async function recordedTrial(db: Pick<Prisma.TransactionClient, 'security
   }
   // Before payment options were recorded, all INR checkouts allowed UPI.
   const upi = data.currency === 'INR' && (data.upi === undefined || data.upi === true);
-  return { fee: data.trialAmountMinor, days: data.trialDays, upi };
+  const consent = { fee: data.trialAmountMinor, days: data.trialDays, upi };
+  if (data.trialVersion === undefined) {
+    if (data.mode !== undefined || data.trialQuota !== undefined || razorpayMode() === 'live') throw Error('RAZORPAY_TRIAL_CONSENT_MISMATCH');
+    return consent;
+  }
+  if ((data.trialVersion !== 'public-v1' && data.trialVersion !== 'legacy-v1')
+    || (data.currency !== 'INR' && data.currency !== 'USD') || data.mode !== razorpayMode()
+    || data.monthlyAmountMinor !== attempt.monthlyAmountMinor || data.totalCount !== attempt.billingCycles
+    || data.firstChargeAt !== attempt.recurringStartAt.toISOString() || typeof data.upi !== 'boolean'
+    || !matchesTrialTerms(data, trialTerms(data.currency, data.trialVersion))) throw Error('RAZORPAY_TRIAL_CONSENT_MISMATCH');
+  return { ...consent, version: data.trialVersion };
 }
 
 export async function getRazorpayEvidence(subscription: RazorpaySubscription, attempt: BillingCheckoutAttempt,

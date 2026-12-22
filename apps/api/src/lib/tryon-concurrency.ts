@@ -7,9 +7,12 @@ export const ADMISSION_KEYS = {
   guard: 'drapixai:tryon-concurrency:worker-idle-ack',
   work: 'drapixai:tryon-concurrency:dispatched',
   uncertain: 'drapixai:tryon-concurrency:uncertain',
+  terminal: 'drapixai:tryon-concurrency:terminal',
 };
 type Client = ReturnType<typeof createClient>;
 export type TryOnLease = {
+  reservationId?: string;
+  journalTerminal?: boolean;
   token: string; tenantKey: string; globalKey: string; guard: string;
   signal: AbortSignal; phase: 'reserved' | 'dispatched' | 'terminal' | 'uncertain' | 'expired';
 };
@@ -126,6 +129,11 @@ ${NOW}
 ${TTL}
 local dispatched=redis.call('HEXISTS', KEYS[4], ARGV[1])==1 or redis.call('ZSCORE', KEYS[1], ARGV[1])=='inf' or redis.call('ZSCORE', KEYS[2], ARGV[1])=='inf'
 if dispatched and ARGV[3]~='terminal' then redis.call('HSET', KEYS[5], ARGV[1], 'completion-unconfirmed'); return 0 end
+-- Preserve the proof atomically with release if SQL was unavailable or an
+-- operator verified the job after the original API process disappeared.
+if ARGV[4] and ARGV[4]~='' then
+  redis.call('ZADD',KEYS[6],'NX',now,ARGV[1]..':'..ARGV[4])
+end
 for i=1,2 do redis.call('ZREM', KEYS[i], ARGV[1]); refresh(KEYS[i]) end
 redis.call('HDEL', KEYS[4], ARGV[1]); redis.call('HDEL', KEYS[5], ARGV[1]); return 1`;
 
@@ -233,7 +241,7 @@ export const dispatchTryOnSlot = async (lease: TryOnLease) => {
   stopHeartbeat(lease); lease.phase = 'uncertain';
   const result = await redis.run(async client => {
     if (await currentGuard(client) !== lease.guard) return 0;
-    return client.eval(DISPATCH_SCRIPT, { keys: [lease.globalKey, lease.tenantKey, ADMISSION_KEYS.guard, ADMISSION_KEYS.work], arguments: [lease.token, lease.guard, JSON.stringify({ tenantKey: lease.tenantKey, dispatchedAt: new Date().toISOString() })] });
+    return client.eval(DISPATCH_SCRIPT, { keys: [lease.globalKey, lease.tenantKey, ADMISSION_KEYS.guard, ADMISSION_KEYS.work], arguments: [lease.token, lease.guard, JSON.stringify({ tenantKey: lease.tenantKey, reservationId: lease.reservationId, dispatchedAt: new Date().toISOString() })] });
   });
   if (result !== 1) throw new Error('TRYON_ADMISSION_LEASE_LOST');
   lease.phase = 'dispatched';
@@ -255,7 +263,8 @@ export const releaseTryOnSlot = async (lease: TryOnLease) => {
   try {
     const result = await redis.run(async client => {
       if (await currentGuard(client) !== lease.guard) return 0;
-      return client.eval(RELEASE_SCRIPT, { keys: [lease.globalKey, lease.tenantKey, ADMISSION_KEYS.guard, ADMISSION_KEYS.work, ADMISSION_KEYS.uncertain], arguments: [lease.token, lease.guard, lease.phase === 'terminal' ? 'terminal' : 'unknown'] });
+      return client.eval(RELEASE_SCRIPT, { keys: [lease.globalKey, lease.tenantKey, ADMISSION_KEYS.guard, ADMISSION_KEYS.work, ADMISSION_KEYS.uncertain, ADMISSION_KEYS.terminal], arguments: [lease.token, lease.guard, lease.phase === 'terminal' ? 'terminal' : 'unknown',
+        lease.phase === 'terminal' && lease.journalTerminal ? lease.reservationId ?? '' : ''] });
     });
     if (result !== 1) console.warn('TRYON_ADMISSION_RECONCILIATION_REQUIRED');
   } catch { console.error('TRYON_ADMISSION_RELEASE_UNCONFIRMED'); }
@@ -273,10 +282,23 @@ export const reconcileTerminalTryOn = async (client: Client, token: string, expe
   if (!/^[a-f0-9-]{36}$/.test(token) || !/^[A-Za-z0-9._:-]{8,128}$/.test(reference) || await redisRunId(client) !== expectedRunId) throw new Error('TRYON_RECONCILIATION_IDENTITY_INVALID');
   const raw = await client.hGet(ADMISSION_KEYS.work, token);
   if (!raw) return { released: false };
-  const value = JSON.parse(raw) as { tenantKey?: string };
+  const value = JSON.parse(raw) as { tenantKey?: string; reservationId?: string };
   if (!/^drapixai:tryon-concurrency:tenant:\d+$/.test(value.tenantKey || '')) throw new Error('TRYON_RECONCILIATION_RECORD_INVALID');
-  const result = await client.eval(RELEASE_SCRIPT, { keys: [ADMISSION_KEYS.global, value.tenantKey!, ADMISSION_KEYS.guard, ADMISSION_KEYS.work, ADMISSION_KEYS.uncertain], arguments: [token, `${admissionEpoch()}:${expectedRunId}`, 'terminal'] });
+  const result = await client.eval(RELEASE_SCRIPT, { keys: [ADMISSION_KEYS.global, value.tenantKey!, ADMISSION_KEYS.guard, ADMISSION_KEYS.work, ADMISSION_KEYS.uncertain, ADMISSION_KEYS.terminal], arguments: [token, `${admissionEpoch()}:${expectedRunId}`, 'terminal', value.reservationId ?? ''] });
   return { released: result === 1 };
+};
+// Internal reconciliation only. Call after fencing the transport in PostgreSQL.
+export const recoverySlots = {
+  proofs: () => redis.run(client => client.zRange(ADMISSION_KEYS.terminal, 0, 99)),
+  consume: (member: string) => redis.run(client => client.zRem(ADMISSION_KEYS.terminal, member)),
+  clear: (token: string, userId: number) => redis.run(async client => {
+    const guard = await currentGuard(client);
+    return await client.eval(RELEASE_SCRIPT, {
+      keys: [ADMISSION_KEYS.global, 'drapixai:tryon-concurrency:tenant:' + userId,
+        ADMISSION_KEYS.guard, ADMISSION_KEYS.work, ADMISSION_KEYS.uncertain],
+      arguments: [token, guard, 'terminal'],
+    }) === 1;
+  }),
 };
 export const stopTryOnHeartbeatForTests = (lease: TryOnLease) => {
   if (process.env.NODE_ENV !== 'test') throw new Error('TEST_ONLY_OPERATION'); stopHeartbeat(lease);

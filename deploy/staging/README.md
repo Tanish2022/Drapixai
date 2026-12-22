@@ -6,6 +6,32 @@ database, Redis database, bucket, secret record, queue, volume, and AI endpoint.
 
 Standard GPU staging uses the stock FASHN v1.5 upper-body profile. The first CPU startup keeps inference intake off.
 
+## Oracle staging placement
+
+### Isolated Oracle continuity check
+
+Before routing traffic, run `node dist/scripts/verify-staging-continuity.js --isolated-runtime` inside the candidate API environment using its existing managed sandbox profile. With a Node entrypoint pass only the script path and flag. The check imports no HTTP server or scheduled job. Keep the original staging flag unset. Set `DRAPIXAI_API_ENVIRONMENT=sandbox` and explicitly set `DRAPIXAI_RAZORPAY_BILLING_ENABLED`, `DRAPIXAI_STRIPE_BILLING_ENABLED` and `DRAPIXAI_TRYON_INTAKE_ENABLED` to `0`. Keep Stripe live mode off.
+
+Require exit 0, site `isolated`, a verified read-only target, zero unverified entries, zero link breaks and all enabled factors aligned and readable. Exit 1 means the check could not run. Exit 2 means continuity failed. Stop the cutover on either error, a shortened inventory or a target discrepancy. Never export the runtime profile or reset enrollments to clear a failure. The [original database procedure](../../docs/launch-remaining.md#original-neon-continuity-recheck) uses a separate profile and its result remains independent.
+
+### Private network and placement
+
+Follow the [private staging decision](../../docs/architecture.md#private-staging-decision). Run the web app, merchant API and API Redis in Oracle. Do not use the workstation API or a Windows relay for this cutover. Inference, cache and merchant garment photo storage are separate from this account test.
+
+Keep the website on the E2.1.Micro. Target the separate private Ubuntu A1.Flex VM (1 OCPU, 6 GB RAM) for the API and Redis. Build the API for `linux/arm64` from the web release's application source. Record both the Dockerfile checksum and image digest. Check native Prisma and OpenSSL on Arm before activation.
+
+Allow private HTTPS from the website VM alone and keep Redis internal. Verify host identity through Oracle before installing anything. Check outbound access to staging Neon. Leave photo writes closed until the private storage path has its own authorization and end-to-end tests. Do not move the workstation's storage certificate. Preserve the dashboard proxy pairing. Verify the existing merchant MFA key or an approved previous key before routing existing accounts to the new API. A fresh key can enroll a disposable test merchant but cannot open existing authenticator records. Confirm scheduled jobs have one owner. Keep payments and GPU intake off during the switch. Follow the [launch checklist](../../docs/launch-remaining.md#oracle-staging-cutover) for acceptance.
+
+### Authentication through a private tunnel
+
+For isolated Oracle staging, set `DRAPIXAI_PRIVATE_AUTH_CLIENTS=1` on the Next.js server and the API. The API also requires `DRAPIXAI_API_ENVIRONMENT=sandbox`. Keep the existing dashboard proxy token on the two servers only. Do not enable this mode on public ingress.
+
+The private SSH tunnel hides individual network addresses. The web server issues a signed, host-only, HttpOnly browser cookie for 30 minutes and sends a separate short-lived proof to the API. Neither value authorizes a session. Sign-in, signup and password recovery use a common browser budget of 10 requests per 15 minutes. Each account has a separate five-request limit per operation in the same window. Logout has independent capacity. Redis caps signed traffic at 100 requests per window, with a separate cap for logout. New cookies cannot reset an account or gateway limit. Direct traffic retains the IP limit.
+
+Verify with two browser contexts behind the same tunnel. The eleventh request in one context must return 429 with a retry delay while the other context can still sign in to a different account. Switching contexts must not reset the same account's limit. Use synthetic addresses and keep external mail, checkout and GPU intake off. Test signup and password recovery through the same-origin merchant routes. Distinguish a seeded code from a real inbox delivery in the report.
+
+Before opening public access, verify trusted client address attribution and source-level limits at the public edge. Ignore arbitrary browser forwarding headers. Test aggregate limits under representative traffic. A cookie can be discarded, so it cannot replace source-level protection on a public endpoint.
+
 ## Private CPU stage with managed PostgreSQL
 
 CPU, RAM, swap and process ceilings are defined on each service. Review
@@ -40,6 +66,72 @@ docker compose --env-file deploy/staging/.images.env \
 Expect only `redis`, `api`, and `web`. Confirm the merged configuration and
 approved artifact digests before starting anything. The local PostgreSQL
 procedure below applies to the standalone edge topology.
+
+### Optional Oracle CPU integration rehearsal
+
+Use this overlay only with the isolated Neon database and its pooled runtime
+role. It cannot clear the original staging incident. Keep the continuity,
+verified backup and single-scheduler requirements above in force. The ordinary
+CPU profile stays on AES256 with integrations off. The integration overlay
+replaces its original-database pin with an **isolated-only** bootstrap check
+before Prisma connects. It rejects an owner URL, the original database or
+role, and missing or mismatched TLS settings.
+
+From `deploy/staging`, prepare private copies of `.images.env.example` and
+[`neon-integration.env.example`](neon-integration.env.example) as
+`.images.env` and `private/integration.env`. Keep intake at zero. Set the
+approved staging bucket and the full `ap-south-1` staging KMS key ARN. Use
+the read-only rotating session mount described below, with access limited to
+that bucket and key. The overlay requires `aws:kms` and disables disk fallback.
+For an authorized rehearsal, verify the returned encryption mode and key ARN
+on a disposable synthetic object. Compose validation alone cannot prove KMS access.
+
+Use an isolated copy of the staging secret set in
+`private/isolated-integration-api.json` (owner-readable by the API UID, mode
+0400). Keep the isolated pooled URL, Redis, audit, MFA and shared dashboard
+and auth-sync secrets consistent with that site. Never use a production key.
+The API reads provider secrets from this file. Supply nonsecret API settings
+in `../env/api.staging.env` and web-only settings in `../env/web.staging.env`.
+Use separate staging credentials and an isolated Redis instance. Do not share
+the original site's scheduler, cache or secret mount.
+
+Keep the loopback bindings. Use approved HTTPS origins without trailing
+slashes for `INTEGRATION_WEB_ORIGIN` and `INTEGRATION_API_ORIGIN`. The example
+hosts are proposals. Match the web image's build-time public URLs to these
+origins. Restrict access to test users and the required provider callback
+paths at the TLS edge. Preserve webhook signature headers and raw bodies.
+
+| Opt-in | Staging configuration |
+| --- | --- |
+| `INTEGRATION_GOOGLE=1` | Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `NEXTAUTH_SECRET` and the matching `DRAPIXAI_AUTH_SYNC_TOKEN` on web. Register the web origin plus `/api/auth/callback/google`. Use a pre-linked test merchant. New accounts remain blocked. |
+| `INTEGRATION_SHOPIFY=1` | Set `INTEGRATION_SHOPIFY_STORE` to one development store's canonical `.myshopify.com` domain. Set `SHOPIFY_API_KEY` and use only `read_products,write_app_proxy`. Mount `SHOPIFY_API_SECRET`, `DRAPIXAI_SHOPIFY_STATE_SECRET` and `DRAPIXAI_SHOPIFY_TOKEN_ENCRYPTION_KEY`. Match the app, callback, proxy and webhook URLs in the [development template](../../apps/shopify/shopify.app.development.toml.example). Auto-preparation stays off. |
+| `INTEGRATION_STRIPE=1` | Set USD test prices `DRAPIXAI_STRIPE_PRICE_STARTER` and `DRAPIXAI_STRIPE_PRICE_GROWTH`. Mount `DRAPIXAI_STRIPE_SECRET_KEY` (test) and `DRAPIXAI_STRIPE_WEBHOOK_SECRET` for the test endpoint `/billing/webhooks/stripe` on the API origin. |
+| `INTEGRATION_RAZORPAY=1` | Set `DRAPIXAI_RAZORPAY_ACCOUNT_ID`, test-only `DRAPIXAI_RAZORPAY_KEY_ID`, `DRAPIXAI_RAZORPAY_TOTAL_COUNT` (1–119) and monthly test plans such as `DRAPIXAI_RAZORPAY_PLAN_STARTER_INR` and `DRAPIXAI_RAZORPAY_PLAN_GROWTH_USD`. Mount distinct `DRAPIXAI_RAZORPAY_KEY_SECRET` and `DRAPIXAI_RAZORPAY_WEBHOOK_SECRET` for `/billing/webhooks/razorpay`. |
+
+Validate the merged configuration without printing secrets or starting services.
+
+```bash
+docker compose --env-file .images.env --env-file private/integration.env \
+  -f docker-compose.edge.yml -f docker-compose.neon-cpu.yml \
+  -f docker-compose.neon-integration.yml config --quiet
+```
+
+For a verified sandbox store, set `INTEGRATION_TRIAL_VERSION=public-v1` to
+rehearse Razorpay's ₹10 or $1 trial. New consent records bind the version,
+fee, ten days, 50 Standard deliveries, quota pause, 48-hour renewal reminder
+and monthly agreement. The first charge is scheduled ten days after the
+15-minute checkout deadline. A confirmed payment can grant access earlier.
+Quota exhaustion pauses service without an early debit. SMTP and the reminder
+worker stay disabled here. Exercise reminder timing with disposable fixtures.
+The default `legacy-v1` retains ₹1 and 120 deliveries. Changing the selection
+affects new offers only and cannot upgrade an existing checkout or invoice.
+
+The overlay locks sandbox mode, Stripe live mode off, public enrollment and
+registration off, and shopper intake off. `DRAPIXAI_PUBLIC_ENROLLMENT_ENABLED`
+is a separate live deployment switch. Only set it to `1` after all 22 gates
+are approved for the exact clean release commit. It does not verify or write
+release evidence. Live Razorpay also requires a matching live key and explicit
+`DRAPIXAI_TRIAL_VERSION=public-v1`. The dashboard rehearsal is test-only.
 
 ### Workstation first-start settings
 

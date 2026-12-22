@@ -195,7 +195,7 @@ export default function DocsPage() {
             <p className="mt-2 text-sm leading-6 text-[#d3ddd5]">For this private test, use a consenting adult’s photo. Collect the adult declaration and permission before sending it. Save one request ID for each try-on. If the connection drops, retry the same request with that ID so the API can recognize it.</p>
             <p className="mt-1 text-sm text-[#9fac9f]">Confirm delivery within five minutes. If the confirmation fails, retry just that step. Keep headers and photos private and delete test copies after review.</p>
           </div>
-          <pre tabIndex={0} role="region" aria-labelledby="api-example" className="overflow-x-auto p-5 text-sm leading-7 text-[#d3ddd5] focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white"><code>{curlSnippet}</code></pre>
+          <pre tabIndex={0} role="region" aria-labelledby="api-example" className="overflow-x-auto p-5 text-sm leading-7 text-[#d3ddd5] focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white"><code className="block w-max min-w-full bg-[#101712] text-[#d3ddd5]">{curlSnippet}</code></pre>
         </div>
         <div className="flex flex-col justify-between border-t border-black/10 pt-7">
           <div>

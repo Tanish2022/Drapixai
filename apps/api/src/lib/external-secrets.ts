@@ -2,6 +2,14 @@ import fs from 'fs';
 import { stagingMailDisabled } from './email-delivery-policy';
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 
+const STRIPE_SECRETS = ['DRAPIXAI_STRIPE_SECRET_KEY', 'DRAPIXAI_STRIPE_WEBHOOK_SECRET'];
+const RAZORPAY_SECRETS = [
+  'DRAPIXAI_RAZORPAY_KEY_ID',
+  'DRAPIXAI_RAZORPAY_KEY_SECRET',
+  'DRAPIXAI_RAZORPAY_WEBHOOK_SECRET',
+  'DRAPIXAI_RAZORPAY_ACCOUNT_ID',
+];
+
 const MANAGED_SECRET_NAMES = new Set([
   'DATABASE_URL',
   'REDIS_URL',
@@ -19,10 +27,8 @@ const MANAGED_SECRET_NAMES = new Set([
   'DRAPIXAI_WEBHOOK_ENCRYPTION_KEY',
   'DRAPIXAI_WEBHOOK_PREVIOUS_ENCRYPTION_KEYS',
   'DRAPIXAI_METRICS_TOKEN',
-  'DRAPIXAI_STRIPE_SECRET_KEY',
-  'DRAPIXAI_STRIPE_WEBHOOK_SECRET',
-  'DRAPIXAI_RAZORPAY_KEY_SECRET',
-  'DRAPIXAI_RAZORPAY_WEBHOOK_SECRET',
+  ...STRIPE_SECRETS,
+  ...RAZORPAY_SECRETS,
   'AWS_ACCESS_KEY_ID',
   'AWS_SECRET_ACCESS_KEY',
   'SMTP_USER',
@@ -72,17 +78,15 @@ const applySecrets = (values: Record<string, unknown>) => {
       ...REQUIRED_PRODUCTION_MANAGED_SECRET_NAMES,
       ...(stagingMailDisabled() ? [] : ['SMTP_PASS']),
       ...(process.env.DRAPIXAI_ADMIN_BOOTSTRAP_ENABLED === '1' ? ['DRAPIXAI_ADMIN_PASSWORD'] : []),
-      ...(process.env.DRAPIXAI_STRIPE_BILLING_ENABLED === '1' || process.env.DRAPIXAI_API_ENVIRONMENT === 'live'
-        ? ['DRAPIXAI_STRIPE_SECRET_KEY', 'DRAPIXAI_STRIPE_WEBHOOK_SECRET'] : []),
-      ...(process.env.DRAPIXAI_RAZORPAY_BILLING_ENABLED === '1'
-        ? ['DRAPIXAI_RAZORPAY_KEY_SECRET', 'DRAPIXAI_RAZORPAY_WEBHOOK_SECRET'] : []),
+      ...(process.env.DRAPIXAI_STRIPE_BILLING_ENABLED === '1' ? STRIPE_SECRETS : []),
+      ...(process.env.DRAPIXAI_RAZORPAY_BILLING_ENABLED === '1' ? RAZORPAY_SECRETS : []),
       ...(process.env.DRAPIXAI_EMAIL_EVENTS_ENABLED === '1'
         ? ['DRAPIXAI_RESEND_WEBHOOK_SECRET', 'DRAPIXAI_EMAIL_RECIPIENT_HASH_SECRET'] : []),
       ...(process.env.DRAPIXAI_SHOPIFY_ENABLED === '1'
         ? ['SHOPIFY_API_SECRET', 'DRAPIXAI_SHOPIFY_STATE_SECRET', 'DRAPIXAI_SHOPIFY_TOKEN_ENCRYPTION_KEY']
         : []),
     ];
-    const missing = required.filter((name) => typeof values[name] !== 'string' || String(values[name]).length === 0);
+    const missing = required.filter((name) => typeof values[name] !== 'string' || !String(values[name]).trim());
     if (missing.length > 0) {
       throw new Error(`MANAGED_SECRET_SET_INCOMPLETE:${missing.sort().join(',')}`);
     }

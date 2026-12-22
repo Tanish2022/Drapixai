@@ -10,6 +10,7 @@ import { LoadFailure } from '@/app/components/FeedbackMessage';
 import { requestJson, userError, WebsiteError } from '@/app/lib/user-feedback';
 import { RazorpayCheckout, RazorpayManagement } from './RazorpayBilling';
 import MeteredApiBilling from './MeteredApiBilling';
+import SubscriptionCredits from './SubscriptionCredits';
 
 type UsageData = {
   planType: string;
@@ -168,11 +169,11 @@ export default function SubscriptionPage() {
             <p className={`text-xs font-bold uppercase ${themePreference === 'light' ? 'text-rose-700' : 'text-rose-200'}`}>Usage limit reached</p>
             <h2 className={`mt-2 text-2xl font-bold ${themePreference === 'light' ? 'text-rose-950' : 'text-white'}`}>This plan has no try-ons remaining for the current period.</h2>
             <p className={`mt-3 max-w-3xl text-sm leading-7 ${themePreference === 'light' ? 'text-rose-900/80' : 'text-rose-100/80'}`}>
-              Internal previews, storefront rollout, and production traffic should pause here. Move to a higher-volume plan or contact sales if your team needs immediate headroom before renewal.
+              Try-ons pause when your balance runs out. If available, buy a top-up below or wait for renewal. Scheduled plan changes start with your next paid cycle.
             </p>
             <div className="mt-5 flex flex-wrap gap-3">
               <Link href="/pricing" className={`inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium ${themePreference === 'light' ? 'bg-rose-600 text-white hover:bg-rose-700' : 'bg-rose-500 text-white hover:bg-rose-400'} transition-colors`}>
-                Upgrade plan
+                Compare plans
               </Link>
               <a href="mailto:support@drapixai.com?subject=DrapixAI%20Quota%20Upgrade" className={`inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-medium ${themePreference === 'light' ? 'border-rose-200 text-rose-800 hover:bg-rose-100' : 'border-rose-300/30 text-rose-100 hover:bg-white/[0.05]'} transition-colors`}>
                 Contact sales
@@ -183,7 +184,7 @@ export default function SubscriptionPage() {
           <div className={`mb-8 rounded-[28px] border p-6 ${themePreference === 'light' ? 'border-amber-200 bg-amber-50/90' : 'border-amber-400/30 bg-amber-500/10'}`}>
             <p className={`text-xs font-bold uppercase ${themePreference === 'light' ? 'text-amber-700' : 'text-amber-200'}`}>Quota running low</p>
             <p className={`mt-2 text-sm leading-7 ${themePreference === 'light' ? 'text-amber-900/80' : 'text-amber-100/80'}`}>
-              You only have {usage.quotaRemaining} try-ons left this period. If you expect more previews or live traffic before renewal, upgrade early so rollout does not stall.
+              You have {usage.quotaRemaining} try-ons left. Review your balance and any available top-ups below before your next renewal.
             </p>
           </div>
         ) : null}
@@ -322,7 +323,10 @@ export default function SubscriptionPage() {
               Use Manage billing to change plan, update payment details, review invoices, or cancel renewal without creating a duplicate subscription.
             </p>
           ) : usage.subscriptionProvider === 'razorpay' ? (
-            <RazorpayManagement renewalStopped={renewalStopped} />
+            <>
+              <RazorpayManagement renewalStopped={renewalStopped} />
+              {['starter','growth'].includes(usage.planType) && <SubscriptionCredits />}
+            </>
           ) : !usage.subscriptionProvider && usage.planType === 'none' ? <RazorpayCheckout /> : (
             <p className={`mt-5 text-sm ${mutedTextClass}`}>For changes to this plan, <a className="underline" href="mailto:support@drapixai.com">contact billing support</a>.</p>
           )}

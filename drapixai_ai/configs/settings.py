@@ -60,6 +60,8 @@ def _apply_gpu_preset() -> None:
         return
     for k, v in preset_values.items():
         os.environ.setdefault(k, v)
+    if key == "rtx-pro-6000-blackwell" and ":hd" in os.getenv("DRAPIXAI_FASHN_RELEASE_CELLS", ""):
+        os.environ["DRAPIXAI_INPUT_MAX_SIDE"] = str(max(1296, int(os.environ["DRAPIXAI_INPUT_MAX_SIDE"])))
 
 
 _apply_gpu_preset()
@@ -132,6 +134,9 @@ class Settings:
     upper_body_reject_edge_ratio: bool = os.getenv("DRAPIXAI_UPPER_BODY_REJECT_EDGE_RATIO", "0") == "1"
     enable_lower_body: bool = os.getenv("DRAPIXAI_ENABLE_LOWER_BODY", "0") == "1"
     lower_body_engine: str = os.getenv("DRAPIXAI_LOWER_BODY_ENGINE", "fashn_vton")
+    fashn_package_mode: str = os.getenv("DRAPIXAI_FASHN_PACKAGE_MODE", "stock")
+    fashn_package_sha256: str = os.getenv("DRAPIXAI_FASHN_PACKAGE_SHA256", "")
+    fashn_release_cells: str = os.getenv("DRAPIXAI_FASHN_RELEASE_CELLS", "")
     fashn_weights_dir: str = os.getenv(
         "DRAPIXAI_FASHN_WEIGHTS_DIR", "models/fashn-vton-1.5"
     )

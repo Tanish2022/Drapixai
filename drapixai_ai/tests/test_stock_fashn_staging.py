@@ -71,7 +71,7 @@ class StockStagingTests(unittest.TestCase):
             self.assertFalse(ai_server._model_ready())
 
     def test_lower_worker_must_identify_the_verified_model(self):
-        config = replace(self.config, enable_lower_body=True)
+        config = replace(self.config, enable_lower_body=True, fashn_release_cells="tops:standard,bottoms:standard")
         def worker(role, queue):
             return SimpleNamespace(name=artifacts.worker_name_prefix(role, config) + "worker",
                                    get_state=lambda: "idle", queue_names=lambda: [queue])

@@ -1,7 +1,7 @@
 import type { ApiKey, Prisma } from '@prisma/client';
 import { getApiEnvironment } from './api-key-auth';
 import { postpaidCeiling } from './launch-pricing';
-import { meteredPeriod, meteredRate } from './metered-api';
+import { meteredPeriod } from './metered-api';
 
 type Tx = Prisma.TransactionClient;
 export const validLimit = (value: unknown): value is number =>
@@ -60,41 +60,51 @@ export async function keyBudgets(tx: Tx, userId: number, at: Date) {
   });
 }
 
-export async function postpaidBlocked(tx: Tx, userId: number, at: Date) {
+// At dispatch the existing hold already counts against every applicable cap.
+type CheckPhase = 'admission' | 'dispatch';
+const additionalCost = (phase: CheckPhase, rate: number) => phase === 'dispatch' ? 0 : rate;
+
+export async function postpaidBlocked(tx: Tx, userId: number, at: Date, phase: CheckPhase = 'admission') {
   const account = await tx.developerAccount.findUnique({ where: { userId } });
   if (account?.closedAt || account?.fundingBlockedAt) return 'FUNDING_SUSPENDED';
   if (!account?.mandateValidUntil || account.mandateValidUntil <= at) return 'AUTOPAY_REQUIRED';
   // Include ended periods even before the scheduler has stamped issuedAt.
-  if (await tx.apiUsageBill.findFirst({ where: { userId, periodEnd: { lte: at }, paidAt: null } })) return 'PRIOR_BILL_UNPAID';
+  if (await tx.apiUsageBill.findFirst({ where: { userId, OR: [{periodEnd:{lte:at}}, {issuedAt:{not:null}}], paidAt: null } })) return 'PRIOR_BILL_UNPAID';
   const { spent, held } = await spend(tx, userId, undefined, at);
-  let ceiling = account.approvedLimitMinor;
-  const approved = process.env.DRAPIXAI_POSTPAID_CEILINGS_INR_MINOR;
-  if (approved) {
-    const cycles = await tx.apiUsageBill.count({ where: { userId, periodEnd: { lte: at }, paidAt: { not:null }, issuedAt:{not:null}, refundedMinor:0 } });
-    // The operator-approved risk ceiling still wins over a higher earned tier.
-    ceiling = Math.min(ceiling,postpaidCeiling(cycles,approved.split(',').map(Number)));
-  }
-  if (spent + held + meteredRate > ceiling) return 'ACCOUNT_CREDIT_LIMIT';
+  const approved = process.env['DRAPIXAI_POSTPAID_CEILINGS_' + account.currency + '_MINOR'];
+  if (!approved || !/^([1-9]\d{0,9},){3}[1-9]\d{0,9}$/.test(approved)) return 'ACCOUNT_CREDIT_LIMIT';
+  const cycles = await tx.apiUsageBill.count({ where: {
+    userId, currency:account.currency, amountMinor:{gt:0}, periodEnd:{lte:at},
+    paidAt:{lte:at}, issuedAt:{lte:at}, refundedMinor:0,
+  } });
+  // The operator-approved risk ceiling still wins over a higher earned tier.
+  let ceiling: number;
+  try {
+    ceiling = Math.min(account.approvedLimitMinor,postpaidCeiling(cycles,approved.split(',').map(Number)));
+  } catch { return 'ACCOUNT_CREDIT_LIMIT'; }
+  if (!validLimit(ceiling) || spent + held + additionalCost(phase,account.unitMinor) > ceiling) return 'ACCOUNT_CREDIT_LIMIT';
   return null;
 }
 
 // Caller holds the same transaction-scoped account lock as settlement and release.
-// The sandbox catalog's INR rate is the total price. Never add tax outside a cap.
-export async function developerBlock(tx: Tx, key: ApiKey, hasMfa: boolean, at: Date) {
+// The agreed tax-inclusive rate is the total price. Never add tax outside a cap.
+export async function developerBlock(tx: Tx, key: ApiKey, hasMfa: boolean, at: Date, phase: CheckPhase = 'admission') {
   const { userId, fundingMode } = key;
   if (!fundingMode) {
     if (await tx.developerAccount.findUnique({ where: { userId } })) return 'KEY_FUNDING_REQUIRED';
     // Historical test subscriptions are never a path around production controls.
     return getApiEnvironment() === 'live' || process.env.NODE_ENV !== 'test' ? 'KEY_FUNDING_REQUIRED' : null;
   }
+  if (fundingMode !== 'prepaid' && fundingMode !== 'postpaid') return 'KEY_FUNDING_REQUIRED';
   if (!hasMfa) return 'MFA_REQUIRED';
   if (key.serviceQuality !== 'standard') return 'QUALITY_UNAVAILABLE';
+  const account = await tx.developerAccount.findUnique({ where:{userId} });
+  if (!account || account.closedAt || account.fundingBlockedAt) return 'FUNDING_SUSPENDED';
+  const cost = additionalCost(phase,account.unitMinor);
   const { spent, held } = await spend(tx, userId, key.id, at);
-  if (spent + held + meteredRate > (key.monthlyLimitMinor ?? 0)) return 'KEY_BUDGET_EXCEEDED';
+  if (!validLimit(key.monthlyLimitMinor) || spent + held + cost > key.monthlyLimitMinor) return 'KEY_BUDGET_EXCEEDED';
   if (fundingMode === 'prepaid') {
-    const account = await tx.developerAccount.findUnique({ where:{userId} });
-    if (account?.closedAt || account?.fundingBlockedAt) return 'FUNDING_SUSPENDED';
-    return (await wallet(tx, userId)).available >= meteredRate ? null : 'WALLET_INSUFFICIENT';
+    return (await wallet(tx, userId)).available >= cost ? null : 'WALLET_INSUFFICIENT';
   }
-  return postpaidBlocked(tx, userId, at);
+  return postpaidBlocked(tx, userId, at, phase);
 }

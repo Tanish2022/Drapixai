@@ -100,6 +100,37 @@ require_file "$api_env"
 require_file "$web_env"
 require_file "$ai_env"
 
+# Only validate non-secret switches and prices here. The API verifies the
+# enabled providers' credentials after loading its managed secret bundle.
+if [[ "$(require_value "$api_env" DRAPIXAI_API_ENVIRONMENT)" != live ]]; then
+  echo "Production API environment must be live" >&2
+  exit 1
+fi
+stripe="$(read_env_value "$api_env" DRAPIXAI_STRIPE_BILLING_ENABLED || echo 0)"
+razorpay="$(read_env_value "$api_env" DRAPIXAI_RAZORPAY_BILLING_ENABLED || echo 0)"
+if [[ ! "$stripe" =~ ^[01]$ || ! "$razorpay" =~ ^[01]$ ]]; then
+  echo "Billing provider flags must be 0 or 1" >&2
+  exit 1
+fi
+if [[ "$stripe" == 0 && "$razorpay" == 0 ]]; then
+  echo "Live API requires at least one billing provider" >&2
+  exit 1
+fi
+if [[ "$stripe" == 1 ]]; then
+  starter="$(require_value "$api_env" DRAPIXAI_STRIPE_PRICE_STARTER)"
+  growth="$(require_value "$api_env" DRAPIXAI_STRIPE_PRICE_GROWTH)"
+  if [[ "$(require_value "$api_env" DRAPIXAI_STRIPE_LIVE_MODE)" != 1 ||
+        "$(require_value "$api_env" DRAPIXAI_STRIPE_CURRENCY)" != usd ||
+        ! "$starter" =~ ^price_[A-Za-z0-9]+$ || ! "$growth" =~ ^price_[A-Za-z0-9]+$ || "$starter" == "$growth" ]]; then
+    echo "Enabled Stripe requires live mode, usd and distinct price IDs" >&2
+    exit 1
+  fi
+fi
+if [[ ! "$(require_value "$api_env" DRAPIXAI_TRYON_INTAKE_ENABLED)" =~ ^[01]$ ]]; then
+  echo "DRAPIXAI_TRYON_INTAKE_ENABLED must be 0 or 1" >&2
+  exit 1
+fi
+
 require_match DRAPIXAI_AUTH_SYNC_TOKEN "$api_env" "$web_env" api web
 require_match DRAPIXAI_DASHBOARD_PROXY_TOKEN "$api_env" "$web_env" api web
 require_match DRAPIXAI_AI_SERVICE_TOKEN "$api_env" "$ai_env" api ai

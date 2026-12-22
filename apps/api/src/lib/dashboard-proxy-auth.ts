@@ -6,6 +6,11 @@ const getDashboardProxyToken = () => (process.env.DRAPIXAI_DASHBOARD_PROXY_TOKEN
 
 export const isDashboardProxyTokenConfigured = () => getDashboardProxyToken().length > 0;
 
+export const hasDashboardProxyToken = (req: Request) => {
+  const expected = getDashboardProxyToken();
+  return expected.length > 0 && req.headers[DASHBOARD_PROXY_TOKEN_HEADER]?.toString().trim() === expected;
+};
+
 export const requireDashboardProxy = (req: Request, res: Response, next: NextFunction) => {
   const expectedToken = getDashboardProxyToken();
 
@@ -16,8 +21,7 @@ export const requireDashboardProxy = (req: Request, res: Response, next: NextFun
     return next();
   }
 
-  const providedToken = String(req.headers[DASHBOARD_PROXY_TOKEN_HEADER] || '').trim();
-  if (providedToken !== expectedToken) {
+  if (!hasDashboardProxyToken(req)) {
     return res.status(403).json({ error: 'DASHBOARD_PROXY_REQUIRED' });
   }
 

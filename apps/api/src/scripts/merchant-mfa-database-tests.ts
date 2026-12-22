@@ -1,10 +1,11 @@
 import { countFixtureAccounts } from '../lib/release-accounts';
+import { merchantFactorReadable } from '../lib/merchant-mfa';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { requireDisposableDatabase } from '../lib/disposable-database';
-import { CURRENT_TERMS } from '../lib/account-terms';
+import { CURRENT_TERMS, recordAccountTermsAcceptance } from '../lib/account-terms';
 import { issueApiKeyForUser, issuePublicApiToken, resolveActiveApiKey, resolvePublicApiToken } from '../lib/api-key-auth';
 
 function totp(seed: string, offset = 0) {
@@ -21,6 +22,7 @@ async function main() {
   assert.equal(process.env.NODE_ENV, 'test');
   assert.equal(process.env.SMTP_HOST || '', '');
   assert.equal(new URL(process.env.REDIS_URL!).hostname, '127.0.0.1');
+  process.env.DRAPIXAI_PUBLIC_REGISTRATION_ENABLED = '1';
   process.env.DRAPIXAI_MERCHANT_MFA_KEY = crypto.randomBytes(32).toString('hex');
   process.env.DRAPIXAI_AUTH_SYNC_TOKEN = crypto.randomBytes(32).toString('hex');
   process.env.DRAPIXAI_STOREFRONT_TOKEN_SECRET = crypto.randomBytes(32).toString('hex');
@@ -30,6 +32,7 @@ async function main() {
   app.use('/auth', (await import('../routes/auth')).default);
   app.use('/account', (await import('../routes/account')).default);
   app.use('/analytics', (await import('../routes/analytics')).default);
+  app.get('/shopify/status', ...(await import('../routes/shopify')).disabledShopifyStatus);
   const server = app.listen(0, '127.0.0.1');
   try {
     await new Promise<void>((resolve, reject) => server.once('listening', resolve).once('error', reject));
@@ -110,7 +113,36 @@ async function main() {
     await checkWorkspace([{garmentId:'photo-1',productId:'shirt-1',reviewed:false}]);
     console.log('PASS Concurrent profile and summary refresh ignore foreign IDs and exclude other stores, rejected, warned and unreviewed results');
     const machine = await issueApiKeyForUser(prisma, owner.id, { kind: 'manual' });
+    assert.equal((await call('/shopify/status', machine)).status, 403);
+    assert.equal((await fetch(origin + '/shopify/status', { headers: { authorization: 'Bearer ' + session } })).status, 403);
+    assert.deepEqual(await (await call('/shopify/status', session)).json(), { enabled: false, installation: null });
+    assert.equal((await call('/shopify/sync', session, {})).status, 404);
+    const domain = 'setup.example.invalid';
+    assert.equal((await call('/account/store', session, { domain, syncSource: 'manual' })).status, 200);
+    const pending = await prisma.user.findUniqueOrThrow({ where: { id: owner.id } });
+    assert.equal(pending.storeDomain, domain);
+    assert.ok(pending.storeVerificationToken);
+    assert.equal(pending.verifiedStoreDomain, null);
+    console.log('PASS Disabled Shopify status requires proxy and dashboard. Store save does not verify ownership');
     const setupPath = '/account/security/authenticator/';
+    // Both workspaces use the same proxy and source IP. A second key and
+    // caller-supplied IDs must not create new budgets for the noisy account.
+    await prisma.$transaction(tx => recordAccountTermsAcceptance(tx, other.id, registration.termsAcceptance, 'authenticated_account'));
+    const noisy = await issueApiKeyForUser(prisma, other.id);
+    const second = await issueApiKeyForUser(prisma, other.id, {deactivateExisting:false});
+    const storeAttempt = (key: string) => call('/account/store?tenant=' + crypto.randomUUID(), key,
+      {syncSource:'invalid',userId:owner.id});
+    for (let i = 0; i < 20; i++) {
+      assert.equal((await storeAttempt(i % 2 ? noisy : second)).status, 400);
+    }
+    const throttled = await storeAttempt(second);
+    assert.equal(throttled.status, 429);
+    assert.ok(Number(throttled.headers.get('retry-after')) > 0);
+    assert.equal((await call('/account/security',noisy)).status,200);
+    assert.equal((await call(setupPath+'unknown', noisy, {})).status,404);
+    assert.equal((await storeAttempt(session)).status,400);
+    assert.equal((await fetch(origin+'/account/security',{headers:{authorization:'Bearer '+session}})).status,403);
+    console.log('PASS Store limit spans credential rotation without blocking security, reads or a second merchant through the same proxy');
     assert.equal((await call(setupPath + 'setup', machine, {password})).ok, false);
     assert.equal((await call(setupPath + 'setup', session, {password:'incorrect'})).status, 403);
     const start = await call(setupPath + 'setup', session, {password});
@@ -142,12 +174,30 @@ async function main() {
     assert.equal(googleLogin.status, 403);
     // Enroll in the current window, then wait for a fresh authenticator code.
     // A previous-window code can expire while the API verifies the password.
+    // A new deployment must still authenticate an existing enrollment. Rotate
+    // only these disposable fixture keys and leave the stored factor untouched.
+    const enrollmentKey = process.env.DRAPIXAI_MERCHANT_MFA_KEY;
+    delete process.env.DRAPIXAI_MERCHANT_MFA_PREVIOUS_KEY;
+    process.env.DRAPIXAI_MERCHANT_MFA_KEY = crypto.randomBytes(32).toString('hex');
+    assert.equal(merchantFactorReadable(owner.id, stored.secretCipher), false);
+    process.env.DRAPIXAI_MERCHANT_MFA_PREVIOUS_KEY = enrollmentKey;
+    assert.equal(merchantFactorReadable(owner.id, stored.secretCipher), true);
+    const untouched = await prisma.merchantAuthenticator.findUniqueOrThrow({where:{userId:owner.id}});
+    assert.ok(untouched.lastCounter === stored.lastCounter && untouched.secretCipher === stored.secretCipher &&
+      untouched.recoveryHash === stored.recoveryHash);
     const freshAt = (Number(stored.lastCounter)+1)*30000;
     if (freshAt > Date.now()) await new Promise(resolve => setTimeout(resolve, freshAt-Date.now()+100));
     const valid = totp(setup.secret);
     const accepted = await login(valid);
     assert.equal(accepted.status, 200);
+    console.log('PASS Read-only preflight preserves the enrollment and the previous key supports fresh sign-in after rotation');
     const dashboard = (await accepted.json() as {apiKey:string}).apiKey;
+    const profile = await (await call('/account/profile', dashboard)).json() as any;
+    assert.equal(profile.domain, domain);
+    assert.equal(profile.storeVerified, false);
+    assert.equal(profile.storeVerificationToken, pending.storeVerificationToken);
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: other.id } })).storeDomain, null);
+    console.log('PASS Fresh MFA sign-in retains the pending domain and challenge only for its owner');
     assert.equal((await login(valid)).status, 401);
     const settings = await call('/account/security', dashboard);
     assert.deepEqual(Object.keys(await settings.json() as object).sort(), ['available','enabled','manualKey','operator']);
@@ -175,9 +225,19 @@ async function main() {
     const funded = (action: string, index: number, body: object) => call('/analytics/developer-keys/'+action,
       dashboard, { publicKey, mfaCode: setup.recoveryCodes[index], ...body });
     const terms = { fundingMode: 'prepaid', quality: 'standard', monthlyLimitMinor: 1600 };
+    await prisma.apiKey.createMany({data:Array.from({length:9},()=>({
+      userId:owner.id,kind:'manual',domainWhitelist:'server.invalid',keyHash:crypto.randomBytes(32).toString('hex'),
+      fundingMode:'prepaid',serviceQuality:'standard',monthlyLimitMinor:1600
+    }))});
     assert.equal((await funded('create', 3, { ...terms, quality:'hd' })).status, 400);
+    assert.equal((await funded('create', 3, {...terms,mfaCode:''})).status,403);
     const created = await funded('create', 3, terms);
     assert.equal(created.status, 200);
+    const eleventh=await funded('create',3,{...terms,mfaCode:totp(setup.secret,1)});
+    assert.equal(eleventh.status,409);
+    assert.equal((await eleventh.json() as {error:string}).error,'KEY_LIMIT');
+    assert.equal(await prisma.apiKey.count({where:{userId:owner.id,kind:'manual',isActive:true}}),10);
+    console.log('PASS MFA guards key ten and active key eleven is rejected');
     const info = await created.json() as {id:number;encryptedKey:string};
     assert.ok(info.encryptedKey && !('apiKey' in info));
     const snapshot = await call('/analytics/developer-keys',dashboard);
@@ -185,6 +245,7 @@ async function main() {
     const {keys} = await snapshot.json() as {keys: Array<{id:number;spentMinor:number;heldMinor:number;remainingMinor:number}>};
     const budget = keys.find(k => k.id === info.id);
     assert.deepEqual([budget?.spentMinor,budget?.heldMinor,budget?.remainingMinor],[0,0,1600]);
+    assert.equal((await funded('limit', 4, {keyId:info.id,...terms,fundingMode:'postpaid'})).status,409);
     assert.equal((await funded('limit', 4, { keyId: info.id, monthlyLimitMinor: 0 })).status, 200);
     assert.equal((await prisma.apiKey.findUniqueOrThrow({ where: { id: info.id } })).monthlyLimitMinor, 0);
     assert.equal((await funded('revoke', 5, { keyId: info.id })).status, 200);

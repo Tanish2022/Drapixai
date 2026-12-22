@@ -10,7 +10,11 @@ import {spawn} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {setTimeout as delay} from 'node:timers/promises';
 const root=process.cwd(), web=path.join(root,'apps/web'), id=crypto.randomBytes(6).toString('hex');
-const out=path.join(root,'runtime/launch-evidence',`website-experience-${id}`);fs.mkdirSync(out,{recursive:true});
+const out = process.env.DRAPIXAI_ISOLATED_WEB_TEST === '1'
+  ? fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'drapixai-web-'))
+  : path.join(root,'runtime/launch-evidence',`website-experience-${id}`);
+fs.mkdirSync(out,{recursive:true});
+console.log('Browser report directory',out);
 const require=createRequire(import.meta.url);
 const playwrightModule=process.env.DRAPIXAI_PLAYWRIGHT_MODULE||'playwright';const {chromium}=require(playwrightModule);
 const axe=fs.readFileSync(process.env.DRAPIXAI_AXE_PATH||path.join(root,'runtime/compliance-tools/node_modules/axe-core/axe.min.js'),'utf8');
@@ -566,6 +570,13 @@ const run = async () => {
   await page.getByRole('link',{name:'Open Shopify setup'}).click();
   await page.getByText('Synthetic Store is connected').waitFor();
   assert.equal(await page.locator('pre').count(),0);
+  overrides.set('/shopify/status',{body:{enabled:false,installation:null}});
+  await go('/sdk-install');
+  await page.getByRole('heading',{name:'Shopify setup is currently unavailable'}).waitFor();
+  assert.equal(await page.getByRole('link',{name:'Install on Shopify'}).count(),0);
+  await page.getByRole('link',{name:'Back to onboarding'}).click();
+  await page.waitForURL('**/onboarding');
+  pass('Disabled Shopify offers help and a return to onboarding without an install action');
   overrides.set('/shopify/status',{body:{installation:null}});
   await go('/shopify/connect?connected=1');
   await page.getByRole('link',{name:'Request Shopify setup'}).waitFor();
@@ -674,6 +685,21 @@ const run = async () => {
   pass('Support can look up one customer by ID and a subsequent miss clears that customer’s details');
   overrides.set('/admin/overview',{status:503,body:{error:'SYNTHETIC_PRIVATE_DATABASE_DETAILS'}});await go('/admin');await page.locator('[role="alert"]:not(#__next-route-announcer__)').waitFor();assert.ok(!page.url().includes('/admin-access'));await scan('/admin [outage]');overrides.delete('/admin/overview');
   pass('Administrator data outages retain the account boundary and display a retry path');
+  report.zoom = [];
+  await page.setViewportSize({width:1440,height:1000});
+  for (const route of [...publicRoutes, '/dashboard', '/settings', '/subscription', '/sdk-install', '/onboarding', '/shopify/connect', '/admin']) {
+    await go(route);
+    const dimensions = await page.evaluate(async () => {
+      // CSS zoom exercises actual layout, rather than magnifying a screenshot.
+      document.documentElement.style.zoom = '200%';
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return {width:document.documentElement.scrollWidth,viewport:innerWidth,zoom:getComputedStyle(document.documentElement).zoom};
+    });
+    report.zoom.push({route,...dimensions});
+  }
+  assert.deepEqual(report.zoom.filter(r=>Number(r.zoom)!==2 || r.width>r.viewport+1), [], 'Review 200% zoom overflow');
+  pass('All reviewed routes measured at 200% CSS zoom');
   for(const route of [...publicRoutes,'/onboarding','/dashboard','/settings','/subscription','/sdk-install','/shopify/connect','/admin']){await page.setViewportSize({width:320,height:800});await go(route);const width=await page.evaluate(()=>({viewport:innerWidth,document:document.documentElement.scrollWidth,overflow:[...document.querySelectorAll('body *')].filter(el=>el.getBoundingClientRect().right>innerWidth+1&&!el.closest('pre,nav')).slice(0,12).map(el=>({tag:el.tagName,class:el.className,text:el.textContent?.slice(0,80),right:el.getBoundingClientRect().right}))}));report.reflow.push({route,...width});}
   pass('All reviewed routes measured at 320px reflow');
   await go('/settings');await page.screenshot({path:path.join(out,'settings-mobile.png'),fullPage:true});await page.setViewportSize({width:1440,height:1000});await go('/auth/login');await page.screenshot({path:path.join(out,'login-desktop.png'),fullPage:true});

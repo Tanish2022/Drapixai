@@ -34,6 +34,15 @@ const digest = (code: string) => crypto.createHash('sha256').update(code).digest
 const setupContext = (u: Identity) => `merchant-mfa-setup:${u.id}:${u.authVersion}`;
 const storedContext = (id: number) => 'merchant-mfa-secret:' + id;
 
+// Operator preflight only. Never generate a code or advance the replay counter.
+export function merchantFactorReadable(userId: number, secretCipher: string): boolean {
+  try {
+    return /^[A-Z2-7]{32}$/.test(open(secretCipher, storedContext(userId)));
+  } catch {
+    return false;
+  }
+}
+
 export function beginMerchantMfa(user: Identity) {
   // 32 independent base32 symbols encode a 160-bit authenticator seed.
   const secret = Array.from(crypto.randomBytes(32), b => alphabet[b & 31]).join('');

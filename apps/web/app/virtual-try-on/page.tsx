@@ -9,14 +9,13 @@ const questions = [
   { id: 'examples', question: 'Can I see a preview without uploading a photo?', answer: 'Yes. The demo includes a green shirt comparison and a teal blouse result. The gallery works even when live try-on is unavailable and uses no credits.' },
   { id: 'costs', question: 'Do rejected previews count toward my limit?', answer: 'No. An approved preview counts once after delivery is confirmed. Invalid photos, failed generations and quality rejections do not count. Reuse the same idempotency key when retrying an API request.' },
   { id: 'what-is-virtual-try-on', question: 'What is virtual try-on?', answer: 'A shopper selects a product and supplies a photo. AI generates a preview of the person wearing the item. Shoppers still need your size chart to choose a size.' },
-  { id: 'pilot', question: 'How do I join the pilot?', answer: 'Join the waitlist for an invitation. We start with staff testing and invite shoppers only after approval. Signing up does not reserve a founder discount.' },
   { id: 'supported-garments', question: 'Which garments can my store evaluate?', answer: garmentSummary + ' ' + garmentReview },
   { id: 'shopify', question: 'How will a Shopify store connect?', answer: 'The Shopify integration is in testing. It is designed to import your catalog so you can confirm each product photo. A public App Store listing and live installation are pending.' },
   { id: 'custom-store', question: 'Can a custom website integrate DrapixAI?', answer: 'Yes. Verify the domain and confirm each product photo. Your server keeps the API key and gives the web widget a short-lived token for the selected product.' },
   { id: 'garment-images', question: 'How should a brand prepare its garment images?', answer: 'Use a photo you have permission to publish. Show the entire garment on a plain background without a model or other items.' },
   { id: 'quality', question: 'Does a quality score guarantee an accurate result?', answer: 'No. A check can miss a changed print or a missing cuff. Compare the preview with both photos and check the wearer’s face, hands and pose.' },
   { id: 'photos', question: 'What should shoppers know before uploading a photo?', answer: 'Explain how the photo will be used, link to the privacy notice and get permission before upload. Keep photos out of analytics and support messages.' },
-  { id: 'pilot', question: 'How can a small store prepare for a pilot?', answer: 'Choose a few tops, confirm image rights and decide who will review each preview. Contact support before connecting a live store. Pilots require approval.' },
+  { id: 'pilot', question: 'How do I join and prepare for the pilot?', answer: 'Join the waitlist for an invitation. Signing up does not reserve a founder discount. Choose a few garments, confirm image rights and assign a reviewer. Contact support before connecting a live store. Your staff tests first. Shoppers can participate only after approval.' },
 ] as const;
 
 export default function MerchantGuide() {

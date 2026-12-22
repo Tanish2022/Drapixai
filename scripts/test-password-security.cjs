@@ -124,7 +124,7 @@ function authFixture(user, authorized=true, mfa=true) {
     '../lib/api-key-auth':{issueApiKeyForUser:async(_db,id,options)=>{issued.push({id,options});return'synthetic-key';},applyVerifiedPassword:async()=>{writes.push('proof-without-key');},resolveActiveApiKey:async()=>null},
     '../lib/audit-log':{appendSecurityAudit:async(_db,record)=>{audit.push(record);}},
     '../services/emailer':{sendOtpEmail:async()=>{throw Error('MAIL_NOT_ALLOWED');},sendWelcomeEmail:async()=>{}},
-  }, { process: { env: {NODE_ENV:'test', DRAPIXAI_AUTH_SYNC_TOKEN:'synthetic-google-sync'} } });
+  }, { process: { env: {NODE_ENV:'test', DRAPIXAI_PUBLIC_REGISTRATION_ENABLED:'1', DRAPIXAI_AUTH_SYNC_TOKEN:'synthetic-google-sync'} } });
   const password=load(modulePath);load('apps/api/src/routes/auth.ts');
   return {routes,issued,codes,audit,writes,password,current:()=>current};
 }
@@ -170,6 +170,21 @@ test('Signup uses the full input, while invalid OTPs and overload cannot consume
   assert.equal(blocked.statusCode,503);assert.equal(blocked.body.error,'AUTHENTICATION_BUSY');assert.equal(busy.codes.length,0);
   releases.forEach(resolve=>resolve(false));await Promise.all(holds);
 });
+test('Signup confirmation hides existing accounts and never issues a key for an invalid or stale code', async () => {
+  const termsAcceptance = { accepted: true, ...require('../apps/api/src/legal/terms-metadata.json') };
+  const user = userWith('fixture');
+  for (const [account, validCode] of [[null, false], [user, false], [user, true]]) {
+    const fixture = authFixture(account, validCode), res = response();
+    await fixture.routes.get('/register')({
+      body: { email: user.email, password: strong, otp: '123456', termsAcceptance },
+    }, res);
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.error, 'INVALID_OR_EXPIRED_OTP');
+    assert.equal(fixture.codes.length, 1);
+    assert.equal(fixture.issued.length, 0);
+    assert.equal(fixture.writes.length, 0);
+  }
+});
 test('A new merchant Google account uses the shared versioned hasher',async()=>{
   const f=authFixture(null),res=response();
     await f.routes.get('/oauth/google')({headers:{'x-drapixai-auth-sync-token':'synthetic-google-sync'},body:{email:'google@example.test',name:'Fixture',googleSubject:'fixture-subject',issueNewKey:true}},res);
@@ -182,7 +197,7 @@ function accountFixture(user, stale=false) {
   const db={user:{findUnique:async()=>({...current})},apiKey:{updateMany:async(args)=>{writes.push({keys:args});return{count:1};}},
     verificationCode:{updateMany:async(args)=>{writes.push({codes:args});return{count:1};}},$transaction:async ops=>Promise.all(ops)};
   const load=loader({express:{Router:()=>router},'@prisma/client':{PrismaClient:class{constructor(){return db;}}},
-    '../lib/rate-limit':{createRateLimitMiddleware:()=>()=>{}},'../lib/dashboard-proxy-auth':{requireDashboardProxy:()=>{}},
+    '../lib/rate-limit':{createRateLimitMiddleware:()=> (_req,_res,next)=>next()},'../lib/dashboard-proxy-auth':{requireDashboardProxy:()=>{}},
     '../lib/api-key-auth':{resolveActiveApiKey:async()=>({userId:10,kind:'dashboard'}),applyVerifiedPassword:async(_db,snapshot,passwordHash,advance)=>{
       if(stale)throw Object.assign(Error('synthetic stale proof'),{code:'P2025'});
       writes.push({proof:snapshot.id,advance});current={...current,passwordHash,authVersion:current.authVersion+Number(advance)};return {...current};}},

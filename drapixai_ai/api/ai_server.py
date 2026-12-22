@@ -6,6 +6,7 @@ import hmac
 import io
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -28,10 +29,12 @@ from drapixai_ai.services.garment_preprocessor import (
     GarmentValidationError,
     preprocess_garment,
 )
-from drapixai_ai.services.garment_rules import is_upper_garment_category, resolve_garment_rule
+from drapixai_ai.services.garment_rules import DRESS_RULE, is_upper_garment_category, resolve_garment_rule
 from drapixai_ai.services.ai_ingress import normalize_request_id, read_limited_chunks
 from drapixai_ai.services.logger import get_logger
 from drapixai_ai.services.lower_body_artifacts import is_fashn, read_fashn_artifacts, stock_upper_profile_digest, worker_name_prefix
+from drapixai_ai.services.fashn_package import check_runtime, fine_tuned, release_cells, verify_package
+from drapixai_ai.services.render_profile import BOTTOMS, normalize_quality, render_profile
 from drapixai_ai.services.lower_body_validator import validate_lower_body_person
 from drapixai_ai.services.tryon_service import TryOnService
 from drapixai_ai.services.admission_protocol import (
@@ -123,6 +126,8 @@ class TryOnBase64Request(BaseModel):
     person_image_base64: str = Field(..., min_length=1, max_length=settings.request_max_bytes * 2)
     cloth_image_base64: Optional[str] = Field(default=None, max_length=settings.request_max_bytes * 2)
     quality: Optional[str] = Field(default=None)
+    category: Optional[str] = Field(default=None)
+    garment_photo_type: Optional[str] = Field(default=None)
     garment_type: Optional[str] = Field(default=None)
     garment_category: Optional[str] = Field(default=None)
     cloth_cache_key: Optional[str] = Field(default=None)
@@ -133,6 +138,8 @@ class DemoSettlement(BaseModel):
 
 
 class GarmentBase64Request(BaseModel):
+    quality: Optional[str] = Field(default=None)
+    garment_photo_type: Optional[str] = Field(default=None)
     cloth_image_base64: str = Field(..., min_length=1, max_length=settings.request_max_bytes * 2)
     brand_id: Optional[str] = Field(default=None)
     garment_id: Optional[str] = Field(default=None)
@@ -187,15 +194,17 @@ def _ready_payload(model_ready: bool, worker_ready: bool, include_details: bool)
     payload = {"status": "ready" if model_ready and worker_ready else "not_ready"}
     if not include_details:
         return payload
+    stock = settings.fashn_package_mode == "stock" and not settings.fashn_package_sha256
     return {
         **payload,
         "model_ready": model_ready,
         "worker_ready": worker_ready,
         "engine": settings.tryon_engine,
-        **({"expected_stock_profile_sha256": stock_upper_profile_digest(settings)} if is_fashn(settings.tryon_engine) else {}),
+        **({"expected_stock_profile_sha256": stock_upper_profile_digest(settings)} if stock else
+           {"package_digest": settings.fashn_package_sha256 if model_ready else None}),
         "lower_body_engine": settings.lower_body_engine if settings.enable_lower_body else "disabled",
-        "adaptive_batching": settings.adaptive_batching,
-        "gpu_batch_max": settings.gpu_batch_max if settings.adaptive_batching else 1,
+        "adaptive_batching": stock and settings.adaptive_batching,
+        "gpu_batch_max": settings.gpu_batch_max if stock and settings.adaptive_batching else 1,
     }
 
 
@@ -237,10 +246,10 @@ def _image_size(image_bytes: bytes) -> tuple[int, int]:
 
 
 def _quality_mode(value: Optional[str]) -> str:
-    requested = (value or "standard").strip().lower()
-    if requested != "standard":
-        raise HTTPException(status_code=400, detail="INVALID_QUALITY")
-    return "standard"
+    try:
+        return normalize_quality(value)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="INVALID_QUALITY") from None
 
 
 def _model_ready() -> bool:
@@ -250,17 +259,28 @@ def _model_ready() -> bool:
 
     weights = Path(settings.fashn_weights_dir)
     try:
+        release_cells(settings)
+        render_photo = settings.fashn_garment_photo_type
+        if render_photo not in ("model", "flat-lay"):
+            return False
+        if fine_tuned(settings):
+            verify_package(weights, settings)
+            check_runtime()
+            return True
         # Full hash verification happens once in the worker before registration.
         read_fashn_artifacts(weights, hash_contents=False)
         return output_safety_artifacts_present(weights)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError, ImportError):
         return False
 
 
 def _worker_ready(connection) -> bool:
     combined = worker_name_prefix("both", settings)
     prefixes = {settings.queue_name: (worker_name_prefix("upper", settings), combined)}
-    if settings.enable_lower_body:
+    cells = release_cells(settings)
+    if all(cell.startswith("bottoms:") for cell in cells):
+        prefixes.clear()
+    if any(cell.startswith("bottoms:") for cell in cells):
         prefixes[settings.lower_body_queue_name] = (worker_name_prefix("lower", settings), combined)
     ready_queues = set()
     for worker in Worker.all(connection=connection):
@@ -278,9 +298,11 @@ def _is_admin(token: Optional[str]) -> bool:
 
 def _normalize_garment_type(value: Optional[str]) -> str:
     normalized = ("upper" if value is None else value).strip().lower().replace("-", "_")
-    if normalized in {"upper", "upper_body"}:
+    if normalized in {"upper", "upper_body", "tops"}:
         return "upper"
-    if normalized in {"lower", "lower_body"}:
+    if normalized == "one_piece":
+        return "one-piece"
+    if normalized in {"lower", "lower_body", "bottoms"}:
         if not settings.enable_lower_body:
             raise HTTPException(status_code=400, detail="LOWER_BODY_NOT_ENABLED")
         return "lower"
@@ -310,18 +332,38 @@ def _normalize_lower_category(value: Optional[str]) -> Optional[str]:
     allowed = {item.strip().lower() for item in settings.lower_body_allowed_categories.split(",") if item.strip()}
     if not normalized:
         return None
-    if normalized not in allowed:
+    if normalized not in allowed or normalized not in BOTTOMS:
         raise HTTPException(status_code=422, detail="GARMENT_INVALID:LOWER_BODY_CATEGORY_NOT_ALLOWED")
     return normalized
 
 
 def _tryon_profile_type(garment_type: str, garment_category: Optional[str]) -> str:
+    if garment_type == "one-piece":
+        if garment_category is not None and garment_category.strip().lower() not in {"dress", "one-piece"}:
+            raise HTTPException(status_code=422, detail="GARMENT_INVALID:ONE_PIECE_CATEGORY_NOT_ALLOWED")
+        return "one-piece"
     if garment_type != "lower":
         if garment_category is not None and not is_upper_garment_category(garment_category):
             raise HTTPException(status_code=422, detail="GARMENT_INVALID:UPPER_BODY_CATEGORY_NOT_ALLOWED")
         return garment_type
     category = _normalize_lower_category(garment_category)
     return f"lower:{category}" if category else "lower"
+
+
+def _request_profile(garment_type, category, garment_category, quality, photo):
+    if category is not None and category not in {"tops", "bottoms", "one-piece"}:
+        raise HTTPException(status_code=422, detail="UNSUPPORTED_GARMENT_TYPE")
+    family = _normalize_garment_type(category if garment_type is None else garment_type)
+    if category is not None and _normalize_garment_type(category) != family:
+        raise HTTPException(status_code=422, detail="CONFLICTING_GARMENT_TYPE")
+    kind = _tryon_profile_type(family, garment_category)
+    try:
+        profile = render_profile(settings, kind, quality, photo)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    if fine_tuned(settings) and not _model_ready():
+        raise HTTPException(status_code=503, detail="MODEL_PACKAGE_UNAVAILABLE")
+    return family, kind, profile.garment_photo_type
 
 
 async def _validate_person_for_garment_type(person_bytes: bytes, garment_type: str) -> None:
@@ -347,14 +389,34 @@ def _ensure_lower_garment_rule_allowed(rule_key: str, support_level: str, garmen
         raise HTTPException(status_code=422, detail="GARMENT_INVALID:LOWER_BODY_NOT_ENABLED")
 
 
-def _cache_version_for_garment_type(garment_type: str) -> str:
-    if garment_type == "lower":
-        return settings.lower_body_cache_version
-    return settings.garment_cache_version
+def _cache_version_for_garment_type(garment_type: str, quality=None, photo=None) -> str:
+    profile = render_profile(settings, garment_type, quality, photo)
+    # Preserve the approved preprocessed catalog namespace for the stock default.
+    if not fine_tuned(settings) and profile.garment_photo_type == "flat-lay":
+        return profile.cache_version
+    return "render-" + profile.metadata()["render_profile_sha256"]
 
 
-def _get_tryon_garment(key: str, garment_type: str) -> GarmentCacheHit | None:
-    if key.partition(":")[0] != _cache_version_for_garment_type(garment_type):
+def _preprocess_profile(kind, category, garment_profile, product_name, garment_id, quality, photo):
+    # Catalog clients also use category for a specific garment such as "jeans".
+    routing_category = category if category in {"tops", "bottoms", "one-piece"} else None
+    family, _, photo = _request_profile(kind, routing_category, None if routing_category else category, quality, photo)
+    hints = " ".join(filter(None, (garment_profile, product_name, garment_id))).replace("_", " ")
+    if re.search(r"\b(?:saris?|sarees?|multi[- ]?layer(?:ed)?)\b", hints, re.IGNORECASE):
+        raise HTTPException(status_code=422, detail="GARMENT_CATEGORY_UNSUPPORTED")
+    rule = resolve_garment_rule(garment_profile, category, product_name, garment_id)
+    if rule.support_level == "unsupported":
+        raise HTTPException(status_code=422, detail="GARMENT_CATEGORY_UNSUPPORTED")
+    if family == "one-piece":
+        if garment_profile not in (None, "dress", "one-piece") or rule.key != "generic_top":
+            raise HTTPException(status_code=422, detail="GARMENT_CATEGORY_UNSUPPORTED")
+        rule = DRESS_RULE
+    _ensure_lower_garment_rule_allowed(rule.key, rule.support_level, family)
+    return family, rule, _cache_version_for_garment_type(family, quality, photo)
+
+
+def _get_tryon_garment(key: str, garment_type: str, quality=None, photo=None) -> GarmentCacheHit | None:
+    if key.partition(":")[0] != _cache_version_for_garment_type(garment_type, quality, photo):
         raise HTTPException(status_code=404, detail="GARMENT_CACHE_MISS")
     return garment_cache.get(key)
 
@@ -369,6 +431,9 @@ def _stock_result_headers(metadata: dict) -> dict[str, str]:
     }
     if "stock_profile_sha256" in metadata:
         headers["x-drapixai-stock-profile-sha256"] = metadata["stock_profile_sha256"]
+    for key in ("package_digest", "category", "quality", "garment_photo_type", "native_width", "native_height", "render_profile_sha256"):
+        if key in metadata:
+            headers["x-drapixai-" + key.replace("_", "-")] = str(metadata[key])
     return headers
 
 
@@ -499,17 +564,20 @@ async def tryon(
     person_image: UploadFile = File(...),
     cloth_image: Optional[UploadFile] = File(default=None),
     quality: Optional[str] = Form(default=None),
+    category: Optional[str] = Form(default=None),
+    garment_photo_type: Optional[str] = Form(default=None),
     garment_type: Optional[str] = Form(default=None),
     garment_category: Optional[str] = Form(default=None),
     cloth_cache_key: Optional[str] = Form(default=None),
 ):
     quality_mode = _quality_mode(quality)
+    normalized_garment_type, profile_garment_type, photo = _request_profile(
+        garment_type, category, garment_category, quality_mode, garment_photo_type)
     person_bytes = await _read_upload_limited(person_image, "person_image")
     cloth_bytes = b""
     garment_source = "direct_upload"
-    normalized_garment_type = _normalize_garment_type(garment_type)
     if cloth_cache_key:
-        hit = _get_tryon_garment(cloth_cache_key, normalized_garment_type)
+        hit = _get_tryon_garment(cloth_cache_key, normalized_garment_type, quality_mode, photo)
         if not hit:
             raise HTTPException(status_code=404, detail="GARMENT_CACHE_MISS")
         cloth_bytes = hit.image_bytes
@@ -524,7 +592,6 @@ async def tryon(
     _validate_image_bytes(person_bytes, "person_image")
     _validate_image_bytes(cloth_bytes, "cloth_image")
 
-    profile_garment_type = _tryon_profile_type(normalized_garment_type, garment_category)
     await _validate_person_for_garment_type(person_bytes, normalized_garment_type)
 
     # Mark before enqueue: a lost enqueue acknowledgement may still mean work
@@ -539,6 +606,7 @@ async def tryon(
             quality=quality_mode,
             request_id=getattr(request.state, "request_id", None),
             garment_type=profile_garment_type,
+            garment_photo_type=photo,
             subscription_quota_reserved=getattr(request.state, "subscription_quota_reserved", False),
         )
     except TryOnLimitExceeded:
@@ -669,8 +737,8 @@ async def tryon_base64(payload: TryOnBase64Request, request: Request):
     if demo and (payload.user_id != "public-demo" or getattr(request.state, "subscription_quota_reserved", False)):
         raise HTTPException(status_code=400, detail="INVALID_DEMO_REQUEST")
     quality_mode = _quality_mode(payload.quality)
-    normalized_garment_type = _normalize_garment_type(payload.garment_type)
-    profile_garment_type = _tryon_profile_type(normalized_garment_type, payload.garment_category)
+    normalized_garment_type, profile_garment_type, photo = _request_profile(
+        payload.garment_type, payload.category, payload.garment_category, quality_mode, payload.garment_photo_type)
 
     person_bytes = _decode_base64_image(payload.person_image_base64, "person_image")
     if len(person_bytes) > settings.request_max_bytes:
@@ -681,7 +749,7 @@ async def tryon_base64(payload: TryOnBase64Request, request: Request):
     cloth_bytes = b""
     garment_source = "direct_upload"
     if payload.cloth_cache_key:
-        hit = _get_tryon_garment(payload.cloth_cache_key, normalized_garment_type)
+        hit = _get_tryon_garment(payload.cloth_cache_key, normalized_garment_type, quality_mode, photo)
         if not hit:
             raise HTTPException(status_code=404, detail="GARMENT_CACHE_MISS")
         if len(hit.image_bytes) > settings.request_max_bytes:
@@ -705,6 +773,7 @@ async def tryon_base64(payload: TryOnBase64Request, request: Request):
             quality=quality_mode,
             request_id=getattr(request.state, "request_id", None),
             garment_type=profile_garment_type,
+            garment_photo_type=photo,
             subscription_quota_reserved=getattr(request.state, "subscription_quota_reserved", False),
             defer_demo_quota=demo,
         )
@@ -817,6 +886,8 @@ async def tryon_base64(payload: TryOnBase64Request, request: Request):
 @app.post("/ai/garment/preprocess")
 async def garment_preprocess(
     cloth_image: UploadFile = File(...),
+    quality: Optional[str] = Form(default=None),
+    garment_photo_type: Optional[str] = Form(default=None),
     brand_id: Optional[str] = Form(default=None),
     garment_id: Optional[str] = Form(default=None),
     category: Optional[str] = Form(default=None),
@@ -832,15 +903,14 @@ async def garment_preprocess(
         raise HTTPException(status_code=413, detail="IMAGE_TOO_LARGE")
 
     image_hash = garment_cache.compute_hash(cloth_bytes)
-    normalized_garment_type = _normalize_garment_type(garment_type)
-    rule = resolve_garment_rule(garment_profile, category, product_name, garment_id)
-    _ensure_lower_garment_rule_allowed(rule.key, rule.support_level, normalized_garment_type)
+    normalized_garment_type, rule, version = _preprocess_profile(
+        garment_type, category, garment_profile, product_name, garment_id, quality, garment_photo_type)
     cache_key = garment_cache.build_key(
         image_hash,
         brand_id,
         garment_id,
         rule.key,
-        version=_cache_version_for_garment_type(normalized_garment_type),
+        version=version,
     )
     cache_hit = garment_cache.get(cache_key)
     if cache_hit:
@@ -926,15 +996,15 @@ async def garment_preprocess_base64(
         raise HTTPException(status_code=413, detail="IMAGE_TOO_LARGE")
 
     image_hash = garment_cache.compute_hash(cloth_bytes)
-    normalized_garment_type = _normalize_garment_type(payload.garment_type)
-    rule = resolve_garment_rule(payload.garment_profile, payload.category, payload.product_name, payload.garment_id)
-    _ensure_lower_garment_rule_allowed(rule.key, rule.support_level, normalized_garment_type)
+    normalized_garment_type, rule, version = _preprocess_profile(
+        payload.garment_type, payload.category, payload.garment_profile, payload.product_name, payload.garment_id,
+        payload.quality, payload.garment_photo_type)
     cache_key = garment_cache.build_key(
         image_hash,
         payload.brand_id,
         payload.garment_id,
         rule.key,
-        version=_cache_version_for_garment_type(normalized_garment_type),
+        version=version,
     )
     cache_hit = garment_cache.get(cache_key)
     if cache_hit:

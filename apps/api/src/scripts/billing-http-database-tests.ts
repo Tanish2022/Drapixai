@@ -20,7 +20,7 @@ async function main() {
   assert.ok(!process.env.SMTP_HOST);
   assert.ok((process.env.DRAPIXAI_DASHBOARD_PROXY_TOKEN || '').length >= 32);
   Object.assign(process.env, {
-    DRAPIXAI_STRIPE_BILLING_ENABLED: '1', DRAPIXAI_STRIPE_LIVE_MODE: '0',
+    DRAPIXAI_API_ENVIRONMENT: 'sandbox', DRAPIXAI_STRIPE_BILLING_ENABLED: '1', DRAPIXAI_STRIPE_LIVE_MODE: '0',
     DRAPIXAI_STRIPE_SECRET_KEY: 'sk_test_' + 'synthetic'.repeat(8),
     DRAPIXAI_STRIPE_WEBHOOK_SECRET: 'whsec_' + 'synthetic'.repeat(8),
     DRAPIXAI_STRIPE_PRICE_STARTER: 'price_fixtureStarter',
@@ -43,28 +43,16 @@ async function main() {
     const manual = await issueApiKeyForUser(prisma,b.id,{kind:'manual'});
     const stripe = getStripeClient();
     let checkoutCalls=0, portalCalls=0, subscriptionReads=0;
-    let releaseCheckout!: () => void;
-    let checkoutStarted!: () => void;
-    const checkoutEntered = new Promise<void>(resolve => { checkoutStarted = resolve; });
-    const checkoutGate = new Promise<void>(resolve => { releaseCheckout = resolve; });
     let currentSubscription: any;
     let failSubscriptionRead=false;
     let subscriptionReadHandler: (()=>Promise<any>) | undefined;
     // Disable every SDK HTTP operation except the explicitly replaced methods.
     // Signature construction/verification still uses the installed real SDK.
     (stripe as any)._requestSender._request = () => { throw new Error('EXTERNAL_PROVIDER_NETWORK_FORBIDDEN'); };
-    stripe.checkout.sessions.create = (async (params: any, options: any) => {
+    stripe.checkout.sessions.create = (async () => {
       checkoutCalls++;
-      assert.equal(params.mode,'subscription'); assert.equal(params.line_items[0].quantity,1);
-      assert.equal(params.line_items[0].price,'price_fixtureStarter');
-      assert.equal(params.metadata.drapixai_user_id,String(a.id));
-      assert.equal(params.success_url,'https://fixture.example.invalid/subscription?billing=success');
-      assert.ok(options.idempotencyKey.startsWith(`drapixai-checkout-${a.id}-`));
-      checkoutStarted();
-      await checkoutGate;
-      return {id:'cs_fixtureCheckout',url:'https://checkout.stripe.com/c/pay/synthetic',status:'open'};
+      throw Error('RETIRED_CHECKOUT');
     }) as any;
-    stripe.checkout.sessions.retrieve = (async () => ({id:'cs_fixtureCheckout',url:'https://checkout.stripe.com/c/pay/synthetic',status:'open'})) as any;
     stripe.billingPortal.sessions.create = (async (params:any) => {
       portalCalls++; assert.equal(params.customer,'cus_fixtureA');
       return {id:'bps_fixture',url:'https://billing.stripe.com/p/session/synthetic'};
@@ -95,28 +83,14 @@ async function main() {
     const headers={'authorization':`Bearer ${dashboard}`,'x-drapixai-dashboard-proxy-token':process.env.DRAPIXAI_DASHBOARD_PROXY_TOKEN!,'idempotency-key':'fixture-checkout-123456789'};
     assert.equal((await request('/billing/checkout',{plan:'starter'},{...headers,'x-drapixai-dashboard-proxy-token':''})).status,403);
     assert.equal((await request('/billing/checkout',{plan:'starter'},{...headers,authorization:`Bearer ${manual}`})).status,403);
-    for (const plan of ['pro', 'unknown']) {
-      const rejected = await request('/billing/checkout', {plan}, {...headers, 'idempotency-key': crypto.randomUUID()});
-      assert.equal(rejected.status, 400);
-      assert.equal(rejected.body.error, 'BILLING_PLAN_INVALID');
+    for (const plan of ['starter','growth','pro','unknown']) {
+      const rejected = await request('/billing/checkout',{plan},headers);
+      assert.equal(rejected.status,503);
+      assert.equal(rejected.body.error,'BILLING_UNAVAILABLE');
     }
-    assert.equal(checkoutCalls, 0);
-    assert.equal(await prisma.billingCheckoutAttempt.count(), 0);
-    pass('Retired and unknown plans cannot create a checkout attempt or call Stripe');
-    const firstCheckout = request('/billing/checkout', {plan:'starter'}, headers);
-    await Promise.race([checkoutEntered, firstCheckout.then(() => { throw Error('CHECKOUT_DID_NOT_REACH_PROVIDER'); })]);
-    const competingHeaders = { ...headers, 'idempotency-key': 'competing-checkout-123456789' };
-    try {
-      const competing = await request('/billing/checkout', {plan:'starter'}, competingHeaders);
-      assert.equal(competing.status, 409);
-      assert.equal(competing.body.error, 'BILLING_CHECKOUT_IN_PROGRESS');
-    } finally { releaseCheckout(); }
-    assert.equal((await firstCheckout).status,200);
-    assert.equal((await request('/billing/checkout',{plan:'starter'},competingHeaders)).body.reused,true);
-    assert.equal((await request('/billing/checkout',{plan:'starter'},headers)).body.reused,true);
-    assert.equal((await request('/billing/checkout',{plan:'growth'},headers)).status,409);
-    assert.equal(checkoutCalls,1);assert.equal((await prisma.user.findUniqueOrThrow({where:{id:a.id}})).planType,'none');
-    pass('Real checkout authorization, tenant-owned metadata, competing-key exclusion, open-session reuse and plan conflict');
+    assert.equal(checkoutCalls,0);
+    assert.equal(await prisma.billingCheckoutAttempt.count(),0);
+    pass('Razorpay-only enrollment rejects even configured Stripe checkout without creating an attempt');
     const base=Math.floor(Date.now()/1000)-1000;
     let sequence=0;
     const event=(type:string,object:any,created=base+(++sequence))=>({id:'evt_fixture_'+crypto.randomBytes(8).toString('hex'),object:'event',api_version:'2026-07-29.dahlia',created,livemode:false,type,data:{object}});
@@ -221,7 +195,7 @@ async function main() {
     assert.equal((await prisma.user.findUniqueOrThrow({where:{id:b.id}})).planType,'none');
     pass('Signed subscription activates only its tenant; same event replays safely and changed business payload is rejected');
     assert.equal((await request('/billing/portal',{customer:'cus_other'},headers)).status,200);assert.equal(portalCalls,1);
-    assert.equal((await request('/billing/checkout',{plan:'starter'},{...headers,'idempotency-key':crypto.randomUUID()})).status,409);
+    assert.equal((await request('/billing/checkout',{plan:'starter'},{...headers,'idempotency-key':crypto.randomUUID()})).status,503);
     const crossed=snapshot();crossed.metadata.drapixai_user_id=String(b.id);
     assert.equal((await send(event('customer.subscription.updated',crossed))).status,500);
     assert.equal((await prisma.user.findUniqueOrThrow({where:{id:b.id}})).planType,'none');

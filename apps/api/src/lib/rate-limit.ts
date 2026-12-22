@@ -72,6 +72,11 @@ export const createRateLimitMiddleware = (
   windowMs: number,
   keySelector: (req: Request) => string = getClientKey,
 ) => {
+  // A malformed environment override (NaN or Infinity) must never turn off the cap.
+  if (!Number.isSafeInteger(maxRequests) || maxRequests < 1
+      || !Number.isSafeInteger(windowMs) || windowMs < 1) {
+    throw new Error('RATE_LIMIT_CONFIG_INVALID');
+  }
   return async (req: Request, res: Response, next: NextFunction) => {
     const key = keySelector(req);
     let entry: Entry;

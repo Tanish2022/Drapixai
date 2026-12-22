@@ -9,7 +9,7 @@ import {
   readDashboardSessionToken,
 } from '@/app/lib/dashboard-session';
 import { SERVER_API_BASE_URL } from '@/app/lib/server-env';
-import { postCredentials, signInUnavailableResponse } from '@/app/lib/session-auth';
+import { postCredentials, retryHeaders, signInUnavailableResponse } from '@/app/lib/session-auth';
 import { noStoreJson, readSessionBody, rejectCrossOriginRequest } from '@/app/lib/request-guard';
 import { sessionCookie, retireLegacySessionCookie, clearSessionCookies } from '@/app/lib/session-cookie';
 
@@ -99,7 +99,7 @@ async function startPasswordSession(body: Record<string, unknown>, mode: 'login'
   const authPayload = (await authResponse.json().catch(() => null)) as { apiKey?: string; error?: string; termsRequired?: boolean } | null;
   if (!authResponse.ok) {
     if (authResponse.status === 503) return signInUnavailableResponse();
-    return noStoreJson({ error: authPayload?.error || 'AUTH_FAILED' }, { status: authResponse.status });
+    return noStoreJson({ error: authPayload?.error || 'AUTH_FAILED' }, { status: authResponse.status, headers: retryHeaders(authResponse) });
   }
 
   const apiKey = authPayload?.apiKey?.trim();

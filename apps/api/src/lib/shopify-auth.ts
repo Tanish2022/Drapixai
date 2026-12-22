@@ -24,12 +24,16 @@ export const normalizeShopDomain = (value: unknown) => {
   const raw = String(value || '').trim().toLowerCase();
   const withoutProtocol = raw.replace(/^https?:\/\//, '').split('/')[0].split(':')[0];
   if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(withoutProtocol)) return null;
+  if (process.env.DRAPIXAI_NEON_INTEGRATION === '1' && withoutProtocol !== process.env.DRAPIXAI_SHOPIFY_DEV_STORE) return null;
   return withoutProtocol;
 };
 
 export const normalizeOriginHost = (value: unknown) => {
   try {
-    return new URL(String(value || '')).hostname.toLowerCase();
+    if (typeof value !== 'string') return null;
+    const url = new URL(value);
+    // A browser Origin is a serialized origin, never a path, userinfo or list.
+    return url.protocol === 'https:' && !url.port && url.origin === value ? url.hostname : null;
   } catch {
     return null;
   }
@@ -53,6 +57,9 @@ export const verifyShopifyQueryHmac = (rawQuery: string) => {
 export const verifyShopifyAppProxyQuery = (rawQuery: string, maxAgeSeconds = 300) => {
   if (rawQuery.length > 8192) return false;
   const params = new URLSearchParams(rawQuery);
+  if (params.has('product_id') && params.has('productId')) return false;
+  if (!/^\d+$/.test(params.get('timestamp') || '') || !/^[a-f0-9]{64}$/.test(params.get('signature') || '')) return false;
+  if (normalizeShopDomain(params.get('shop')) !== params.get('shop') || !params.get('shop')) return false;
   for (const key of ['signature', 'shop', 'timestamp', 'product_id', 'productId', 'path_prefix', 'logged_in_customer_id']) {
     if (params.getAll(key).length > 1) return false;
   }
@@ -125,3 +132,11 @@ export const verifyShopifyWebhookHmac = (rawBody: Buffer, provided: unknown) => 
   const expected = crypto.createHmac('sha256', getApiSecret()).update(rawBody).digest('base64');
   return safeEqual(expected, String(provided || ''));
 };
+
+export function shopifyEventTime(header: unknown, now = Date.now()): Date | null {
+  // Preserve millisecond ordering even when Shopify sends nanosecond precision.
+  if (typeof header !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(header)) return null;
+  const time = new Date(header);
+  if (!Number.isFinite(time.getTime()) || time.getTime() > now + 60_000) return null;
+  return time.toISOString().slice(0,19) === header.slice(0,19) ? time : null;
+}

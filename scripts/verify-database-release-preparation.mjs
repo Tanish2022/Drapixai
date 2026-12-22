@@ -50,10 +50,11 @@ const reviewedMigrations = [
   '20261217040000_store_ownership',
   '20261217050000_google_identity',
   '20261218000000_developer_funding',
+  '20261221000000_merchant_store_domain',
 ];
 
 assert.deepEqual(local.map(row => row.name), reviewedMigrations);
-const report = { passed: false, scope: 'Owned disposable PostgreSQL only; actual Prisma 12-to-27 migration, seeded data, backup/restore and both runtime policies; no live credentials/providers/GPU', checks: [], sourceSha256: {} };
+const report = { passed: false, scope: 'Owned disposable PostgreSQL only; actual Prisma 12-to-28 migration, seeded data, backup/restore and both runtime policies; no live credentials/providers/GPU', checks: [], sourceSha256: {} };
 const pass = text => report.checks.push(text);
 let prisma;
 try {
@@ -74,14 +75,21 @@ try {
   for (const row of local.slice(0,12)) { const dest=path.join(path.dirname(firstSchema),'migrations',row.name); fs.mkdirSync(dest,{recursive:true}); fs.copyFileSync(path.join(root,'apps/api/prisma/migrations',row.name,'migration.sql'),path.join(dest,'migration.sql')); }
   const initial = run(process.execPath, [cli,'migrate','deploy','--schema',firstSchema], { env:cliEnv, timeout:120_000 }); must(initial); fs.writeFileSync(path.join(out,'initial-deploy.log'),redact(initial.stdout));
   const require=createRequire(path.join(root,'apps/api/package.json')); const {PrismaClient}=require('@prisma/client'); prisma=new PrismaClient({datasources:{db:{url}},log:[]});
-  const pending=await inspectMigrationHistory(prisma); assert.equal(pending.appliedCount,12); assert.equal(pending.pendingCount,15); assert.deepEqual(pending.pendingMigrations, reviewedMigrations.slice(12)); pass('Canonical read-only history accepts the matched 12-migration prefix and lists exactly fifteen pending migrations');
+  const pending=await inspectMigrationHistory(prisma); assert.equal(pending.appliedCount,12); assert.equal(pending.pendingCount,16); assert.deepEqual(pending.pendingMigrations, reviewedMigrations.slice(12)); pass('Canonical read-only history accepts the matched 12-migration prefix and lists exactly sixteen pending migrations');
   sql(`INSERT INTO "User" (email,"passwordHash","companyName") VALUES ('fixture@invalid.test','not-a-login','Synthetic'); INSERT INTO "ShopifyInstallation" ("shopDomain","encryptedAccessToken",scopes,status,"updatedAt") VALUES ('active.myshopify.com','synthetic-token','read_products,write_app_proxy','active',CURRENT_TIMESTAMP),('gone.myshopify.com','synthetic-token','read_products,write_app_proxy','uninstalled',CURRENT_TIMESTAMP); INSERT INTO "CatalogProduct" ("userId","productId",source,"preparationStatus","updatedAt") SELECT id,'legacy-shopify','shopify:active.myshopify.com','processing',CURRENT_TIMESTAMP FROM "User"; INSERT INTO "CatalogProduct" ("userId","productId",source,"preparationStatus","updatedAt") SELECT id,'other-source','manual','processing',CURRENT_TIMESTAMP FROM "User";`);
+  sql(`UPDATE "User" SET "storeVerificationToken"='synthetic-pending' WHERE email='fixture@invalid.test';
+    INSERT INTO "ApiKey" ("userId","keyHash","domainWhitelist","kind","isActive")
+    SELECT u.id,'fixture-'||v.n,v.domain,v.kind,false FROM "User" u CROSS JOIN (VALUES
+      (1,'pending.example.invalid','dashboard'),(2,'*','dashboard'),(3,'different.example.invalid','manual')
+    ) v(n,domain,kind) WHERE u.email='fixture@invalid.test' ORDER BY v.n;`);
   const seed=sql(`SELECT json_agg(t ORDER BY id) FROM "User" t; SELECT string_agg("productId"||':'||"preparationStatus",',' ORDER BY "productId") FROM "CatalogProduct";`);
   sql(`INSERT INTO "BillingWebhookEvent" (id,type,livemode,status,"updatedAt") VALUES ('evt_disposable_legacy','invoice.paid',false,'processed',CURRENT_TIMESTAMP);`);
   must(docker(['exec',name,'pg_dump','-U','neondb_owner','-d','drapixai_staging','--format=custom','--no-owner','--no-acl','--file=/tmp/prefix.dump']));
   const dumpHash=must(docker(['exec',name,'sha256sum','/tmp/prefix.dump'])).split(' ')[0]; assert.match(dumpHash,/^[a-f0-9]{64}$/); must(docker(['exec',name,'pg_restore','--list','/tmp/prefix.dump'])); pass('Seeded pre-change schema/data backed up inside the disposable container with a verified custom archive and digest');
   const deploy=run(process.execPath,[cli,'migrate','deploy','--schema','apps/api/prisma/schema.prisma'],{env:cliEnv,timeout:120_000}); must(deploy); fs.writeFileSync(path.join(out,'pending-deploy.log'),redact(deploy.stdout));
   assert.equal((await inspectMigrationHistory(prisma)).pendingCount,0);
+  assert.equal(sql(`SELECT "storeDomain" FROM "User" WHERE email='fixture@invalid.test' AND "verifiedStoreDomain" IS NULL AND "storeVerifiedAt" IS NULL AND "storeVerificationToken"='synthetic-pending';`),'pending.example.invalid');
+  pass('Pending store survives a wildcard login without inheriting manual scopes or gaining ownership');
   assert.equal(sql(`SELECT count(*) FROM "ShopifyInstallation" WHERE "encryptedRefreshToken" IS NULL AND "accessTokenExpiresAt" IS NULL AND "refreshTokenExpiresAt" IS NULL;`),'2');
   assert.equal(sql(`SELECT "catalogRequestedVersion"||':'||("catalogNextAttemptAt" IS NOT NULL)::text FROM "ShopifyInstallation" WHERE status='active';`),'1:true');
   assert.equal(sql(`SELECT "catalogRequestedVersion"||':'||("catalogNextAttemptAt" IS NULL)::text FROM "ShopifyInstallation" WHERE status='uninstalled';`),'0:true');
@@ -94,7 +102,7 @@ try {
   pass('Billing migration preserves historical receipts and periods, and rejects invalid digests or inconsistent period boundaries');
   assert.match(sql(`SELECT "customerId" FROM "User" WHERE email='fixture@invalid.test';`), /^DPX-[A-F0-9]{16}$/);
   pass('Prisma deploy preserves the legacy merchant with a new customer ID, requires fresh legacy Shopify authorization, schedules active sync and fences only legacy Shopify in-flight preparation');
-  must(run(process.execPath,[cli,'migrate','diff','--from-schema-datasource','apps/api/prisma/schema.prisma','--to-schema-datamodel','apps/api/prisma/schema.prisma','--exit-code'],{env:cliEnv,timeout:120_000})); pass('Actual native Prisma schema diff reports no datamodel drift after all 27 migrations');
+  must(run(process.execPath,[cli,'migrate','diff','--from-schema-datasource','apps/api/prisma/schema.prisma','--to-schema-datamodel','apps/api/prisma/schema.prisma','--exit-code'],{env:cliEnv,timeout:120_000})); pass('Actual native Prisma schema diff reports no datamodel drift after all 28 migrations');
   must(docker(['exec','-i',name,'sh','-c','mkdir -p /run/secrets && cat > /run/secrets/api_database_password'],{input:runtimePassword}));
   const shellPolicy=(file)=>must(docker(['exec','-i','-e','POSTGRES_USER=drapixai_staging','-e','POSTGRES_DB=drapixai_staging',name,'bash'],{input:fs.readFileSync(path.join(root,file),'utf8')}));
   // Deliberately reproduce the exact pre-fix grant primitives with synthetic

@@ -251,7 +251,7 @@ for (const method of ['get', 'post']) for (const allowed of [false, true]) {
     const result = { id: 11, userId: 2, productId: allowed ? 'PRODUCT-A' : 'PRODUCT-B', status: 'rejected', createdAt: new Date(), candidateCount: 1 };
     const database = {
       tryOnResult: { findFirst: async ({ where }) => where.id === 11 && where.userId === 2 ? result : null },
-      apiIdempotencyRecord: { findUnique: async () => ({ id: 'fixture', state: 'completed', tryOnResultId: 11, responseStatus: 422 }) },
+      apiIdempotencyRecord: { findUnique: async () => ({ id: 'fixture', apiKeyId: 3, state: 'completed', tryOnResultId: 11, responseStatus: 422 }) },
     };
     const load = loader({ express: { Router: () => router }, '@prisma/client': { PrismaClient: class { constructor() { return database; } } },
       './sdk': () => { throw Error('GENERATION_NOT_ALLOWED'); },
@@ -259,7 +259,7 @@ for (const method of ['get', 'post']) for (const allowed of [false, true]) {
       '../services/webhooks': {}, '../lib/audit-log': {},
     });
     load('apps/api/src/routes/v1.ts');
-    const req = { params: { id: '11' }, user: { id: 2 }, publicApiContext: { productIds: ['PRODUCT-A'] }, headers: { 'idempotency-key': 'fixture-idempotency-key' } };
+    const req = { params: { id: '11' }, user: { id: 2 }, apiKey: { id: 3 }, publicApiContext: { productIds: ['PRODUCT-A'] }, headers: { 'idempotency-key': 'fixture-idempotency-key' } };
     const res = response();
     await routes.get(method === 'get' ? 'get:/tryons/:id' : 'post:/tryons').at(-1)(req, res, () => { throw Error('GENERATION_NOT_ALLOWED'); });
     assert.equal(res.statusCode, allowed ? (method === 'get' ? 200 : 422) : (method === 'get' ? 404 : 409));

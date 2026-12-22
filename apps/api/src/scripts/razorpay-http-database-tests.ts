@@ -20,6 +20,7 @@ async function main() {
   const accountId = 'acc_SyntheticAccount';
   const planId = 'plan_SyntheticStarter';
   const trialAmountMinor = trialAmount('INR');
+  let expectedFee = trialAmountMinor;
   const trialDays = products.trial.days;
   const monthlyAmountMinor = getMonthlyPriceMinor('starter', 'INR');
   const subscriptionId = 'sub_SyntheticTrial';
@@ -71,10 +72,10 @@ async function main() {
       const body = JSON.parse(String(options?.body));
       assert.equal(body.plan_id, planId);
       assert.equal(body.addons.length, 1);
-      assert.equal(body.addons[0].item.amount, trialAmountMinor);
+      assert.equal(body.addons[0].item.amount, expectedFee);
       assert.equal(body.addons[0].item.currency, 'INR');
       assert.equal(body.total_count, 12);
-      assert.ok(body.start_at - body.expire_by >= trialDays * 86400);
+      assert.equal(body.start_at - body.expire_by, trialDays * 86400);
       Object.assign(subscription, { id: nextSubscriptionId, status:'created', start_at: body.start_at, expire_by: body.expire_by, notes: body.notes });
       creates++;
       return respond(subscription);
@@ -163,11 +164,20 @@ async function main() {
       return JSON.parse(body);
     };
     const checkout = { plan: 'starter', currency: 'INR', monthlyAmountMinor, trialDays, trialAmountMinor, totalCount: 12, consent: true };
+    process.env.DRAPIXAI_API_ENVIRONMENT = 'live';
+    process.env.DRAPIXAI_RAZORPAY_KEY_ID = 'rzp_live_SyntheticOnly';
+    assert.deepEqual(await checked(request('offers')), {enabled:false, mode:'live', offers:[]});
+    assert.equal((await request('checkout', checkout)).status, 503);
+    assert.equal(creates, 0);
+    process.env.DRAPIXAI_RAZORPAY_KEY_ID = testKey;
+    process.env.DRAPIXAI_API_ENVIRONMENT = 'sandbox';
+    console.log('PASS Razorpay reports live mode but refuses authenticated enrollment with the gate closed');
     const offers = await checked(request('offers'));
     assert.equal(offers.mode, 'test');
     assert.deepEqual(offers.offers.map((o: {plan: string}) => o.plan), ['starter']);
     assert.equal(offers.offers[0].trialAmountMinor, trialAmountMinor);
     assert.equal(offers.offers[0].monthlyAmountMinor, monthlyAmountMinor);
+    assert.equal((await request('checkout',{...checkout,quality:'hd'})).ok,false);
     for (const invalid of [{consent:false}, {trialAmountMinor:trialAmountMinor+1}, {trialDays:trialDays+1}, {plan:'pro'}, {currency:'USD'}, {monthlyAmountMinor:12}, {totalCount:13}]) {
       assert.equal((await request('checkout', {...checkout, ...invalid})).ok, false);
     }
@@ -183,6 +193,15 @@ async function main() {
     const opened = await checked(request('checkout', checkout));
     assert.equal(opened.url, subscription.short_url);
     assert.equal((await checked(request('checkout', checkout))).url, opened.url);
+    process.env.DRAPIXAI_TRIAL_VERSION = 'public-v1';
+    const publicCheckout = { ...(await checked(request('offers'))).offers[0], mode: 'test', consent: true };
+    assert.equal((await request('checkout', {...publicCheckout, mode:'live'})).status, 400);
+    assert.equal(publicCheckout.trialAmountMinor, 1000);
+    assert.equal(publicCheckout.trialQuota, 50);
+    assert.equal((await request('checkout', checkout)).status, 400);
+    assert.equal((await request('checkout', publicCheckout)).status, 409);
+    delete process.env.DRAPIXAI_TRIAL_VERSION;
+    console.log('PASS Changing trial terms rejects stale consent and cannot recycle a legacy hosted checkout');
     const { trialAvailable, trialIdentities, storeIdentity, mayLinkStore } = await import('../lib/store-ownership');
     assert.equal(storeIdentity('https://BUY.Brand-Fixture.co.in./'), 'brand-fixture.co.in');
     assert.notEqual(storeIdentity('brand-a.myshopify.com'), storeIdentity('brand-b.myshopify.com'));
@@ -284,8 +303,10 @@ async function main() {
       start_at:expired.recurringStartAt!.getTime()/1000,expire_by:expired.expiresAt.getTime()/1000,customer_id:null});
     receiptAvailable = false;
     nextSubscriptionId = 'sub_Replacement';
+    process.env.DRAPIXAI_TRIAL_VERSION = 'public-v1';
+    expectedFee = 1000;
     const resumeWithFreshKey = () => originalFetch(origin+'/billing/razorpay/checkout', {method:'POST',
-      headers:{...otherHeaders,'idempotency-key':crypto.randomUUID()},body:JSON.stringify(checkout)});
+      headers:{...otherHeaders,'idempotency-key':crypto.randomUUID()},body:JSON.stringify(publicCheckout)});
     confirmCancellation = false;
     assert.equal((await resumeWithFreshKey()).ok,false);
     assert.equal(creates,1);
@@ -298,6 +319,8 @@ async function main() {
     console.log('PASS A fresh checkout key can recover an expired link only after its old mandate is confirmed closed');
     // The merchant can cancel after paying but before the first payment webhook arrives.
     subscription.customer_id = 'cust_Replacement';
+    delete process.env.DRAPIXAI_TRIAL_VERSION;
+    invoice.amount = invoice.amount_paid = invoice.line_items[0].amount = payment.amount = expectedFee;
     Object.assign(invoice, {id: 'inv_Replacement', payment_id: 'pay_Replacement', subscription_id: subscription.id});
     Object.assign(payment, {id: invoice.payment_id, invoice_id: invoice.id});
     await checked(originalFetch(origin + '/billing/razorpay/cancel', {
@@ -311,7 +334,10 @@ async function main() {
     await checked(webhook('payment.captured', captureEvent));
     await checked(webhook('payment.captured', captureEvent));
     const prepaid = await replacementUser();
-    assert.equal(prepaid.planType, 'trial');
+    assert.equal(prepaid.planType, 'trial_public_v1');
+    assert.equal(getPlanAccessContext(prepaid).quota, 50);
+    assert.equal(await claimTrialReminder(db, outsider.id, new Date(subscription.start_at * 1000 - 48 * 3600000)), null);
+    console.log('PASS Captured public-v1 terms survive rollback to legacy offers without a canceled renewal reminder');
     assert.equal(await db.$transaction(tx=>mayLinkStore(tx,outsider.id,['other-shop.myshopify.com'])),false);
     assert.equal(prepaid.subscriptionStatus, 'non_renewing');
     assert.equal(prepaid.trialExpiresAt?.getTime(), subscription.start_at * 1000);
@@ -319,9 +345,33 @@ async function main() {
     assert.equal(getPlanAccessContext({...prepaid, at: new Date(subscription.start_at * 1000)}).active, false);
     console.log('PASS A delayed captured trial invoice restores only the prepaid period after cancellation, including on replay');
 
+    const renewing = await db.user.create({ data: { email:'renewing-public@example.invalid', passwordHash:'synthetic',
+      planType:'none', verifiedStoreDomain:'renewing-brand.myshopify.com', storeVerifiedAt:new Date() } });
+    await db.$transaction(tx => recordAccountTermsAcceptance(tx, renewing.id, { accepted:true,
+      version:CURRENT_TERMS.version, documentHash:CURRENT_TERMS.documentHash }, 'authenticated_account'));
+    const renewingKey = await issueApiKeyForUser(db, renewing.id, {kind:'dashboard'});
+    const renewingHeaders = { ...headers, authorization:'Bearer ' + renewingKey, 'idempotency-key':crypto.randomUUID() };
+    process.env.DRAPIXAI_TRIAL_VERSION = 'public-v1';
+    nextSubscriptionId = 'sub_Renewing';
+    await checked(originalFetch(origin + '/billing/razorpay/checkout', {
+      method:'POST', headers:renewingHeaders, body:JSON.stringify(publicCheckout),
+    }));
+    Object.assign(subscription, {status:'authenticated', customer_id:'cust_Renewing'});
+    Object.assign(invoice, {id:'inv_Renewing', payment_id:'pay_Renewing', subscription_id:subscription.id});
+    Object.assign(payment, {id:invoice.payment_id, invoice_id:invoice.id});
+    await checked(webhook('subscription.authenticated'));
+    const publicReminderAt = subscription.start_at * 1000 - 48 * 3600000;
+    assert.equal(await claimTrialReminder(db, renewing.id, new Date(publicReminderAt - 1)), null);
+    const reminder = await claimTrialReminder(db, renewing.id, new Date(publicReminderAt));
+    assert.deepEqual(reminder?.renewal, {plan:'starter', currency:'INR', amountMinor:monthlyAmountMinor});
+    assert.equal(await claimTrialReminder(db, renewing.id, new Date(publicReminderAt + 1)), null);
+    assert.equal((await checked(originalFetch(origin + '/billing/razorpay/trial-invoice', {headers:renewingHeaders}))).url, invoice.short_url);
+    console.log('PASS public-v1 captures the agreed fee and claims exactly one renewal reminder at 48 hours');
+
     // A separate subscription retains its historical INR 100 agreement. Reconcile
     // its monthly invoice against that agreement, even after the public catalog changes.
     const earlierStart = now - (trialDays + 1) * 86400;
+    invoice.amount = invoice.amount_paid = invoice.line_items[0].amount = payment.amount = trialAmountMinor;
     const firstRenewal = now - 86400;
     const later = await db.user.create({data:{email:'renewal-razorpay@example.invalid',passwordHash:'synthetic',planType:'none'}});
     const old = await db.billingCheckoutAttempt.create({data:{userId:later.id,provider:'razorpay',plan:'starter',
@@ -391,6 +441,141 @@ async function main() {
     assert.deepEqual(unexpectedRequests, []);
     console.log('PASS A monthly plan requires its own captured current invoice; a confirmed refund removes that entitlement');
     console.log('PASS A stale payment read racing a refund cannot restore access, including after redelivery');
+
+    // A replacement payment funds the current period. Keep the refunded
+    // invoice and the original checkout terms unchanged in the database.
+    const boundary = now + 300;
+    subscription.current_end = monthlyInvoice.billing_end = boundary;
+    monthlyInvoice.id = monthlyPayment.invoice_id = 'inv_Replacement';
+    monthlyPayment.id = monthlyInvoice.payment_id = 'pay_Replacement';
+    monthlyPayment.amount_refunded = 0;
+    await checked(webhook('subscription.charged'));
+    assert.equal((await laterUser()).planType,'starter');
+    await db.user.update({where:{id:later.id},data:{emailVerifiedAt:new Date()}});
+    await db.$transaction(tx=>recordAccountTermsAcceptance(tx,later.id,{accepted:true,version:CURRENT_TERMS.version,
+      documentHash:CURRENT_TERMS.documentHash},'authenticated_account'));
+    const merchantKey = await issueApiKeyForUser(db,later.id,{kind:'dashboard'});
+    const merchant = (route:string,body?:unknown) => originalFetch(origin+'/billing/razorpay/'+route,{
+      method:body?'POST':'GET',headers:{...headers,authorization:'Bearer '+merchantKey},
+      body:body?JSON.stringify(body):undefined,
+    });
+    const growth = getMonthlyPriceMinor('growth','INR');
+    process.env.DRAPIXAI_RAZORPAY_PLAN_GROWTH_INR = 'plan_Growth';
+    process.env.DRAPIXAI_TEST_TOPUP_UNIT_INR = '1000';
+    const previousFetch = globalThis.fetch;
+    let orders = 0, patches = 0;
+    const packPayment = {...monthlyPayment,id:'pay_Pack',invoice_id:null,order_id:'order_Pack',amount:80000};
+    const packOrder = {entity:'order',id:packPayment.order_id,amount:80000};
+    globalThis.fetch = async (input,options) => {
+      const path = new URL(String(input)).pathname;
+      if (path === '/v1/orders' && options?.method === 'POST') {
+        orders++;
+        Object.assign(packOrder,JSON.parse(String(options.body)));
+        return Response.json({...packOrder,status:'created',amount_paid:0,amount_due:packOrder.amount});
+      }
+      if (path === '/v1/orders/order_Pack') return Response.json({...packOrder,status:'paid',amount_paid:80000,amount_due:0});
+      if (path === '/v1/payments/pay_Pack') return Response.json(packPayment);
+      if (path === '/v1/plans/plan_Growth') return Response.json({...catalog,id:'plan_Growth',
+        item:{...catalog.item,name:'Growth',amount:growth,unit_amount:growth}});
+      if (path === '/v1/subscriptions/sub_Mature' && options?.method === 'PATCH') {
+        const patch = JSON.parse(String(options.body));
+        assert.equal(patch.schedule_change_at,'cycle_end');
+        assert.equal(patch.plan_id,'plan_Growth');
+        patches++;
+        return Response.json({...subscription,has_scheduled_changes:true});
+      }
+      return previousFetch(input,options);
+    };
+    const quote = {credits:80,currency:'INR',amountMinor:80000,confirm:true};
+    assert.equal((await merchant('top-up',{...quote,credits:79,amountMinor:79000})).status,409);
+    assert.equal((await merchant('top-up',{...quote,amountMinor:1})).status,409);
+    const order = await checked(merchant('top-up',quote));
+    assert.equal(order.status,'created');
+    assert.equal((await checked(merchant('top-up',quote))).id,order.id);
+    assert.equal(orders,1);
+    const payPath='pay-top-up?id='+order.id;
+    assert.equal((await checked(merchant(payPath))).orderId,packPayment.order_id);
+    assert.equal((await request(payPath)).ok,false);
+    assert.equal((await checked(merchant('credits'))).available,0);
+    const captured = Math.floor(Date.now()/1000);
+    packPayment.created_at = captured;
+    const eventId = crypto.randomUUID();
+    const capture = (event:string,id:string) => {
+      const body = JSON.stringify({entity:'event',event,account_id:accountId,created_at:captured,
+        contains:['payment','order'],payload:{payment:{entity:packPayment},order:{entity:packOrder},
+          ...(event==='refund.processed' && {refund:{entity:{payment_id:packPayment.id}}})}});
+      return originalFetch(origin+'/billing/webhooks/razorpay',{method:'POST',body,headers:{
+        'content-type':'application/json','x-razorpay-event-id':id,
+        'x-razorpay-signature':crypto.createHmac('sha256',webhookSecret).update(body).digest('hex'),
+      }});
+    };
+    packPayment.amount--;
+    assert.equal((await capture('payment.captured',crypto.randomUUID())).status,503);
+    assert.equal((await checked(merchant('credits'))).available,0);
+    packPayment.amount++;
+    await Promise.all([checked(capture('payment.captured',eventId)),checked(capture('payment.captured',eventId))]);
+    await checked(capture('order.paid',crypto.randomUUID()));
+    const credits = await checked(merchant('credits'));
+    assert.equal(credits.available,80);
+    assert.equal(credits.history.length,1);
+    assert.equal(Date.parse(credits.history[0].expiresAt),captured*1000+90*86400000);
+    console.log('PASS one tenant-bound order, one signed settlement across two event types, 90 days from capture');
+
+    const change = {confirm:true,plan:'growth',quality:'standard',currency:'INR',amountMinor:growth,
+      effectiveAt:new Date(boundary*1000).toISOString()};
+    assert.equal((await merchant('switch',{...change,quality:'hd'})).status,409);
+    assert.equal((await checked(merchant('switch',change))).status,'scheduled');
+    assert.equal((await checked(merchant('switch',change))).status,'scheduled');
+    assert.equal(patches,1);
+    const differentRequest = await originalFetch(origin+'/billing/razorpay/switch',{
+      method:'POST',headers:{...headers,authorization:'Bearer '+merchantKey,'idempotency-key':crypto.randomUUID()},
+      body:JSON.stringify(change),
+    });
+    assert.equal(differentRequest.status,409);
+    assert.equal(patches,1);
+    await db.$disconnect();
+    assert.equal(await db.subscriptionChange.count({where:{userId:later.id,status:'scheduled'}}),1);
+    const current = await checked(merchant('credits'));
+    assert.equal(current.plan,'starter');
+    assert.equal(current.quality,'standard');
+    assert.equal(current.change.effectiveAt,change.effectiveAt);
+    assert.equal(current.periodEnd,change.effectiveAt);
+    console.log('PASS persisted switch keeps current plan, price and period until paid renewal');
+    const clock = Date.now;
+    try {
+      Date.now = () => (boundary+1)*1000;
+      subscription.plan_id = 'plan_Growth';
+      subscription.current_start = monthlyInvoice.billing_start = boundary;
+      subscription.current_end = monthlyInvoice.billing_end = boundary+30*86400;
+      assert.equal((await webhook('subscription.charged')).ok,false);
+      assert.equal((await laterUser()).planType,'starter');
+      monthlyInvoice.id = monthlyPayment.invoice_id = 'inv_Growth';
+      monthlyPayment.id = monthlyInvoice.payment_id = 'pay_Growth';
+      monthlyPayment.created_at = monthlyInvoice.paid_at = boundary;
+      monthlyInvoice.amount = monthlyInvoice.amount_paid = monthlyInvoice.line_items[0].amount = monthlyPayment.amount = growth;
+      await checked(webhook('subscription.charged'));
+      assert.equal((await laterUser()).planType,'growth');
+      assert.equal(await db.subscriptionChange.count({where:{userId:later.id,status:'applied'}}),1);
+      assert.equal((await db.billingCheckoutAttempt.findUniqueOrThrow({where:{id:old.id}})).monthlyAmountMinor,10000);
+    } finally { Date.now = clock; }
+    console.log('PASS only a matching new paid invoice activates the scheduled plan and preserves original consent');
+    const {balances}=await import('../lib/subscription-credits');
+    await db.user.update({where:{id:later.id},data:{subscriptionStatus:'non_renewing'}});
+    const end=subscription.current_end!*1000;
+    assert.equal((await balances(db,later.id,subscription.id,new Date(end-1))).length,1);
+    assert.deepEqual(await balances(db,later.id,subscription.id,new Date(end)),[]);
+    await db.user.update({where:{id:later.id},data:{subscriptionStatus:'active'}});
+    assert.deepEqual(await balances(db,later.id,subscription.id,new Date(end+1)),[]);
+    assert.deepEqual(unexpectedRequests,[]);
+    console.log('PASS cancellation forfeits packs at the paid-through boundary without resurrection');
+    packPayment.amount_refunded=packPayment.amount;
+    packPayment.status='refunded';
+    await checked(capture('refund.processed',crypto.randomUUID()));
+    await checked(capture('order.paid',crypto.randomUUID()));
+    assert.equal((await checked(merchant('credits'))).available,0);
+    assert.equal(await db.subscriptionCreditPack.count({where:{userId:later.id}}),1);
+    assert.equal((await checked(merchant('credits'))).history[0].status,'refunded');
+    console.log('PASS a refunded pack cannot be credited again by a late order event');
   } finally {
     if (server) { server.closeAllConnections(); await new Promise<void>(resolve => server!.close(() => resolve())); }
     globalThis.fetch = originalFetch;

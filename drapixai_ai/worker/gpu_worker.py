@@ -21,6 +21,8 @@ from drapixai_ai.pipeline.tryon_pipeline import DrapixAITryOnPipeline
 from drapixai_ai.queue.redis_queue import create_worker_redis
 from drapixai_ai.services.logger import get_logger
 from drapixai_ai.services.lower_body_artifacts import worker_name_prefix
+from drapixai_ai.services.fashn_package import fine_tuned
+from drapixai_ai.services.render_profile import dispatch_profile
 from drapixai_ai.services.transient_spool import (
     cleanup_expired_transients,
     delete_transient,
@@ -51,7 +53,9 @@ def _get_pipeline() -> DrapixAITryOnPipeline:
         pipeline = DrapixAITryOnPipeline()
         pipeline.preload(settings.worker_role)
         _PIPELINE = pipeline
-        if settings.low_vram_mode:
+        if fine_tuned(settings):
+            logger.info("finetuned_model_loaded")
+        elif settings.low_vram_mode:
             logger.info("warmup_skipped_low_vram")
         else:
             try:
@@ -166,15 +170,24 @@ def _serialize_result(
     fallback_warning: str | None = None,
 ) -> Dict[str, Any]:
     encode_start = time.perf_counter()
+    if result.metadata.get("perceptual_blocked") or any(w.startswith("PERCEPTUAL_EVALUATION_") for w in result.warnings):
+        return {"engine": result.engine, "output_safety": "unavailable", "metadata": result.metadata}
     if result.engine != "fashn_vton_1_5":
         return {"engine": result.engine, "output_safety": "unavailable", "metadata": result.metadata}
     if "SAFETY_CHECK_UNAVAILABLE" in result.warnings:
         return {"engine": result.engine, "output_safety": "unavailable", "metadata": result.metadata}
     if result.metadata.get("safety_blocked") is True or "SAFETY_CHECK_BLOCKED" in result.warnings:
         return {"engine": result.engine, "output_safety": "blocked", "metadata": result.metadata}
+    expected = payload.get("render_profile")
+    if (not isinstance(expected, dict) or not expected.get("render_profile_sha256")
+            or any(result.metadata.get(k) != v for k, v in expected.items())
+            or (expected.get("quality") == "hd" and expected.get("model_adapter") != "finetuned")):
+        raise ValueError("TRY_ON_WORKER_PROFILE_MISMATCH")
     is_stock_upper = (result.metadata.get("model_category") == "tops"
                       and result.metadata.get("postprocess_applied") is False)
-    if is_stock_upper:
+    if result.metadata.get("model_adapter") == "finetuned":
+        output_image = result.image
+    elif is_stock_upper:
         output_image = _finalize_output_image(result.image, sharpen=False)
     else:
         output_image = _finalize_output_image(result.image)
@@ -265,7 +278,6 @@ def _run_tryon_payload_batch(
     payloads: Sequence[Dict[str, Any]],
 ) -> list[Dict[str, Any] | Exception]:
     cleanup_expired_transients()
-    pipeline = _get_pipeline()
     started_at_ms = int(time.time() * 1000)
     total_starts = [time.perf_counter() for _ in payloads]
     outputs: list[Dict[str, Any] | Exception] = [
@@ -276,6 +288,17 @@ def _run_tryon_payload_batch(
     cloths: list[Image.Image] = []
 
     for index, payload in enumerate(payloads):
+        try:
+            expected = dispatch_profile(settings, payload.get("garment_type"), payload.get("quality"),
+                                        payload.get("garment_photo_type"), payload.get("inference_steps"),
+                                        payload.get("guidance_scale"))
+            if payload.get("render_profile") != expected:
+                raise ValueError("TRY_ON_WORKER_PROFILE_MISMATCH")
+        except (ValueError, OSError) as exc:
+            delete_transient(payload.get("person_image_ref"))
+            delete_transient(payload.get("cloth_image_ref"))
+            outputs[index] = exc
+            continue
         _log_job_start(payload)
         try:
             person, cloth = _decode_payload(payload)
@@ -289,6 +312,7 @@ def _run_tryon_payload_batch(
     if not valid_indices:
         return outputs
 
+    pipeline = _get_pipeline()
     if torch.cuda.is_available():
         try:
             torch.cuda.reset_peak_memory_stats(settings.cuda_device_index)
@@ -307,6 +331,7 @@ def _run_tryon_payload_batch(
                 guidance_scale=payload.get("guidance_scale"),
                 garment_type=payload.get("garment_type"),
                 quality=payload.get("quality"),
+                garment_photo_type=payload.get("garment_photo_type"),
             )
             for person, cloth, payload in zip(persons, cloths, valid_payloads)
         ]
@@ -327,9 +352,10 @@ def _run_tryon_payload_batch(
                     payload.get("garment_type") for payload in valid_payloads
                 ],
                 qualities=[payload.get("quality") for payload in valid_payloads],
+                garment_photo_types=[payload.get("garment_photo_type") for payload in valid_payloads],
             )
     except torch.OutOfMemoryError as exc:
-        if not settings.batch_oom_fallback:
+        if len(valid_indices) == 1 or fine_tuned(settings) or not settings.batch_oom_fallback:
             for index in valid_indices:
                 outputs[index] = exc
             return outputs
@@ -340,7 +366,11 @@ def _run_tryon_payload_batch(
         torch.cuda.empty_cache()
         fallback_warning = "BATCH_OOM_FALLBACK"
         results = render_individually()
-    except Exception:
+    except Exception as exc:
+        if len(valid_indices) == 1 or fine_tuned(settings):
+            for index in valid_indices:
+                outputs[index] = exc
+            return outputs
         logger.exception(
             "gpu_batch_execution_fallback",
             extra={"batch_size": len(valid_indices)},
@@ -409,9 +439,10 @@ class AdaptiveBatchWorker(CUDASimpleWorker):
     @staticmethod
     def _compatibility_key(payload: Dict[str, Any]) -> tuple[Any, ...]:
         garment_type = str(payload.get("garment_type") or "upper").lower()
-        garment_family = "lower" if garment_type.startswith("lower") else "upper"
         return (
-            garment_family,
+            garment_type,
+            payload.get("garment_photo_type"),
+            (payload.get("render_profile") or {}).get("render_profile_sha256"),
             payload.get("quality") or "standard",
             payload.get("inference_steps") or settings.inference_steps,
             payload.get("guidance_scale") or settings.guidance_scale,
@@ -551,15 +582,17 @@ def main() -> None:
         raise ValueError(f"UNSUPPORTED_WORKER_ROLE:{settings.worker_role}")
     if use_cuda:
         # CUDA inference cannot be re-initialized safely in RQ's forked worker subprocesses.
-        worker_cls = AdaptiveBatchWorker if settings.adaptive_batching else CUDASimpleWorker
+        worker_cls = AdaptiveBatchWorker if settings.adaptive_batching and not fine_tuned(settings) else CUDASimpleWorker
     else:
         worker_cls = WindowsSimpleWorker if os.name == "nt" else Worker
     connection = create_worker_redis()
     queues = [Queue(name, connection=connection) for name in queue_names]
     # Register only after the model, parser and output safety checker load.
     pipeline = _get_pipeline()
-    identity = pipeline.engine.render_identity("lower" if role == "lower" else "upper")
-    name = worker_name_prefix(role, settings, identity["model_identity_sha256"]) + uuid.uuid4().hex
+    identity = pipeline.engine.model_identity
+    if not identity:
+        raise RuntimeError("MODEL_IDENTITY_MISSING")
+    name = worker_name_prefix(role, settings, identity["identity_sha256"]) + uuid.uuid4().hex
     worker = worker_cls(queues, name=name, connection=connection)
     worker.work(with_scheduler=False)
 

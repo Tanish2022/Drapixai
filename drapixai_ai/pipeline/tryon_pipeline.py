@@ -14,13 +14,14 @@ from drapixai_ai.preprocess.garment_analyzer import analyze_garment
 from drapixai_ai.preprocess.person_analyzer import analyze_person
 from drapixai_ai.quality.tryon_scorer import TryOnScorer
 from drapixai_ai.services.lower_body_artifacts import is_fashn
+from drapixai_ai.services.render_profile import normalize_quality, render_profile
 from drapixai_ai.services.lower_body_validator import LowerBodyValidation, validate_lower_body_person
 
 
 class DrapixAITryOnPipeline:
-    def __init__(self) -> None:
+    def __init__(self, *, scorer: TryOnScorer | None = None) -> None:
         self.engine = self._build_engine(settings.tryon_engine)
-        self.scorer = TryOnScorer()
+        self.scorer = scorer if scorer is not None else TryOnScorer()
 
     @staticmethod
     def _to_pil(image_bytes: bytes) -> Image.Image:
@@ -64,6 +65,7 @@ class DrapixAITryOnPipeline:
         garment_type: str | None = None,
         quality: str | None = None,
         seed: int | None = None,
+        garment_photo_type: str | None = None,
     ) -> Image.Image:
         return self.run_tryon_with_metadata(
             person,
@@ -72,12 +74,13 @@ class DrapixAITryOnPipeline:
             guidance_scale=guidance_scale,
             garment_type=garment_type,
             quality=quality,
+            garment_photo_type=garment_photo_type,
             seed=seed,
         ).image
 
     @staticmethod
     def _normalize_quality(quality: str | None) -> str:
-        return "standard"
+        return normalize_quality(quality)
 
     @staticmethod
     def _parse_garment_type(value: str | None) -> tuple[str, str | None]:
@@ -90,15 +93,17 @@ class DrapixAITryOnPipeline:
             if garment_type in {"jeans", "pants", "trousers", "shorts", "skirt", "leggings", "joggers"}:
                 category = garment_type
                 garment_type = "lower"
-        if garment_type in {"lower_body"}:
+        if garment_type in {"lower_body", "bottoms"}:
             garment_type = "lower"
-        if garment_type in {"upper_body"}:
+        if garment_type in {"upper_body", "tops"}:
             garment_type = "upper"
+        if garment_type == "one_piece":
+            garment_type = "one-piece"
         return garment_type, category or None
 
     @staticmethod
-    def _condition_garment(image: Image.Image) -> Image.Image:
-        max_edge = max(1024, settings.garment_condition_max_edge)
+    def _condition_garment(image: Image.Image, quality: str) -> Image.Image:
+        max_edge = max(1296 if quality == "hd" else 1024, settings.garment_condition_max_edge)
         if max(image.size) <= max_edge:
             return image
         conditioned = image.copy()
@@ -108,9 +113,9 @@ class DrapixAITryOnPipeline:
     @staticmethod
     def _validate_lower_person(person: Image.Image, garment_type: str | None) -> LowerBodyValidation | None:
         family, _ = DrapixAITryOnPipeline._parse_garment_type(garment_type)
-        if family != "lower":
+        if family not in {"lower", "one-piece"}:
             return None
-        if not settings.enable_lower_body:
+        if family == "lower" and not settings.enable_lower_body:
             raise RuntimeError("LOWER_BODY_NOT_ENABLED")
         validation = validate_lower_body_person(person)
         if not validation.ok:
@@ -124,6 +129,9 @@ class DrapixAITryOnPipeline:
         normalized_garment_type, category = self._parse_garment_type(garment_type)
         profile = "lower_body_v1" if normalized_garment_type == "lower" else "upper_body_standard"
         review_warnings = set(warnings)
+        if normalized_garment_type == "one-piece":
+            profile = "one_piece_review"
+            review_warnings.add("ONE_PIECE_REVIEW_REQUIRED")
         if normalized_garment_type == "lower":
             review_warnings.add("LOWER_BODY_V1_REVIEW_REQUIRED")
             if category:
@@ -164,11 +172,15 @@ class DrapixAITryOnPipeline:
         garment_type: str | None = None,
         quality: str | None = None,
         seed: int | None = None,
+        garment_photo_type: str | None = None,
     ) -> TryOnResult:
         pipeline_start = time.perf_counter()
         timings: dict[str, int | list[int]] = {}
         quality_mode = self._normalize_quality(quality)
-        condition_cloth = self._condition_garment(cloth)
+        profile = render_profile(settings, garment_type, quality_mode, garment_photo_type, seed=seed,
+                                 inference_steps=inference_steps, guidance_scale=guidance_scale)
+        seed = profile.seed
+        condition_cloth = self._condition_garment(cloth, quality_mode)
         active_engine = self._engine_for(garment_type)
         analysis_start = time.perf_counter()
         lower_validation = self._validate_lower_person(person, garment_type)
@@ -186,6 +198,8 @@ class DrapixAITryOnPipeline:
             guidance_scale=guidance_scale,
             seed=seed,
             garment_type=garment_type,
+            quality=quality_mode,
+            garment_photo_type=profile.garment_photo_type,
         )
         timings["candidate_generate_ms"] = [int((time.perf_counter() - generate_start) * 1000)]
         postprocess_start = time.perf_counter()
@@ -212,7 +226,8 @@ class DrapixAITryOnPipeline:
             candidate_scores=candidate_scores,
             warnings=warnings,
             metadata={
-                **active_engine.render_identity(garment_type, inference_steps=inference_steps, guidance_scale=guidance_scale),
+                **active_engine.render_identity(garment_type, inference_steps=inference_steps, guidance_scale=guidance_scale,
+                                                quality=quality_mode, garment_photo_type=profile.garment_photo_type, seed=seed),
                 **({"lower_body_person_validation": asdict(lower_validation)} if lower_validation else {}),
                 "selected_seed": best.seed,
                 "quality_mode": quality_mode,
@@ -250,6 +265,7 @@ class DrapixAITryOnPipeline:
         guidance_scale: float | None = None,
         garment_types: Sequence[str | None] | None = None,
         qualities: Sequence[str | None] | None = None,
+        garment_photo_types: Sequence[str | None] | None = None,
     ) -> list[TryOnResult]:
         batch_start = time.perf_counter()
         count = len(persons)
@@ -259,10 +275,13 @@ class DrapixAITryOnPipeline:
             raise ValueError("BATCH_INPUT_LENGTH_MISMATCH")
         batch_types = list(garment_types) if garment_types is not None else [None] * count
         batch_qualities = list(qualities) if qualities is not None else [None] * count
-        if len(batch_types) != count or len(batch_qualities) != count:
+        photos = list(garment_photo_types) if garment_photo_types is not None else [None] * count
+        if len(batch_types) != count or len(batch_qualities) != count or len(photos) != count:
             raise ValueError("BATCH_INPUT_LENGTH_MISMATCH")
 
-        conditioned_cloths = [self._condition_garment(cloth) for cloth in cloths]
+        profiles = [render_profile(settings, kind, mode, photo, inference_steps=inference_steps, guidance_scale=guidance_scale)
+                    for kind, mode, photo in zip(batch_types, batch_qualities, photos)]
+        conditioned_cloths = [self._condition_garment(cloth, p.quality) for cloth, p in zip(cloths, profiles)]
         person_analyses = []
         garment_analyses = []
         input_warnings: list[list[str]] = []
@@ -279,13 +298,13 @@ class DrapixAITryOnPipeline:
             analysis_ms.append(int((time.perf_counter() - analysis_start) * 1000))
 
         generate_start = time.perf_counter()
-        # Both garment families share the verified stock pipeline. FASHN's
-        # batch interface runs each input sequentially with its own safety flag.
+        # Each sample uses the verified engine and retains its own safety flag.
         for garment_type in batch_types:
             self._engine_for(garment_type)
         images = self.engine.generate_batch(
             persons, conditioned_cloths, inference_steps=inference_steps,
-            guidance_scale=guidance_scale, seeds=[None] * count, garment_types=batch_types,
+            guidance_scale=guidance_scale, seeds=[p.seed for p in profiles], garment_types=batch_types,
+            qualities=[p.quality for p in profiles], garment_photo_types=[p.garment_photo_type for p in profiles],
         )
         flags = getattr(self.engine, "last_safety_blocked_flags", None)
         safety_flags = list(flags) if isinstance(flags, (list, tuple)) else []
@@ -324,7 +343,7 @@ class DrapixAITryOnPipeline:
             postprocess_start = time.perf_counter()
             candidate = self._finish_candidate(
                 self.engine, image, person, conditioned_cloth, garment_type,
-                generation_masks[index], safety_flags[index], None,
+                generation_masks[index], safety_flags[index], profiles[index].seed,
             )
             postprocess_ms = int((time.perf_counter() - postprocess_start) * 1000)
 
@@ -359,7 +378,8 @@ class DrapixAITryOnPipeline:
                     candidate_scores=candidate_scores,
                     warnings=warnings,
                     metadata={
-                        **self.engine.render_identity(garment_type, inference_steps=inference_steps, guidance_scale=guidance_scale),
+                        **self.engine.render_identity(garment_type, inference_steps=inference_steps, guidance_scale=guidance_scale,
+                                                      quality=quality, garment_photo_type=photos[index], seed=profiles[index].seed),
                         **({"lower_body_person_validation": asdict(lower_validations[index])} if lower_validations[index] else {}),
                         "selected_seed": best.seed,
                         "quality_mode": self._normalize_quality(quality),

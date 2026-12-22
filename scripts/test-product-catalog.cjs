@@ -48,6 +48,10 @@ const { plans, shared, info, offer, feed, access } = base;
   const { publicTrialQuote } = api('./src/lib/launch-pricing');
   const { creditValue } = api('./src/lib/subscription-credits');
   assert.deepEqual(launch.pilot, { brands: 5, days: 14, quota: 120, inviteHours: 72 });
+  assert.deepEqual(launch.founders, {
+    slots: 20, months: 12, original: 25, standard: 20, hd: 15, inviteHours: 72, graceHours: 72,
+  });
+  assert.deepEqual(launch.developer, { activeKeys: 10, minimumMinor: { INR: 100000, USD: 1000 } });
   assert.deepEqual(launch.publicTrial, {
     days: 10, quota: 50, amountMinor: { INR: 1000, USD: 100 }, reminderHours: 48,
   });
@@ -242,7 +246,7 @@ async function checkTrialHistory() {
   assert.equal(provider.RAZORPAY_TRIAL_LINE, 'DrapixAI 7-day paid trial');
   const paidAt = Math.floor(Date.now() / 1000) - 3600;
   const attempt = {
-    id: 'checkout-fixture', userId: 23, plan: 'starter', currency: 'INR',
+    id: 'checkout-fixture', userId: 23, plan: 'starter', currency: 'INR', quality: 'standard',
     expiresAt: new Date(paidAt * 1000), recurringStartAt: new Date(paidAt * 1000 + 9 * 86400000),
   };
   const metadata = { plan: 'starter', currency: 'INR', trialAmountMinor: 155, trialDays: 9 };

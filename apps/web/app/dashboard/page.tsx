@@ -1455,7 +1455,7 @@ export default function Dashboard() {
           <p className={`mb-4 ${mutedTextClass}`}>
             This example uses approved tops. Embed the launcher on a single product page or attach it to eligible product cards across your storefront.
           </p>
-          <pre tabIndex={0} aria-label="Storefront integration example" className={`p-4 rounded-lg overflow-x-auto text-sm ${themePreference === 'light' ? 'bg-slate-950 text-slate-100 border border-slate-800' : 'bg-white/5 border border-white/10'}`}>
+          <pre tabIndex={0} role="region" aria-label="Storefront integration example" className={`p-4 rounded-lg overflow-x-auto text-sm ${themePreference === 'light' ? 'bg-slate-950 text-slate-100 border border-slate-800' : 'bg-white/5 border border-white/10'}`}>
 {`<script src="${getSdkScriptUrl()}"></script>
 
 <!-- Single product mode -->

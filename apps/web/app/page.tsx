@@ -48,13 +48,13 @@ function SkuPhoto({ sku, details, children, className = '' }: SkuPhotoProps) {
     <figure className={`@container mx-auto w-full max-w-[583px] ${className}`}>
       <div className="relative overflow-hidden border border-black/10 bg-[#dde3de]">
         {children}
-        <div className="absolute left-3 top-3 border border-black/10 bg-white/95 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-[#183f32] shadow-sm">SKU {sku}</div>
+        <div className="absolute left-3 top-3 border border-black/10 bg-white px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-[#183f32] shadow-sm">SKU {sku}</div>
         {details.map(({ label, side, position }, index) => {
           const number = String(index + 1).padStart(2, '0');
           const fromLeft = side === 'left';
           return (
             <div key={label} aria-hidden="true" className={`absolute flex h-0 items-center ${position} ${fromLeft ? 'left-2' : 'right-2 flex-row-reverse'}`}>
-              <span className="hidden w-28 max-w-[calc(100%_-_1rem)] shrink-0 items-center gap-2 whitespace-nowrap border border-black/10 bg-white/95 px-2 py-1.5 text-xs font-semibold text-[#344038] shadow-sm @min-[26rem]:flex">
+              <span className="hidden w-28 max-w-[calc(100%_-_1rem)] shrink-0 items-center gap-2 whitespace-nowrap border border-black/10 bg-white px-2 py-1.5 text-xs font-semibold text-[#344038] shadow-sm @min-[26rem]:flex">
                 <span className="font-mono text-[#31725b]">{number}</span>{label}
               </span>
               <span className="hidden h-px grow bg-[#183f32]/60 @min-[26rem]:block" />
@@ -62,7 +62,7 @@ function SkuPhoto({ sku, details, children, className = '' }: SkuPhotoProps) {
             </div>
           );
         })}
-        <div className="absolute bottom-3 right-3 inline-flex items-center gap-2 border border-white/80 bg-[#183f32]/95 px-3 py-2 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm sm:bottom-4 sm:right-4 sm:px-4 sm:text-xs">
+        <div className="absolute bottom-3 right-3 inline-flex items-center gap-2 border border-white/80 bg-[#183f32] px-3 py-2 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm sm:bottom-4 sm:right-4 sm:px-4 sm:text-xs">
           <BadgeCheck aria-hidden="true" className="h-4 w-4" /> DrapixAI Ready
         </div>
       </div>

@@ -16,7 +16,7 @@ router.options('/storefront/config', async (req, res) => {
   const origin = String(req.headers.origin || '');
   const originHost = normalizeOriginHost(origin);
   const installation = shop ? await prisma.shopifyInstallation.findUnique({ where: { shopDomain: shop } }) : null;
-  const allowed = installation && originHost && [installation.shopDomain, installation.primaryDomain].filter(Boolean).includes(originHost);
+  const allowed = installation?.status === 'active' && originHost && [installation.shopDomain, installation.primaryDomain].filter(Boolean).includes(originHost);
   if (!allowed) return res.status(403).end();
   res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -34,7 +34,7 @@ router.get('/storefront/config', async (req, res) => {
   const originHost = normalizeOriginHost(origin);
   if (!shop || !originHost) return res.status(400).json({ error: 'INVALID_STOREFRONT_REQUEST' });
   const installation = await prisma.shopifyInstallation.findUnique({ where: { shopDomain: shop } });
-  if (!installation || ![installation.shopDomain, installation.primaryDomain].filter(Boolean).includes(originHost)) {
+  if (installation?.status !== 'active' || ![installation.shopDomain, installation.primaryDomain].filter(Boolean).includes(originHost)) {
     return res.status(403).json({ error: 'STOREFRONT_NOT_AUTHORIZED' });
   }
   const config = await getShopifyStorefrontConfig(prisma, shop);
@@ -46,13 +46,14 @@ router.get('/storefront/config', async (req, res) => {
 });
 
 router.get(['/storefront/proxy', '/storefront/proxy/'], async (req, res) => {
-  const rawQuery = req.originalUrl.split('?')[1] || '';
+  const rawQuery = req.originalUrl.slice(req.originalUrl.indexOf('?') + 1);
   if (!verifyShopifyAppProxyQuery(rawQuery)) {
     return res.status(401).json({ error: 'INVALID_SHOPIFY_APP_PROXY_SIGNATURE' });
   }
-  const shop = normalizeShopDomain(req.query.shop);
+  const signed = new URLSearchParams(rawQuery);
+  const shop = normalizeShopDomain(signed.get('shop'));
   if (!shop) return res.status(400).json({ error: 'INVALID_SHOP_DOMAIN' });
-  const productId = String(req.query.product_id || req.query.productId || '').trim();
+  const productId = (signed.get('product_id') || signed.get('productId') || '').trim();
   if (!productId) return res.status(400).json({ error: 'PRODUCT_ID_REQUIRED' });
   const config = await getShopifyStorefrontSessionConfig(prisma, shop);
   if (!config) return res.status(404).json({ error: 'SHOPIFY_INSTALLATION_NOT_READY' });
@@ -70,6 +71,7 @@ router.get(['/storefront/proxy', '/storefront/proxy/'], async (req, res) => {
   return res.json({
     sdkUrl: config.sdkUrl,
     baseUrl: config.apiBaseUrl,
+    allowedOrigin: 'https://' + config.allowedDomain,
     token,
     quality: 'standard',
     expiresInSeconds: 300,

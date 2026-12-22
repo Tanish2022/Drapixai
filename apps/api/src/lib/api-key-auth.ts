@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { runDatabaseTransaction } from './database-transaction';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { PrismaClient, Prisma, ApiKey, User } from '@prisma/client';
@@ -108,36 +109,45 @@ export const issueApiKeyForUser = async (
   const apiKey = generateApiKey();
   const keyHash = hashApiKey(apiKey);
 
-  const operations: Prisma.PrismaPromise<unknown>[] = [];
-  if (options.expectedAuthVersion !== undefined) {
-    operations.push(prisma.user.update({ where: { id: userId, authVersion: options.expectedAuthVersion },
-      data: { authVersion: { increment: 0 } } }));
+  // Lock the merchant before rotating keys, in the same order as store saves.
+  // A session may inherit the saved domain, never ownership or extra scopes.
+  if (options.passwordProof && options.passwordProof.snapshot.id !== userId) {
+    throw new Error('PASSWORD_PROOF_USER_MISMATCH');
   }
-  if (options.passwordProof) {
-    if (options.passwordProof.snapshot.id !== userId) throw new Error('PASSWORD_PROOF_USER_MISMATCH');
-    // The conditional user update locks the same row as credential resets. It
-    // must succeed inside this transaction before rotating/creating any key.
-    // Rehashing preserves authVersion; actual password changes advance it.
-    operations.push(applyVerifiedPassword(prisma, options.passwordProof.snapshot, options.passwordProof.upgradedHash));
+  if (options.passwordProof && options.expectedAuthVersion !== undefined &&
+      options.passwordProof.snapshot.authVersion !== options.expectedAuthVersion) {
+    throw new Error('PASSWORD_PROOF_VERSION_MISMATCH');
   }
-  if (options.deactivateExisting !== false) {
-    operations.push(prisma.apiKey.updateMany({
-      where: { userId, kind, isActive: true, fundingMode: null },
-      data: { isActive: false, revokedAt: new Date() },
-    }));
-  }
-  operations.push(prisma.apiKey.create({
-    data: {
-      userId,
-      keyHash,
-      kind,
-      label: options.label || null,
-      domainWhitelist: options.domainWhitelist || '*',
-      scopes: (options.scopes || defaultScopes).join(','),
-      expiresAt: options.expiresAt === undefined ? defaultExpiry : options.expiresAt,
-    },
-  }));
-  await prisma.$transaction(operations);
+  await runDatabaseTransaction(prisma, async tx => {
+    const owner = await tx.user.update({
+      where: {
+        ...(options.passwordProof ? passwordCredentialWhere(options.passwordProof.snapshot) : { id: userId }),
+        ...(options.expectedAuthVersion !== undefined ? { authVersion: options.expectedAuthVersion } : {}),
+      },
+      data: options.passwordProof?.upgradedHash
+        ? { passwordHash: options.passwordProof.upgradedHash }
+        : { authVersion: { increment: 0 } },
+      select: { storeDomain: true, verifiedStoreDomain: true },
+    });
+    if (options.deactivateExisting !== false) {
+      await tx.apiKey.updateMany({
+        where: { userId, kind, isActive: true, fundingMode: null },
+        data: { isActive: false, revokedAt: new Date() },
+      });
+    }
+    const savedDomain = kind === 'dashboard' ? owner.storeDomain || owner.verifiedStoreDomain : null;
+    await tx.apiKey.create({
+      data: {
+        userId,
+        keyHash,
+        kind,
+        label: options.label || null,
+        domainWhitelist: options.domainWhitelist || savedDomain || '*',
+        scopes: (options.scopes || defaultScopes).join(','),
+        expiresAt: options.expiresAt === undefined ? defaultExpiry : options.expiresAt,
+      },
+    });
+  });
 
   return apiKey;
 };

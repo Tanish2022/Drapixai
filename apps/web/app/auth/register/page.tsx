@@ -8,7 +8,6 @@ import { ArrowRight, Check, Lock, Mail, ShieldCheck, User } from 'lucide-react';
 import { Suspense, useState } from 'react';
 import GoogleSignIn from '@/app/components/GoogleSignIn';
 import { useSearchParams } from 'next/navigation';
-import { PUBLIC_API_BASE_URL } from '@/app/lib/public-env';
 import { trialAvailability, trialDetailsUrl } from '@/app/lib/trial-offer';
 import BrandLogo from '@/app/components/BrandLogo';
 import FeedbackMessage from '@/app/components/FeedbackMessage';
@@ -45,13 +44,13 @@ function RegisterPageContent() {
   const nextPath = getSafeNextPath(searchParams.get('next'));
 
   const requestOtp = async () => {
-    await requestJson(`${PUBLIC_API_BASE_URL}/auth/register/request-otp`, {
+    await requestJson('/api/merchant/auth/register/request-otp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email }),
     }, { context: 'register', fallback: 'We could not send a verification code. Check your email address and try again.' });
     setStatusTone('info');
-    setStatus('Verification code sent.');
+    setStatus('If this email is eligible for signup, you’ll receive a code shortly. Already have an account? Sign in or reset your password.');
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -171,7 +170,7 @@ function RegisterPageContent() {
 
               {otpRequested ? (
                 <div className="border border-[#a8bbae] bg-[#edf3ee] p-5 sm:col-span-2">
-                  <p className="mb-4 break-words text-sm text-[#415047]">Enter the code sent to <strong>{email}</strong>.</p>
+                  <p className="mb-4 break-words text-sm text-[#415047]">Check <strong>{email}</strong> for a verification code.</p>
                   <label className="block">
                     <span className="mb-2 block text-sm font-bold text-[#183f32]">Email verification code</span>
                     <span className="relative block"><ShieldCheck className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#31725b]" /><input autoFocus type="text" required pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code" maxLength={6} aria-invalid={invalid === 'otp'} aria-describedby="register-feedback" value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, ''))} placeholder="Enter the 6-digit code" className={fieldClass} /></span>

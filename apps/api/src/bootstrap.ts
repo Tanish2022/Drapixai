@@ -1,14 +1,18 @@
 import 'dotenv/config';
 import { loadExternalSecrets } from './lib/external-secrets';
-import { normalizeNeonStagingUrl } from './lib/neon-staging';
+import { normalizeNeonStagingUrl, stagingService } from './lib/neon-staging';
 
 const main = async () => {
   const loaded = await loadExternalSecrets();
-  if (process.env.DRAPIXAI_REQUIRE_NEON_STAGING === '1') {
-    process.env.DATABASE_URL = normalizeNeonStagingUrl(process.env.DATABASE_URL, 'api-service');
+  const service = stagingService(process.env);
+  if (service) {
+    process.env.DATABASE_URL = normalizeNeonStagingUrl(process.env.DATABASE_URL, service);
     if (process.env.AWS_ACCESS_KEY_ID || process.env.AWS_SECRET_ACCESS_KEY) {
       throw new Error('STAGING_STORAGE_WORKLOAD_IDENTITY_REQUIRED');
     }
+    // Import only after the managed URL has been loaded and pinned.
+    const { prepareStagingClient } = await import('./lib/staging-runtime');
+    await prepareStagingClient(service);
   }
   if (loaded > 0) {
     console.log(`Loaded ${loaded} allowlisted secrets from the configured managed provider.`);

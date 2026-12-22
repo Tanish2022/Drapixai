@@ -35,7 +35,7 @@ try {
 
   process.env.NODE_ENV = 'test';
   delete process.env.DRAPIXAI_TRYON_INTAKE_ENABLED;
-  assert.equal(isTryOnIntakeEnabled(), true, 'Local tests remain usable without production configuration');
+  assert.equal(isTryOnIntakeEnabled(), false, 'An unset intake flag is closed in every environment');
   console.log('Try-on intake containment tests passed.');
 } finally {
   if (originalNodeEnv === undefined) delete process.env.NODE_ENV;

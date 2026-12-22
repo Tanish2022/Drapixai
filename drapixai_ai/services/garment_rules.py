@@ -238,6 +238,10 @@ _UPPER_CATEGORY_NAMES = {
     for name in (rule.key, rule.label, *rule.aliases)
 } | {"upper", "upper body", "tops"}
 
+# Explicit routing only. Do not match "dress" by substring in a product name.
+DRESS_RULE = GarmentRule(key="dress", label="Dress", support_level="beta", aliases=("dress",),
+                         max_aspect_ratio=3.0)
+
 
 def is_upper_garment_category(value: str) -> bool:
     return _normalize(value) in _UPPER_CATEGORY_NAMES

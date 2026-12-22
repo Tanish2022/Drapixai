@@ -1,6 +1,7 @@
 import assert from 'assert';
 import crypto from 'crypto';
 import { CURRENT_TERMS } from '../lib/account-terms';
+import { createRateLimitMiddleware } from '../lib/rate-limit';
 import {
   issuePublicApiToken,
   resolvePublicApiToken,
@@ -15,6 +16,11 @@ import {
 process.env.DRAPIXAI_STOREFRONT_TOKEN_SECRET = 'public-api-test-secret-with-at-least-32-characters';
 process.env.DRAPIXAI_WEBHOOK_ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
 process.env.DRAPIXAI_API_ENVIRONMENT = 'sandbox';
+
+for (const invalid of [NaN, Infinity, 1.5, -1, 0, Number.MAX_SAFE_INTEGER + 1]) {
+  assert.throws(() => createRateLimitMiddleware(invalid, 60_000), /RATE_LIMIT_CONFIG_INVALID/);
+  assert.throws(() => createRateLimitMiddleware(10, invalid), /RATE_LIMIT_CONFIG_INVALID/);
+}
 
 const apiKey = {
   id: 41,

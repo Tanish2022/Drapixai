@@ -25,7 +25,12 @@ RUN apt-get update \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libssl3t64)" ge '3.5.7-1~deb13u3' \
     && mkdir -p /var/lib/dpkg/status.d \
     && dpkg-query --status libssl3t64 > /var/lib/dpkg/status.d/libssl3t64 \
-    && cp /var/lib/dpkg/info/libssl3t64:amd64.md5sums /var/lib/dpkg/status.d/libssl3t64.md5sums \
+    && arch="$(dpkg --print-architecture)" \
+    && case "$arch" in amd64) triplet=x86_64-linux-gnu ;; arm64) triplet=aarch64-linux-gnu ;; *) exit 1 ;; esac \
+    && cp "/var/lib/dpkg/info/libssl3t64:$arch.md5sums" /var/lib/dpkg/status.d/libssl3t64.md5sums \
+    && mkdir -p "/opt/patch/usr/lib/$triplet" \
+    && cd "/usr/lib/$triplet" \
+    && cp -a libcrypto.so.3 libssl.so.3 engines-3 ossl-modules "/opt/patch/usr/lib/$triplet/" \
     && rm -rf /var/lib/apt/lists/*
 
 FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533 AS runtime
@@ -33,10 +38,7 @@ FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af97
 ENV NODE_ENV=production
 WORKDIR /app/apps/api
 
-COPY --from=patched-openssl /usr/lib/x86_64-linux-gnu/libcrypto.so.3 /usr/lib/x86_64-linux-gnu/libcrypto.so.3
-COPY --from=patched-openssl /usr/lib/x86_64-linux-gnu/libssl.so.3 /usr/lib/x86_64-linux-gnu/libssl.so.3
-COPY --from=patched-openssl /usr/lib/x86_64-linux-gnu/engines-3 /usr/lib/x86_64-linux-gnu/engines-3
-COPY --from=patched-openssl /usr/lib/x86_64-linux-gnu/ossl-modules /usr/lib/x86_64-linux-gnu/ossl-modules
+COPY --from=patched-openssl /opt/patch/usr/lib/ /usr/lib/
 COPY --from=patched-openssl /var/lib/dpkg/status.d/libssl3t64 /var/lib/dpkg/status.d/libssl3t64
 COPY --from=patched-openssl /var/lib/dpkg/status.d/libssl3t64.md5sums /var/lib/dpkg/status.d/libssl3t64.md5sums
 COPY --from=build --chown=node:node /app/apps/api/package.json /app/apps/api/package-lock.json ./

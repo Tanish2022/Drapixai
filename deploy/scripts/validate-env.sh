@@ -187,13 +187,18 @@ case "$profile" in
       DRAPIXAI_API_RELEASE_IMAGE
       DRAPIXAI_WEB_RELEASE_IMAGE
       DRAPIXAI_WEB_BASE_URL
-      DRAPIXAI_STRIPE_BILLING_ENABLED
-      DRAPIXAI_STRIPE_LIVE_MODE
     )
-    if [[ "${DRAPIXAI_RAZORPAY_BILLING_ENABLED:-0}" == "1" ]]; then
-      require_equals DRAPIXAI_API_ENVIRONMENT "sandbox"
-      require_prefix DRAPIXAI_RAZORPAY_KEY_ID "rzp_test_"
-      required_vars+=(DRAPIXAI_RAZORPAY_ACCOUNT_ID DRAPIXAI_RAZORPAY_KEY_SECRET DRAPIXAI_RAZORPAY_WEBHOOK_SECRET DRAPIXAI_RAZORPAY_TOTAL_COUNT)
+    stripe="${DRAPIXAI_STRIPE_BILLING_ENABLED-0}"
+    razorpay="${DRAPIXAI_RAZORPAY_BILLING_ENABLED-0}"
+    if [[ ! "$stripe" =~ ^[01]$ || ! "$razorpay" =~ ^[01]$ ]]; then
+      echo "Billing provider flags must be 0 or 1" >&2
+      exit 1
+    fi
+    if [[ "$stripe" == 1 ]]; then
+      required_vars+=(DRAPIXAI_STRIPE_SECRET_KEY DRAPIXAI_STRIPE_WEBHOOK_SECRET)
+    fi
+    if [[ "$razorpay" == 1 ]]; then
+      required_vars+=(DRAPIXAI_RAZORPAY_KEY_ID DRAPIXAI_RAZORPAY_ACCOUNT_ID DRAPIXAI_RAZORPAY_KEY_SECRET DRAPIXAI_RAZORPAY_WEBHOOK_SECRET)
     fi
     ;;
   web)
@@ -276,25 +281,46 @@ if [[ "$profile" == "api" ]]; then
   require_min_length DRAPIXAI_ADMIN_TOTP_SECRET 16
   require_min_length DRAPIXAI_STOREFRONT_TOKEN_SECRET 32
   require_min_length DRAPIXAI_AUDIT_LOG_SECRET 32
-  if [[ "${DRAPIXAI_RAZORPAY_BILLING_ENABLED:-0}" != "1" || "$DRAPIXAI_STRIPE_BILLING_ENABLED" != "0" ]]; then
-    require_equals DRAPIXAI_STRIPE_BILLING_ENABLED "1"
+  if [[ "$DRAPIXAI_API_ENVIRONMENT" != "live" && "$DRAPIXAI_API_ENVIRONMENT" != "sandbox" ]]; then
+    echo "DRAPIXAI_API_ENVIRONMENT must be live or sandbox" >&2
+    exit 1
+  fi
+  if [[ "$DRAPIXAI_API_ENVIRONMENT" == live && "$stripe" == 0 && "$razorpay" == 0 ]]; then
+    echo "Live API requires at least one billing provider" >&2
+    exit 1
+  fi
+  if [[ "$stripe" == 1 ]]; then
     require_equals DRAPIXAI_STRIPE_CURRENCY "usd"
     require_min_length DRAPIXAI_STRIPE_SECRET_KEY 32
     require_prefix DRAPIXAI_STRIPE_WEBHOOK_SECRET "whsec_"
     require_min_length DRAPIXAI_STRIPE_WEBHOOK_SECRET 32
     require_stripe_price DRAPIXAI_STRIPE_PRICE_STARTER
     require_stripe_price DRAPIXAI_STRIPE_PRICE_GROWTH
+    require_not_equals DRAPIXAI_STRIPE_PRICE_STARTER "$DRAPIXAI_STRIPE_PRICE_GROWTH"
+    if [[ "$DRAPIXAI_API_ENVIRONMENT" == live ]]; then
+      require_equals DRAPIXAI_STRIPE_LIVE_MODE "1"
+      require_prefix DRAPIXAI_STRIPE_SECRET_KEY "sk_live_"
+    else
+      require_equals DRAPIXAI_STRIPE_LIVE_MODE "0"
+      require_prefix DRAPIXAI_STRIPE_SECRET_KEY "sk_test_"
+    fi
   fi
-  if [[ "$DRAPIXAI_API_ENVIRONMENT" != "live" && "$DRAPIXAI_API_ENVIRONMENT" != "sandbox" ]]; then
-    echo "DRAPIXAI_API_ENVIRONMENT must be live or sandbox" >&2
-    exit 1
-  fi
-  if [[ "$DRAPIXAI_API_ENVIRONMENT" == "live" ]]; then
-    require_equals DRAPIXAI_STRIPE_LIVE_MODE "1"
-    require_prefix DRAPIXAI_STRIPE_SECRET_KEY "sk_live_"
-  else
-    require_equals DRAPIXAI_STRIPE_LIVE_MODE "0"
-    if [[ "$DRAPIXAI_STRIPE_BILLING_ENABLED" == "1" ]]; then require_prefix DRAPIXAI_STRIPE_SECRET_KEY "sk_test_"; fi
+  if [[ "$razorpay" == 1 ]]; then
+    key_mode=test
+    if [[ "$DRAPIXAI_API_ENVIRONMENT" == live ]]; then key_mode=live; fi
+    if [[ ! "$DRAPIXAI_RAZORPAY_KEY_ID" =~ ^rzp_${key_mode}_[A-Za-z0-9]{1,64}$ ||
+          ! "$DRAPIXAI_RAZORPAY_ACCOUNT_ID" =~ ^acc_[A-Za-z0-9]{1,64}$ ||
+          "$DRAPIXAI_RAZORPAY_KEY_SECRET" == "$DRAPIXAI_RAZORPAY_WEBHOOK_SECRET" ]]; then
+      echo "Invalid Razorpay mode, account or non-distinct secrets" >&2
+      exit 1
+    fi
+    if [[ "$key_mode" == test || "${DRAPIXAI_PUBLIC_ENROLLMENT_ENABLED:-0}" == 1 ]]; then
+      if [[ ! "${DRAPIXAI_RAZORPAY_TOTAL_COUNT:-}" =~ ^([1-9][0-9]?|1[01][0-9])$ ]]; then
+        echo "DRAPIXAI_RAZORPAY_TOTAL_COUNT must be 1 to 119" >&2
+        exit 1
+      fi
+      if [[ "$key_mode" == live ]]; then require_equals DRAPIXAI_TRIAL_VERSION "public-v1"; fi
+    fi
   fi
   require_base64_bytes DRAPIXAI_WEBHOOK_ENCRYPTION_KEY 32
   require_equals DRAPIXAI_AWS_USE_WORKLOAD_IDENTITY "1"
@@ -355,7 +381,10 @@ PY
   require_equals DRAPIXAI_AUTO_REJECT_BAD_RESULTS "1"
   require_equals DRAPIXAI_EXCELLENT_LATENCY_MS "10000"
   require_equals DRAPIXAI_MAX_PUBLISHABLE_LATENCY_MS "12000"
-  require_equals DRAPIXAI_TRYON_INTAKE_ENABLED "1"
+  if [[ ! "${DRAPIXAI_TRYON_INTAKE_ENABLED:-}" =~ ^[01]$ ]]; then
+    echo "DRAPIXAI_TRYON_INTAKE_ENABLED must be 0 or 1" >&2
+    exit 1
+  fi
   require_equals DRAPIXAI_REVIEW_RETENTION_DAYS "0"
   require_equals DRAPIXAI_ENABLE_LOWER_BODY "0"
   if [[ "${DRAPIXAI_SHOPIFY_ENABLED:-0}" == "1" ]]; then

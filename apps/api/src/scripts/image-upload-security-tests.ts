@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { once } from 'node:events';
+import { mock } from 'node:test';
+import express from 'express';
 import sharp from 'sharp';
 import { isAllowedImageFileContent, removeUploadedFile, removeLocalStoredFile } from '../lib/security';
 
@@ -19,6 +22,72 @@ const asUpload = (filePath: string, mimetype: string): Express.Multer.File => ({
   stream: Readable.from(Buffer.alloc(0)),
 });
 
+async function verifyShopperMultipart(directory: string, png: Buffer) {
+  const root = path.join(directory, 'shopper-must-not-exist');
+  const env = { DRAPIXAI_UPLOAD_DIR: root, DRAPIXAI_MAX_UPLOAD_BYTES: '1024', DRAPIXAI_MAX_IMAGE_PIXELS: '256' };
+  const saved = Object.entries(env).map(([key]) => [key, process.env[key]] as const);
+  Object.assign(process.env, env);
+  const writes = mock.method(fs, 'createWriteStream');
+  try {
+    const { limitShopperBuffers, parseShopperUpload } = await import('../lib/shopper-upload');
+    const app = express();
+    // Exercise the SDK parser with a local validation sink in place of inference.
+    app.post('/tryon', limitShopperBuffers, parseShopperUpload, async (req, res) => {
+      const files = Object.values(req.files || {}).flat() as Express.Multer.File[];
+      try {
+        for (const file of files) {
+          assert.ok(Buffer.isBuffer(file.buffer) && !file.path && !file.destination);
+          if (!await isAllowedImageFileContent(file)) return res.sendStatus(400);
+        }
+        res.json({ count: files.length });
+      } finally {
+        files.forEach(removeUploadedFile);
+      }
+    });
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const address = server.address();
+      assert.ok(address && typeof address !== 'string');
+      const post = async (files: Array<[string, Buffer]>, status: number) => {
+        const body = new FormData();
+        for (const [field, bytes] of files) {
+          body.append(field, new Blob([new Uint8Array(bytes)], { type: 'image/png' }), 'fixture.png');
+        }
+        const result = await fetch(`http://127.0.0.1:${address.port}/tryon`, {
+          method: 'POST', headers: { 'x-drapixai-eligibility': 'adult' }, body,
+        });
+        assert.equal(result.status, status);
+        if (status === 200) assert.deepEqual(await result.json(), { count: files.length });
+        else await result.arrayBuffer();
+        assert.equal(writes.mock.callCount(), 0, 'Even temporary disk writes are forbidden');
+        assert.equal(fs.existsSync(root), false);
+      };
+      const person: [string, Buffer] = ['person_image', png];
+      const cloth: [string, Buffer] = ['cloth_image', png];
+      const tooManyPixels = await sharp(png).resize(17, 16).png().toBuffer();
+      await post([person], 200);
+      await post([person, cloth], 200);
+      await post([person, person], 400);
+      await post([person, cloth, cloth], 400);
+      await post([['person_image', Buffer.alloc(1025)]], 413);
+      await post([['person_image', Buffer.from('invalid')]], 400);
+      await post([['person_image', png.subarray(0, 60)]], 400);
+      await post([person, ['cloth_image', tooManyPixels]], 400);
+      await post([['person_image', tooManyPixels]], 400);
+      console.log('PASS shopper multipart stays in memory on 2 accepted and 7 rejected uploads');
+    } finally {
+      server.close();
+    }
+  } finally {
+    writes.mock.restore();
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 async function main() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'drapixai-upload-security-'));
   const imagePath = path.join(directory, 'valid.png');
@@ -29,6 +98,7 @@ async function main() {
     }).png().toFile(imagePath);
 
     const memory = { ...asUpload(imagePath,'image/png'), path: '', buffer: fs.readFileSync(imagePath) };
+    await verifyShopperMultipart(directory, memory.buffer);
     assert.equal(await isAllowedImageFileContent(memory), true);
     assert.equal(await isAllowedImageFileContent(memory, {maxPixels: 100}), false);
     assert.equal(await isAllowedImageFileContent({...memory,mimetype:'image/jpeg'}),false);

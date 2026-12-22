@@ -5,6 +5,9 @@ import { createEmailSender } from '../services/emailer';
 
 const syntheticKey = Buffer.alloc(24, 17);
 export const emailFixtureEnv = () => ({
+  // Both fixtures inject a fake transport. Exercise suppression even when the
+  // developer's local sandbox disables delivery in its own environment file.
+  DRAPIXAI_DISABLE_STAGING_MAIL: '0', DRAPIXAI_API_ENVIRONMENT: 'sandbox',
   NODE_ENV: 'test', SMTP_HOST: 'smtp.resend.com', SMTP_PORT: '587', SMTP_USER: 'resend', SMTP_PASS: 'synthetic-smtp-password',
   SMTP_FROM: 'Synthetic <sender@fixture.invalid>', DRAPIXAI_EMAIL_EVENTS_ENABLED: '1',
   DRAPIXAI_EMAIL_EVENT_SENDERS: 'sender@fixture.invalid',

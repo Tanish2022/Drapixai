@@ -10,24 +10,19 @@ import razorpayRoutes from './razorpay';
 import meteredRoutes from './metered-api';
 import { resolveActiveApiKey } from '../lib/api-key-auth';
 import {
-  BILLING_CHECKOUT_TTL_MS,
   BILLING_EVENT_CLAIM_TIMEOUT_MS,
   getBillingRedirectUrls,
   getBillingStatePriority,
   getStripeClient,
   getStripeInvoiceSubscriptionId,
-  getStripePriceId,
-  getStripeRequestIdempotencyKey,
   getStripeSubscriptionSnapshot,
-  hashBillingIdempotencyKey,
   isStripeBillingEnabled,
   isStripeLiveMode,
-  normalizeBillingIdempotencyKey,
   stripeObjectId,
   verifyStripeWebhook,
 } from '../lib/billing';
 import { requireDashboardProxy } from '../lib/dashboard-proxy-auth';
-import { normalizeRecordedBillingPlan, normalizeSelectedPlan, type PublicPlanKey } from '../lib/plans';
+import { normalizeRecordedBillingPlan } from '../lib/plans';
 import { createRateLimitMiddleware } from '../lib/rate-limit';
 import { formatLogError } from '../lib/security';
 import { lockAccountUsage } from '../lib/usage';
@@ -72,142 +67,9 @@ router.use(createRateLimitMiddleware(
 router.use('/razorpay', razorpayRoutes);
 router.use('/metered', meteredRoutes);
 
-const claimCheckout = (userId: number, keyHash: string, plan: PublicPlanKey) => runDatabaseTransaction(prisma, async db => {
-  await lockBillingAccount(db, userId);
-  const user = await db.user.findUnique({ where: { id: userId } });
-  if (!user) return { action: 'missing' as const };
-  if (user.subscriptionProvider === 'razorpay' || user.planType === 'api_metered') return { action: 'subscribed' as const };
-  if (user.subscriptionProvider === 'stripe' && user.subscriptionId
-    && !['canceled', 'incomplete_expired'].includes(String(user.subscriptionStatus || '').toLowerCase())) {
-    return { action: 'subscribed' as const };
-  }
-
-  const now = Date.now();
-  const existing = await db.billingCheckoutAttempt.findUnique({
-    where: { userId_idempotencyKeyHash: { userId, idempotencyKeyHash: keyHash } },
-  });
-  if (existing && existing.provider !== 'stripe') return { action: 'conflict' as const };
-  if (existing && existing.plan !== plan) return { action: 'conflict' as const };
-  const competing = await db.billingCheckoutAttempt.findFirst({
-    where: { userId, idempotencyKeyHash: { not: keyHash }, status: { in: ['creating', 'created', 'failed', 'reconcile'] } },
-    orderBy: { createdAt: 'asc' },
-  });
-  if (competing) {
-    if (competing.provider !== 'stripe') return { action: 'processing' as const };
-    // A retired checkout with an unknown provider outcome can no longer be resumed.
-    if (competing.plan === 'pro' && !competing.providerSessionId) return { action: 'reconcile' as const };
-    if (competing.providerSessionId && competing.status === 'created'
-      && (competing.plan === plan || competing.expiresAt.getTime() <= now)) {
-      return { action: 'retrieve' as const, sessionId: competing.providerSessionId, samePlan: competing.plan === plan };
-    }
-    return { action: 'processing' as const };
-  }
-
-  if (existing?.providerSessionId) return { action: 'retrieve' as const, sessionId: existing.providerSessionId, samePlan: true };
-  if (existing) {
-    if (now - existing.createdAt.getTime() >= 23 * 60 * 60 * 1000) return { action: 'reconcile' as const };
-    if (existing.status === 'creating' && existing.updatedAt > new Date(now - 60_000)) return { action: 'processing' as const };
-    await db.billingCheckoutAttempt.update({ where: { id: existing.id }, data: { status: 'creating' } });
-  } else {
-    await db.billingCheckoutAttempt.create({
-      data: { userId, idempotencyKeyHash: keyHash, plan, expiresAt: new Date(now + BILLING_CHECKOUT_TTL_MS) },
-    });
-  }
-  return { action: 'create' as const, user };
-});
-
-router.post('/checkout', async (req: BillingRequest, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  // Keep live enrollment closed until paid-trial checkout and recurring prices are ready.
-  if (isStripeLiveMode() || !isStripeBillingEnabled()) return billingDisabled(res);
-  const apiKey = req.billingApiKey!;
-  const plan = normalizeSelectedPlan(req.body?.plan);
-  if (!plan) return res.status(400).json({ error: 'BILLING_PLAN_INVALID' });
-  const idempotencyKey = normalizeBillingIdempotencyKey(req.headers['idempotency-key']);
-  if (!idempotencyKey) return res.status(400).json({ error: 'IDEMPOTENCY_KEY_INVALID' });
-  const keyHash = hashBillingIdempotencyKey(idempotencyKey);
-  const auditRequestId = requestId(req);
-
-  const claim = await claimCheckout(apiKey.userId, keyHash, plan);
-  if (claim.action === 'missing') return res.status(404).json({ error: 'ACCOUNT_NOT_FOUND' });
-  if (claim.action === 'subscribed') return res.status(409).json({ error: 'USE_BILLING_PORTAL_FOR_EXISTING_SUBSCRIPTION' });
-  if (claim.action === 'conflict') return res.status(409).json({ error: 'IDEMPOTENCY_KEY_REUSED_FOR_DIFFERENT_PLAN' });
-  if (claim.action === 'reconcile') return res.status(409).json({ error: 'BILLING_CHECKOUT_RECONCILIATION_REQUIRED' });
-  if (claim.action === 'processing') {
-    return res.status(409).json({ error: 'BILLING_CHECKOUT_IN_PROGRESS', message: 'Resume the original checkout or contact support.' });
-  }
-
-  try {
-    if (claim.action === 'retrieve') {
-      const session = await getStripeClient().checkout.sessions.retrieve(claim.sessionId);
-      if (session.id !== claim.sessionId) throw new Error('STRIPE_CHECKOUT_SESSION_MISMATCH');
-      if (session.status === 'expired') {
-        await prisma.billingCheckoutAttempt.updateMany({
-          where: { userId: apiKey.userId, providerSessionId: claim.sessionId, status: 'created' }, data: { status: 'expired' },
-        });
-      }
-      if (!session.url || session.status !== 'open') return res.status(409).json({ error: 'BILLING_CHECKOUT_ALREADY_FINALIZED' });
-      if (!claim.samePlan) return res.status(409).json({ error: 'BILLING_CHECKOUT_IN_PROGRESS' });
-      return res.json({ url: session.url, reused: true });
-    }
-    const { user } = claim;
-    const urls = getBillingRedirectUrls();
-    const session = await getStripeClient().checkout.sessions.create({
-      mode: 'subscription',
-      line_items: [{ price: getStripePriceId(plan), quantity: 1 }],
-      success_url: urls.successUrl,
-      cancel_url: urls.cancelUrl,
-      automatic_tax: { enabled: true },
-      tax_id_collection: { enabled: true },
-      billing_address_collection: 'required',
-      allow_promotion_codes: true,
-      client_reference_id: String(user.id),
-      customer: user.subscriptionCustomerId || undefined,
-      customer_email: user.subscriptionCustomerId ? undefined : user.email,
-      metadata: {
-        drapixai_user_id: String(user.id),
-        plan,
-      },
-      subscription_data: {
-        metadata: {
-          drapixai_user_id: String(user.id),
-          plan,
-        },
-      },
-    }, {
-      idempotencyKey: getStripeRequestIdempotencyKey(user.id, keyHash),
-    });
-    if (!session.url) throw new Error('STRIPE_CHECKOUT_URL_MISSING');
-    await prisma.billingCheckoutAttempt.update({
-      where: { userId_idempotencyKeyHash: { userId: user.id, idempotencyKeyHash: keyHash } },
-      data: {
-        providerSessionId: session.id,
-        status: 'created',
-        expiresAt: session.expires_at
-          ? new Date(session.expires_at * 1000)
-          : new Date(Date.now() + BILLING_CHECKOUT_TTL_MS),
-      },
-    });
-    await appendSecurityAudit(prisma, {
-      actorUserId: user.id,
-      actorRole: 'brand_admin',
-      action: 'billing.checkout.created',
-      targetType: 'billing_plan',
-      targetId: plan,
-      requestId: auditRequestId,
-      ip: req.ip,
-      metadata: { plan },
-    });
-    return res.json({ url: session.url, reused: false });
-  } catch (error) {
-    await prisma.billingCheckoutAttempt.updateMany({
-      where: { userId: apiKey.userId, idempotencyKeyHash: keyHash, providerSessionId: null },
-      data: { status: 'failed' },
-    }).catch(() => undefined);
-    console.error('Stripe checkout creation failed:', formatLogError(error));
-    return res.status(502).json({ error: 'BILLING_PROVIDER_UNAVAILABLE' });
-  }
-});
+// Retain historical reconciliation and account servicing. All new enrollment
+// goes through the authenticated Razorpay router, including in sandbox.
+router.post('/checkout', (_req, res) => billingDisabled(res));
 
 router.post('/portal', async (req: BillingRequest, res) => {
   res.setHeader('Cache-Control', 'no-store');

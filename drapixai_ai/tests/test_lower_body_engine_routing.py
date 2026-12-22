@@ -3,6 +3,8 @@ from __future__ import annotations
 import sys
 import types
 import unittest
+from dataclasses import replace
+from drapixai_ai.configs.settings import settings
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -34,6 +36,8 @@ class LowerBodyEngineRoutingTests(unittest.TestCase):
 
         with (
             patch.dict(sys.modules, {"fashn_vton": fake_module}),
+            patch("drapixai_ai.engines.fashn_vton.settings",
+                  replace(settings, enable_lower_body=True, fashn_release_cells="tops:standard,bottoms:standard")),
             patch("drapixai_ai.engines.fashn_vton.verify_lower_body_artifacts", return_value={"identity_sha256": "unit-test"}),
             patch("drapixai_ai.engines.fashn_vton.OutputSafetyChecker") as checker,
         ):
@@ -106,9 +110,15 @@ class LowerBodyEngineRoutingTests(unittest.TestCase):
                 pipeline._engine_for("lower:shorts")
 
     def test_tryon_service_routes_lower_categories_to_dedicated_queue(self) -> None:
-        self.assertFalse(TryOnService._is_lower_body("upper"))
-        self.assertTrue(TryOnService._is_lower_body("lower"))
-        self.assertTrue(TryOnService._is_lower_body("lower:leggings"))
+        service = TryOnService.__new__(TryOnService)
+        service.upper_queue, service.lower_queue = Mock(), Mock()
+        config = replace(settings, enable_lower_body=True, fashn_release_cells="tops:standard,bottoms:standard")
+        with patch("drapixai_ai.services.tryon_service.settings", config), \
+                patch("drapixai_ai.services.tryon_service.write_transient_bytes", return_value="ref"):
+            for kind in ("upper", "lower", "lower:leggings", "bottoms"):
+                job = service.enqueue_tryon("fixture", b"p", b"c", garment_type=kind, subscription_quota_reserved=True)
+                queue = service.upper_queue if kind == "upper" else service.lower_queue
+                self.assertIs(job, queue.enqueue.return_value)
 
     def test_adaptive_batch_key_separates_upper_and_lower(self) -> None:
         upper = AdaptiveBatchWorker._compatibility_key(
@@ -139,7 +149,7 @@ class LowerBodyEngineRoutingTests(unittest.TestCase):
         engine = Mock()
         image = Image.new("RGB", (32, 48))
         with (
-            patch("drapixai_ai.pipeline.tryon_pipeline.settings", SimpleNamespace(enable_lower_body=True, garment_condition_max_edge=1536)),
+            patch("drapixai_ai.pipeline.tryon_pipeline.settings", replace(settings, enable_lower_body=True, fashn_release_cells="bottoms:standard")),
             patch.object(pipeline, "_engine_for", return_value=engine),
             patch("drapixai_ai.pipeline.tryon_pipeline.validate_lower_body_person", return_value=LowerBodyValidation(False, "MULTI_PERSON_UNSUPPORTED")),
         ):
@@ -151,7 +161,7 @@ class LowerBodyEngineRoutingTests(unittest.TestCase):
         pipeline = DrapixAITryOnPipeline.__new__(DrapixAITryOnPipeline)
         image = Image.new("RGB", (32, 48))
         with (
-            patch("drapixai_ai.pipeline.tryon_pipeline.settings", SimpleNamespace(enable_lower_body=True, garment_condition_max_edge=1536)),
+            patch("drapixai_ai.pipeline.tryon_pipeline.settings", replace(settings, enable_lower_body=True, fashn_release_cells="bottoms:standard")),
             patch.object(pipeline, "_engine_for") as build,
             patch("drapixai_ai.pipeline.tryon_pipeline.validate_lower_body_person", return_value=LowerBodyValidation(False, "CROSSED_LEGS_UNSUPPORTED")),
         ):

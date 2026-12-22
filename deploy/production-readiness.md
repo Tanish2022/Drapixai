@@ -88,7 +88,11 @@ On Windows, you can create those files with generated secrets first:
 powershell -ExecutionPolicy Bypass -File deploy\scripts\init-production-env.ps1
 ```
 
-Before starting anything, source the relevant env file and validate it:
+The production template deliberately fails live startup with both billing providers off. For an approved Razorpay-only configuration set `DRAPIXAI_RAZORPAY_BILLING_ENABLED=1` and leave both Stripe switches at zero. Supply the live key ID, key secret, separate webhook secret and account ID through the managed secret provider. No Stripe account, keys or prices are needed. If Stripe is enabled, live mode, `usd`, two distinct price IDs and both managed Stripe secrets are required.
+
+Provider readiness leaves enrollment, registration and shopper intake closed. Before a separately approved Razorpay enrollment, validate the subscription count, `public-v1` trial and distinct Starter and Growth plan IDs for INR and USD. Confirm both currencies against signed webhook and invoice fixtures. Keep credentials out of the env files and shell history.
+
+Validate the env set first. Run the API runtime check in an isolated environment with the managed values injected, since sourcing the non-secret configuration alone cannot supply provider credentials.
 
 ```bash
 set -a

@@ -10,11 +10,14 @@ export const lockShopifyLifecycle = async (tx: Prisma.TransactionClient, shop: s
   if (!lock?.acquired) throw new DatabaseLockBusy();
 };
 
-export const deactivateShopifyInstallation = async (prisma: PrismaClient, shop: string, status: 'uninstalled' | 'disconnected' | 'redacting') =>
+export const deactivateShopifyInstallation = async (prisma: PrismaClient, shop: string, status: 'uninstalled' | 'disconnected' | 'redacting', triggeredAt?: Date) =>
   runDatabaseTransaction(prisma, async tx => {
     await lockShopifyLifecycle(tx, shop);
-    await tx.shopifyTokenLease.deleteMany({where: {shopDomain: shop}});
     const current = await tx.shopifyInstallation.findUnique({where: {shopDomain: shop}});
+    // Compare under the reinstall lock, before even dropping a token lease.
+    if (current && triggeredAt && triggeredAt < current.installedAt) return null;
+    if (status === 'uninstalled' && current?.status === 'uninstalled') return null;
+    await tx.shopifyTokenLease.deleteMany({where: {shopDomain: shop}});
     if (!current) return null;
     const nextStatus = current.status === 'redacting' ? 'redacting' : status;
     const installation = await tx.shopifyInstallation.update({where: {id: current.id}, data: {

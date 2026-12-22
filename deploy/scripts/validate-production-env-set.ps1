@@ -16,11 +16,13 @@ function Resolve-EnvPath {
 function Get-EnvValue {
     param(
         [string]$Path,
-        [string]$Key
+        [string]$Key,
+        [string]$DefaultIfAbsent
     )
 
     $line = Get-Content -LiteralPath $Path | Where-Object { $_ -match "^$([regex]::Escape($Key))=" } | Select-Object -Last 1
     if (-not $line) {
+        if ($PSBoundParameters.ContainsKey('DefaultIfAbsent')) { return $DefaultIfAbsent }
         throw "Missing required key $Key in $Path"
     }
 
@@ -71,7 +73,7 @@ function Assert-OptionalEmpty {
 function Assert-ExactValue {
     param([string]$Path, [string]$Key, [string]$Expected)
     $actual = Get-EnvValue -Path $Path -Key $Key
-    if ($actual -ne $Expected) {
+    if ($actual -cne $Expected) {
         throw "Invalid value for $Key in $Path; expected $Expected"
     }
 }
@@ -95,7 +97,7 @@ function Assert-Prefix {
 function Assert-StripePriceId {
     param([string]$Path, [string]$Key)
     $value = Get-EnvValue -Path $Path -Key $Key
-    if ($value -notmatch '^price_[A-Za-z0-9]+$') {
+    if ($value -cnotmatch '^price_[A-Za-z0-9]+$') {
         throw "Value for $Key in $Path must be a Stripe Price ID"
     }
 }
@@ -171,8 +173,7 @@ Assert-RequiredKeys $apiEnv @(
     "DRAPIXAI_ADMIN_TOKEN", "DRAPIXAI_ADMIN_TOTP_SECRET",
     "DRAPIXAI_STOREFRONT_TOKEN_SECRET", "DRAPIXAI_AUDIT_LOG_SECRET",
     "DRAPIXAI_API_ENVIRONMENT", "DRAPIXAI_WEBHOOK_ENCRYPTION_KEY",
-    "DRAPIXAI_WEB_BASE_URL", "DRAPIXAI_STRIPE_BILLING_ENABLED", "DRAPIXAI_STRIPE_LIVE_MODE", "DRAPIXAI_STRIPE_CURRENCY",
-    "DRAPIXAI_STRIPE_PRICE_STARTER", "DRAPIXAI_STRIPE_PRICE_GROWTH",
+    "DRAPIXAI_WEB_BASE_URL",
     "DRAPIXAI_S3_SERVER_SIDE_ENCRYPTION", "DRAPIXAI_S3_KMS_KEY_ID", "S3_BUCKET", "AWS_REGION",
     "DRAPIXAI_AWS_USE_WORKLOAD_IDENTITY", "SMTP_HOST", "SMTP_PORT",
     "SMTP_USER", "SMTP_PASS", "SMTP_FROM", "DRAPIXAI_API_RELEASE_IMAGE", "DRAPIXAI_WEB_RELEASE_IMAGE"
@@ -183,18 +184,33 @@ Assert-MinLength $apiEnv "DRAPIXAI_AUTH_SYNC_TOKEN" 32
 Assert-MinLength $apiEnv "DRAPIXAI_DASHBOARD_PROXY_TOKEN" 32
 Assert-MinLength $apiEnv "DRAPIXAI_AI_SERVICE_TOKEN" 32
 Assert-MinLength $apiEnv "DRAPIXAI_ADMIN_TOKEN" 32
-if ($apiEnv["DRAPIXAI_ADMIN_BOOTSTRAP_ENABLED"] -eq "1") {
+if ((Get-EnvValue $apiEnv "DRAPIXAI_ADMIN_BOOTSTRAP_ENABLED" "0") -eq "1") {
     Assert-MinLength $apiEnv "DRAPIXAI_ADMIN_PASSWORD" 12
 }
 Assert-MinLength $apiEnv "DRAPIXAI_ADMIN_TOTP_SECRET" 16
 Assert-MinLength $apiEnv "DRAPIXAI_STOREFRONT_TOKEN_SECRET" 32
 Assert-MinLength $apiEnv "DRAPIXAI_AUDIT_LOG_SECRET" 32
-Assert-ExactValue $apiEnv "DRAPIXAI_STRIPE_BILLING_ENABLED" "1"
-Assert-ExactValue $apiEnv "DRAPIXAI_STRIPE_LIVE_MODE" "1"
-Assert-ExactValue $apiEnv "DRAPIXAI_STRIPE_CURRENCY" "usd"
-Assert-StripePriceId $apiEnv "DRAPIXAI_STRIPE_PRICE_STARTER"
-Assert-StripePriceId $apiEnv "DRAPIXAI_STRIPE_PRICE_GROWTH"
 Assert-ExactValue $apiEnv "DRAPIXAI_API_ENVIRONMENT" "live"
+$stripe = Get-EnvValue $apiEnv "DRAPIXAI_STRIPE_BILLING_ENABLED" "0"
+$razorpay = Get-EnvValue $apiEnv "DRAPIXAI_RAZORPAY_BILLING_ENABLED" "0"
+if ($stripe -notin @("0", "1") -or $razorpay -notin @("0", "1")) {
+    throw "Billing provider flags must be 0 or 1"
+}
+if ($stripe -eq "0" -and $razorpay -eq "0") {
+    throw "Live API requires at least one billing provider"
+}
+if ($stripe -eq "1") {
+    Assert-ExactValue $apiEnv "DRAPIXAI_STRIPE_LIVE_MODE" "1"
+    Assert-ExactValue $apiEnv "DRAPIXAI_STRIPE_CURRENCY" "usd"
+    Assert-StripePriceId $apiEnv "DRAPIXAI_STRIPE_PRICE_STARTER"
+    Assert-StripePriceId $apiEnv "DRAPIXAI_STRIPE_PRICE_GROWTH"
+    if ((Get-EnvValue $apiEnv "DRAPIXAI_STRIPE_PRICE_STARTER") -ceq (Get-EnvValue $apiEnv "DRAPIXAI_STRIPE_PRICE_GROWTH")) {
+        throw "Stripe price IDs must be distinct"
+    }
+}
+if ((Get-EnvValue $apiEnv "DRAPIXAI_TRYON_INTAKE_ENABLED") -notin @("0", "1")) {
+    throw "DRAPIXAI_TRYON_INTAKE_ENABLED must be 0 or 1"
+}
 Assert-Base64Bytes $apiEnv "DRAPIXAI_WEBHOOK_ENCRYPTION_KEY" 32
 Assert-ExactValue $apiEnv "DRAPIXAI_AWS_USE_WORKLOAD_IDENTITY" "1"
 Assert-OptionalEmpty $apiEnv "AWS_ACCESS_KEY_ID"
@@ -217,7 +233,6 @@ foreach ($entry in @{
     DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256 = "93a662649c68b7346e192621d653a0ef3e1df6e94a66ee77ffde4af0394d8fe5"
     DRAPIXAI_EXCELLENT_LATENCY_MS = "10000"
     DRAPIXAI_MAX_PUBLISHABLE_LATENCY_MS = "12000"
-    DRAPIXAI_TRYON_INTAKE_ENABLED = "1"
     DRAPIXAI_REVIEW_RETENTION_DAYS = "0"
     DRAPIXAI_ENABLE_LOWER_BODY = "0"
 }.GetEnumerator()) {

@@ -9,7 +9,7 @@ import {
   readAdminSessionToken,
 } from '@/app/lib/admin-session';
 import { SERVER_API_BASE_URL } from '@/app/lib/server-env';
-import { postCredentials, signInUnavailableResponse } from '@/app/lib/session-auth';
+import { postCredentials, retryHeaders, signInUnavailableResponse } from '@/app/lib/session-auth';
 import { noStoreJson, readSessionBody, rejectCrossOriginRequest } from '@/app/lib/request-guard';
 import { sessionCookie, retireLegacySessionCookie, clearSessionCookies } from '@/app/lib/session-cookie';
 
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
   if (!loginResponse || loginResponse.status >= 500) return signInUnavailableResponse();
 
   if (!loginResponse.ok) {
-    if (loginResponse.status === 429) return noStoreJson({ error: 'RATE_LIMITED' }, { status: 429 });
+    if (loginResponse.status === 429) return noStoreJson({ error: 'RATE_LIMITED' }, { status: 429, headers: retryHeaders(loginResponse) });
     return noStoreJson({ error: 'ADMIN_ACCESS_DENIED' }, { status: 403 });
   }
 

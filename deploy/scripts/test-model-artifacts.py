@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -37,6 +38,17 @@ class CheckpointLayoutTests(unittest.TestCase):
         (self.root / "shards" / "part.safetensors").write_bytes(b"synthetic")
         self.index("./shards/part.safetensors")
         self.assertEqual(checker.verify(self.root)["shardReferences"], 1)
+
+    def test_finetuned_or_inconsistent_mode_cannot_fall_back_to_layout_only(self):
+        (self.root / "marker.txt").write_text("layout only")
+        for mode, pin in (("finetuned", ""), ("stock", "a" * 64), ("typo", "")):
+            with self.subTest(mode=mode):
+                run = subprocess.run([sys.executable, checker.__file__, str(self.root)],
+                                     env=dict(os.environ, DRAPIXAI_FASHN_PACKAGE_MODE=mode,
+                                              DRAPIXAI_FASHN_PACKAGE_SHA256=pin),
+                                     capture_output=True, timeout=10)
+                self.assertEqual(run.returncode, 1)
+                self.assertEqual(json.loads(run.stdout)["reason"], "MODEL_PACKAGE_PIN_REQUIRED")
 
     def test_escape_names_rejected(self):
         for name in ["../outside", "shards/../../outside", "/etc/passwd", "C:/outside", "C:outside", "\\\\host\\share", "shards\\part", "part\x00.bin"]:

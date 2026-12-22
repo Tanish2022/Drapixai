@@ -2,6 +2,7 @@ import type { cookies } from 'next/headers';
 import { noStoreJson } from './request-guard';
 import { SERVER_API_BASE_URL } from './server-env';
 import { sessionCookie } from './session-cookie';
+import { authClientHeaders } from './auth-client';
 
 type CookieStore = Awaited<ReturnType<typeof cookies>>;
 type Revocation = {
@@ -14,7 +15,8 @@ type Revocation = {
 const revoke = async (key: string) => {
   const response = await fetch(`${SERVER_API_BASE_URL}/auth/logout`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${key}` },
+    headers: { Authorization: `Bearer ${key}`, ...await authClientHeaders() },
+    redirect: 'error',
     cache: 'no-store',
     signal: AbortSignal.timeout(5000),
   }).catch(() => null);

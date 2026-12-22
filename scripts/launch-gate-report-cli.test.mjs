@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,6 +30,51 @@ test('status reads evidence without executing repository commands or creating a 
 });
 
 const commit = 'c'.repeat(40);
+test('a matching artifact digest cannot promote an audit failure to a launch approval', () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'drapixai-audit-evidence-'));
+  try {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^GIT_/i.test(k)));
+    env.GIT_CONFIG_NOSYSTEM='1';
+    env.GIT_CONFIG_GLOBAL=path.join(cwd,'no-user-config');
+    const git = (...args) => {
+      const result = spawnSync('git',args,{cwd,env,encoding:'utf8',timeout:10000});
+      assert.equal(result.status,0,result.stderr);
+      return result.stdout.trim();
+    };
+    git('init','--quiet');
+    git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','--no-gpg-sign','--allow-empty','-m','fixture');
+    const releaseCommit = git('rev-parse','HEAD');
+    const gate = 'audit-chain-staging';
+    fs.mkdirSync(path.join(cwd,'deploy'));
+    fs.writeFileSync(path.join(cwd,'deploy','launch-gates.json'),JSON.stringify({
+      repository:[],releaseEvidence:[{id:gate}],
+    }));
+    const dir = path.join(cwd,'runtime','launch-evidence');
+    fs.mkdirSync(dir,{recursive:true});
+    const original = {
+      site:'original', verifiedReadOnlyTarget:true, continuityPassed:false,
+      audit:{rows:796,unverified:1,linkBreaks:0,firstError:'ENTRY_HASH_MISMATCH',firstInvalidEntryId:463,passed:false},
+      mfa:{enabled:2,stored:2,aligned:true,activeKey:true,readable:2,passed:true},
+    };
+    const bytes = JSON.stringify({releaseCommit,privateStaging:true,livePayments:false,original});
+    fs.writeFileSync(path.join(dir,'audit-chain.json'),bytes);
+    fs.writeFileSync(path.join(dir,'approved-evidence.json'),JSON.stringify({
+      schemaVersion:1,releaseCommit,gates:{[gate]:{
+        status:'PASS',evidence:'runtime/launch-evidence/audit-chain.json',
+        sha256:createHash('sha256').update(bytes).digest('hex'),
+        verifiedBy:'synthetic reviewer',verifiedAt:new Date().toISOString(),
+      }},
+    }));
+    const r = spawnSync(process.execPath,[script,'--scope=status'],{cwd,env,encoding:'utf8',timeout:10000});
+    assert.equal(r.status,0,r.stderr);
+    assert.match(r.stdout,/original or isolated audit and MFA continuity is unverified/);
+    assert.match(r.stdout,/PENDING audit-chain-staging/);
+    assert.doesNotMatch(r.stdout,/PASS audit-chain-staging/);
+  } finally {
+    fs.rmSync(cwd,{recursive:true,force:true,maxRetries:4});
+  }
+});
+
 function candidate() {
   const scope = { fineTunedPackageSha256: {} };
   const evidence = { releaseCommit: commit, reviews: {} };
@@ -79,11 +125,41 @@ test('only an explicit public scope accepts a matching review, never an old summ
     assert.throws(() => validatePublicQuality(cwd, bytes, commit), /INCOMPLETE_PUBLIC_SCOPE/);
     Object.assign(scope, { markets: ['IN'], audiences: ['adults'], integrations: ['sdk'], billing: ['starter'] });
     write();
+    assert.throws(() => validatePublicQuality(cwd, bytes, commit), /INCOMPLETE_GLOBAL_MARKETS/);
+    scope.markets = ['IN', 'US'];
+    write();
     assert.throws(() => validatePublicQuality(cwd, Buffer.from('{"passed":true}'), commit), /WRONG_RELEASE/);
     validatePublicQuality(cwd, bytes, commit);
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test('public review retains all 300 attempts while only selected variants must qualify', () => {
+  const {scope, evidence} = candidate();
+  scope.stage = 'public';
+  evidence.excludedReviews = {};
+  for (const key of Object.keys(evidence.reviews)) {
+    if (key === 'one-piece-standard') continue;
+    scope.fineTunedPackageSha256[key] = null;
+    evidence.excludedReviews[key] = evidence.reviews[key];
+    delete evidence.reviews[key];
+  }
+  const hd = evidence.excludedReviews['one-piece-hd'];
+  const id = Object.keys(hd.outcomes)[0];
+  hd.outcomes[id] = 'unsafe';
+  hd.checks[id].wearer = false;
+  reviewQuality(scope, evidence, commit);
+  assert.throws(() => reviewQuality(scope, {...evidence, excludedReviews:{}}, commit), /INCOMPLETE_300_ATTEMPTS/);
+  const swapped = structuredClone(evidence);
+  delete swapped.excludedReviews['one-piece-hd'].outcomes[id];
+  swapped.excludedReviews['one-piece-hd'].outcomes['f'.repeat(64)] = 'unsafe';
+  assert.throws(() => reviewQuality(scope, swapped, commit), /UNMATCHED_PANELS/);
+  scope.fineTunedPackageSha256['one-piece-hd'] = hd.packageSha256;
+  assert.throws(() => reviewQuality(scope, evidence, commit), /SCOPE_MISMATCH/);
+  evidence.reviews['one-piece-hd'] = hd;
+  delete evidence.excludedReviews['one-piece-hd'];
+  assert.throws(() => reviewQuality(scope, evidence, commit), /UNSAFE_OUTCOME/);
 });
 
 test('disabled combinations cannot be silently approved or used to cover missing reviews', () => {

@@ -3,7 +3,7 @@ import { developerBlock } from './developer-spend';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { Prisma, PrismaClient, TryOnResult } from '@prisma/client';
 import { getPlanAccessContext } from './plans';
-import { accrueMeteredResult, meteredEnabled, meteredPeriod, meteredRate } from './metered-api';
+import { accrueMeteredResult, meteredEnabled, meteredPeriod, meteredTerms } from './metered-api';
 import { getUsagePeriodBounds, incrementUsageInTransaction, lockAccountUsage } from './usage';
 import { runDatabaseTransaction } from './database-transaction';
 import { appendSecurityAuditInTransaction } from './audit-log';
@@ -11,10 +11,22 @@ import { appendSecurityAuditInTransaction } from './audit-log';
 export type QuotaTicket = {
   id: string; userId: number; apiKeyId: number; requestId: string; kind: 'tryon' | 'legacy_render';
 };
+export type RecoveryBinding = { recoveryKey: string; requestDigest: string; recoveryProduct: string };
+
+const activeUsageKey = (tx: Prisma.TransactionClient, userId: number, apiKeyId: number, at: Date) =>
+  tx.apiKey.findFirst({
+    where: { id: apiKeyId, userId, isActive: true, revokedAt: null,
+      OR: [{ expiresAt: null }, { expiresAt: { gt: at } }] }, include: { user: true },
+  });
+
+export class TryOnAuthorizationChanged extends Error {
+  constructor() { super('TRYON_AUTHORIZATION_CHANGED'); }
+}
 
 export const reserveTryOnUsage = async (
   prisma: PrismaClient, userId: number, apiKeyId: number, requestId: string,
   kind: QuotaTicket['kind'] = 'tryon', at = new Date(), publicApi = false,
+  binding?: RecoveryBinding, requestedQuality: unknown = 'standard',
 ) => {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(requestId)
     || !['tryon', 'legacy_render'].includes(kind) || !Number.isFinite(at.getTime())) {
@@ -22,16 +34,27 @@ export const reserveTryOnUsage = async (
   }
   return runDatabaseTransaction(prisma, async (transaction) => {
     await lockAccountUsage(transaction, userId);
-    const key = await transaction.apiKey.findFirst({
-      where: { id: apiKeyId, userId, isActive: true, revokedAt: null,
-        OR: [{ expiresAt: null }, { expiresAt: { gt: at } }] }, include: { user: true },
-    });
+    const key = await activeUsageKey(transaction, userId, apiKeyId, at);
     if (!key) return { ok: false as const, reason: 'API_KEY_INACTIVE' as const };
+    if (binding) {
+      const previous = await transaction.usageReservation.findUnique({ where: { recoveryKey: binding.recoveryKey } });
+      if (previous) {
+        if (previous.userId !== userId || previous.apiKeyId !== apiKeyId || previous.kind !== kind
+            || previous.requestDigest !== binding.requestDigest || previous.recoveryProduct !== binding.recoveryProduct) {
+          return { ok: false as const, reason: 'IDEMPOTENCY_CONFLICT' as const };
+        }
+        return { ok: false as const, reason: 'REQUEST_ALREADY_RESERVED' as const };
+      }
+    }
     if (key.deliveryPausedAt) return { ok: false as const, reason: 'DELIVERY_CONFIRMATION_PAUSED' as const };
     const user = key.user;
     const plan = getPlanAccessContext({ ...user, at });
     const metered = publicApi && kind === 'tryon' && key.kind === 'manual'
       && user.planType === 'api_metered' && meteredEnabled();
+    if (requestedQuality !== (metered ? 'standard' : plan.quality)
+      || (key.serviceQuality && key.serviceQuality !== requestedQuality)) {
+      return { ok: false as const, reason: 'QUALITY_NOT_ENTITLED' as const };
+    }
     if (key.fundingMode && !metered) return { ok: false as const, reason: 'DEVELOPER_KEY_REQUIRES_REST' as const };
     if (metered) {
       const reason = await developerBlock(transaction, key, user.merchantMfaEnabled, at);
@@ -43,6 +66,7 @@ export const reserveTryOnUsage = async (
     if (await transaction.usageReservation.findUnique({ where: { requestId } })) {
       return { ok: false as const, reason: 'REQUEST_ALREADY_RESERVED' as const };
     }
+    const terms = metered ? await meteredTerms(transaction,userId) : null;
     const period = metered ? meteredPeriod(at) : getUsagePeriodBounds(user, at);
     if (period.periodEnd <= period.periodStart) throw new Error('QUOTA_PERIOD_INVALID');
     let draws: {packRef:string;credits:number}[] | null = [];
@@ -58,13 +82,14 @@ export const reserveTryOnUsage = async (
       const lots = kind === 'tryon' && user.subscriptionId && ['active','non_renewing'].includes(user.subscriptionStatus ?? '')
         && ['starter','growth','enterprise'].includes(plan.normalizedPlan)
         ? await balances(transaction, userId, user.subscriptionId, at) : [];
-      draws = allocate(lots, 'standard', period.periodEnd, (used._sum.renderCount || 0) + held < plan.quota);
+      draws = allocate(lots, plan.quality, period.periodEnd, (used._sum.renderCount || 0) + held < plan.quota);
       if (draws === null) return { ok: false as const, reason: 'QUOTA_EXCEEDED' as const };
     }
     const reservation = await transaction.usageReservation.create({ data: {
-      requestId, userId, apiKeyId, kind, quota: metered ? null : plan.quota, admittedAt: at,
-      meteredUnitMinor: metered && key.fundingMode !== 'prepaid' ? meteredRate : null,
-      prepaidUnitMinor: metered && key.fundingMode === 'prepaid' ? meteredRate : null,
+      recoveryKey: binding?.recoveryKey, recoveryProduct: binding?.recoveryProduct, requestDigest: binding?.requestDigest,
+      requestId, userId, apiKeyId, kind, quality: metered ? 'standard' : plan.quality, quota: metered ? null : plan.quota, admittedAt: at,
+      meteredUnitMinor: terms && key.fundingMode !== 'prepaid' ? terms.unitMinor : null,
+      prepaidUnitMinor: terms && key.fundingMode === 'prepaid' ? terms.unitMinor : null,
       periodStart: period.periodStart, periodEnd: period.periodEnd,
     } });
     if (draws.length) await transaction.subscriptionDraw.createMany({
@@ -72,7 +97,7 @@ export const reserveTryOnUsage = async (
     });
     const ticket: QuotaTicket = { id: reservation.id, userId, apiKeyId, requestId, kind };
     await auditReservation(transaction, ticket, 'billing.quota_reserved',
-      metered ? { unitAmountMinor: meteredRate, currency: 'INR' } : { quota: plan.quota });
+      terms ? { unitAmountMinor: terms.unitMinor, currency: terms.currency } : { quota: plan.quota });
     return { ok: true as const, ticket, plan };
   });
 };
@@ -90,17 +115,46 @@ const auditReservation = (transaction: Prisma.TransactionClient, ticket: QuotaTi
   metadata: { kind: ticket.kind, ...metadata },
 });
 
-export const markUsageDispatched = async (prisma: PrismaClient, ticket: QuotaTicket, renderId?: number) => {
+export const markUsageDispatched = async (prisma: PrismaClient, ticket: QuotaTicket, renderId?: number, leaseToken?: string) => {
   await runDatabaseTransaction(prisma, async (transaction) => {
     await lockAccountUsage(transaction, ticket.userId);
     const reservation = await readTicket(transaction, ticket);
     if (reservation.status !== 'reserved' || reservation.dispatchedAt) throw new Error('QUOTA_ALREADY_DISPATCHED');
+    // Reauthorize queued work under the same account lock used for budget changes.
+    // A denial here precedes transport, so the dispatcher can safely release the hold.
+    const now = new Date();
+    const key = await activeUsageKey(transaction, ticket.userId, ticket.apiKeyId, now);
+    if (!key || key.deliveryPausedAt) throw new TryOnAuthorizationChanged();
+    if (key.serviceQuality && key.serviceQuality !== reservation.quality) throw new TryOnAuthorizationChanged();
+    const { prepaidUnitMinor, meteredUnitMinor } = reservation;
+    if (prepaidUnitMinor !== null || meteredUnitMinor !== null) {
+      const { unitMinor: meteredRate } = await meteredTerms(transaction,ticket.userId);
+      const matchesFunding = key.fundingMode === 'prepaid'
+        ? prepaidUnitMinor === meteredRate && meteredUnitMinor === null
+        : meteredUnitMinor === meteredRate && prepaidUnitMinor === null;
+      if (!matchesFunding || ticket.kind !== 'tryon' || key.kind !== 'manual'
+        || key.user.planType !== 'api_metered' || !meteredEnabled()
+        || await developerBlock(transaction, key, key.user.merchantMfaEnabled, now, 'dispatch')) {
+        throw new TryOnAuthorizationChanged();
+      }
+    } else {
+      const current = getPlanAccessContext({ ...key.user, at: now });
+      if (key.fundingMode || !current.active || current.quality !== reservation.quality) throw new TryOnAuthorizationChanged();
+      if (ticket.kind === 'tryon') {
+        const draws = await transaction.subscriptionDraw.findMany({
+          where: { reservationId: ticket.id },
+          select: { pack: { select: { userId:true, subscriptionId:true, voidedAt:true, expiresAt:true } } },
+        });
+        if (draws.some(({pack})=>pack.userId !== ticket.userId || pack.subscriptionId !== key.user.subscriptionId
+          || (pack.voidedAt && pack.voidedAt <= now) || pack.expiresAt <= now)) throw new TryOnAuthorizationChanged();
+      }
+    }
     if (ticket.kind === 'legacy_render') {
       if (!renderId || !await transaction.render.findFirst({ where: { id: renderId, apiKeyId: ticket.apiKeyId } })) {
         throw new Error('QUOTA_RENDER_NOT_FOUND');
       }
     } else if (renderId !== undefined) throw new Error('QUOTA_KIND_MISMATCH');
-    await transaction.usageReservation.update({ where: { id: ticket.id }, data: { dispatchedAt: new Date(), renderId } });
+    await transaction.usageReservation.update({ where: { id: ticket.id }, data: { dispatchedAt: new Date(), renderId, leaseToken } });
     await auditReservation(transaction, ticket, 'billing.quota_dispatched');
   });
 };
@@ -110,7 +164,11 @@ export const releaseUndispatchedUsage = async (prisma: PrismaClient, ticket: Quo
     await lockAccountUsage(transaction, ticket.userId);
     const reservation = await readTicket(transaction, ticket);
     if (reservation.status !== 'reserved' || reservation.dispatchedAt) return false;
-    await transaction.usageReservation.update({ where: { id: ticket.id }, data: { status: 'released', settledAt: new Date() } });
+    // A busy queue can be polled again using the original nonce. No worker
+    // received this attempt, so it must not consume the logical request key.
+    await transaction.usageReservation.update({ where: { id: ticket.id }, data: {
+      status: 'released', settledAt: new Date(), recoveryKey: null, requestDigest: null,
+    } });
     await auditReservation(transaction, ticket, 'billing.quota_released', { reason: 'not_dispatched' });
     return true;
   });
@@ -121,12 +179,15 @@ export const releaseUndispatchedUsage = async (prisma: PrismaClient, ticket: Quo
 export const releaseProvenNoResultUsage = async (
   prisma: PrismaClient, ticket: QuotaTicket,
   reason: 'transport_not_invoked' | 'ai_not_dispatched' | 'ai_terminal_failure',
+  leaseToken?: string,
 ) => {
   if (ticket.kind !== 'tryon' || !['transport_not_invoked','ai_not_dispatched','ai_terminal_failure'].includes(reason)) throw new Error('QUOTA_RELEASE_PROOF_INVALID');
   return runDatabaseTransaction(prisma, async transaction => {
     await lockAccountUsage(transaction, ticket.userId);
     const reservation = await readTicket(transaction, ticket);
     if (reservation.status !== 'reserved' || reservation.tryOnResultId != null || reservation.renderId != null) return false;
+    if (leaseToken && reservation.dispatchedAt && reservation.leaseToken !== leaseToken) return false;
+    if (reason === 'transport_not_invoked' && reservation.transportAt && !reservation.terminalAt) return false;
     await transaction.usageReservation.update({ where: { id: ticket.id }, data: { status: 'released', settledAt: new Date() } });
     await auditReservation(transaction, ticket, 'billing.quota_released', { reason });
     return true;
@@ -181,11 +242,13 @@ export async function confirmDelivery(db: PrismaClient, userId: number, apiKeyId
         !timingSafeEqual(Buffer.from(proof, 'hex'), Buffer.from(hold.deliveryProof, 'hex'))) return false;
     const result = await tx.tryOnResult.findFirst({ where: { id: resultId, userId, apiKeyId, requestId: hold.requestId } });
     if (!result || !permits(result.productId)) return false;
+    const confirmedAt = new Date();
+    if (hold.deliveryDue <= confirmedAt) return false;
     if (hold.status === 'committed') return true;
-    if (hold.status !== 'reserved' || hold.deliveryDue <= new Date() || result.status !== 'generated') return false;
+    if (hold.status !== 'reserved' || result.status !== 'generated') return false;
     const billId = hold.meteredUnitMinor === null ? null : await accrueMeteredResult(tx, userId, hold.meteredUnitMinor);
     await incrementUsageInTransaction(tx, apiKeyId, hold.admittedAt, billId || hold.prepaidUnitMinor !== null || hold.draws.length ? null : hold);
-    await tx.usageReservation.update({ where: { id: hold.id }, data: { status: 'committed', settledAt: new Date(), billId } });
+    await tx.usageReservation.update({ where: { id: hold.id }, data: { status: 'committed', settledAt: confirmedAt, billId } });
     await tx.apiKey.update({ where: { id: apiKeyId }, data: { missedDeliveries: 0 } });
     await auditReservation(tx, { ...hold, kind: 'tryon' }, 'billing.quota_committed', {
       tryOnResultId: resultId, reason: 'delivery_confirmed',

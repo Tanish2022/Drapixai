@@ -8,6 +8,7 @@ datasource db {
 }
 
 model User {
+  founderInvitation FounderInvitation?
   creditPacks SubscriptionCreditPack[]
   developerAccount DeveloperAccount?
   id                              Int                   @id @default(autoincrement())
@@ -24,6 +25,7 @@ model User {
   mobileNumber                    String?
   themePreference                 String                @default("light")
   storeVerificationToken          String?
+  storeDomain                     String?
   storeVerifiedAt                 DateTime?
   verifiedStoreDomain             String?               @unique
   googleSubjectHash               String?               @unique
@@ -34,6 +36,9 @@ model User {
   planType                        String                @default("trial")
   selectedPlan                    String?
   subscriptionPlan                String?
+  subscriptionQuality             String                @default("standard")
+  subscriptionChanges             SubscriptionChange[]
+  topUpOrders                     TopUpOrder[]
   subscriptionStatus              String?
   subscriptionProvider            String?
   subscriptionCustomerId          String?                @unique
@@ -179,7 +184,40 @@ model BillingUsagePeriod {
   @@index([periodStart, periodEnd])
 }
 
+model FounderInvitation {
+  userId Int @id
+  user User @relation(fields:[userId], references:[id], onDelete: Restrict)
+  rank Int @unique
+  storeHash String
+  issuedAt DateTime @default(now())
+  award FounderAward?
+}
+
+model FounderAward {
+  slot Int @id
+  userId Int @unique
+  invitation FounderInvitation @relation(fields:[userId], references:[userId], onDelete: Restrict)
+  tier String
+  cohort String
+  registeredAt DateTime
+  stores FounderStore[]
+  subscriptionId String? @unique
+  startsAt DateTime?
+  endsAt DateTime?
+  dueAt DateTime?
+  forfeitedAt DateTime?
+}
+
+model FounderStore {
+  storeHash String @id
+  slot Int
+  award FounderAward @relation(fields:[slot], references:[slot], onDelete: Restrict)
+}
+
 model DeveloperAccount {
+  currency String @default("INR")
+  unitMinor Int @default(800)
+  @@unique([userId, currency])
   userId       Int @id
   user         User @relation(fields: [userId], references: [id], onDelete: Restrict)
   mandateValidUntil DateTime?
@@ -192,6 +230,7 @@ model DeveloperAccount {
 }
 
 model DeveloperFundingEvent {
+  currency String @default("INR")
   eventRef String @id
   operationRef String @unique
   bodyHash String
@@ -205,16 +244,54 @@ model DeveloperFundingEvent {
 }
 
 model WalletDeposit {
+  currency String @default("INR")
   paymentRef String @id
   userId Int
-  account DeveloperAccount @relation(fields: [userId], references: [userId], onDelete: Restrict)
+  account DeveloperAccount @relation(fields: [userId, currency], references: [userId, currency], onDelete: Restrict)
   amountMinor Int
   reversedMinor Int @default(0)
   createdAt DateTime @default(now())
   @@index([userId])
 }
 
+model SubscriptionChange {
+  id String @id @default(uuid())
+  userId Int
+  user User @relation(fields:[userId],references:[id],onDelete:Restrict)
+  subscriptionId String
+  effectiveAt DateTime
+  plan String
+  quality String
+  providerPlanId String
+  currency String
+  amountMinor Int
+  requestHash String
+  status String
+  createdAt DateTime @default(now())
+  @@unique([userId,requestHash])
+  @@unique([subscriptionId,effectiveAt])
+}
+
+model TopUpOrder {
+  id String @id @default(uuid())
+  userId Int
+  user User @relation(fields:[userId],references:[id],onDelete:Restrict)
+  subscriptionId String
+  requestHash String
+  providerOrderId String? @unique
+  settledBy String? @unique
+  paymentRef String? @unique
+  credits Int
+  amountMinor Int
+  currency String
+  status String
+  createdAt DateTime @default(now())
+  @@unique([userId,requestHash])
+  @@index([userId,createdAt])
+}
+
 model SubscriptionCreditPack {
+  sequence Int @unique @default(autoincrement())
   paymentRef String @id
   userId Int
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
@@ -238,6 +315,15 @@ model SubscriptionDraw {
 }
 
 model UsageReservation {
+  quality String @default("standard")
+  recoveryKey      String?   @unique
+  requestDigest    String?
+  recoveryProduct  String?
+  leaseToken       String?   @unique
+  transportAt      DateTime?
+  terminalAt       DateTime?
+  slotClearedAt    DateTime?
+  @@index([slotClearedAt, admittedAt])
   draws SubscriptionDraw[]
   prepaidUnitMinor Int?
   @@index([apiKeyId, status, settledAt])
@@ -270,6 +356,7 @@ model UsageReservation {
 }
 
 model ApiUsageBill {
+  currency String @default("INR")
   id          String   @id @default(uuid())
   userId      Int
   periodStart DateTime
@@ -534,6 +621,7 @@ model StoreTrialClaim {
 }
 
 model BillingCheckoutAttempt {
+  quality String @default("standard")
   id                String   @id @default(uuid())
   userId            Int
   idempotencyKeyHash String

@@ -44,6 +44,12 @@ async function main() {
     await assert.rejects(worker().acknowledge(id,{userId:13,mfaVerified:true}),/FORBIDDEN/);
     const results=await Promise.all([11,12].map(userId=>worker().acknowledge(id,{userId,mfaVerified:true})));
     assert.equal(results.filter(Boolean).length,1);
+    const incidentKey='drapixai:{deletion-alerts}:due:'+id;
+    assert.equal(await control.hGet(incidentKey,'acknowledgedBy'),results[0]?'11':'12');
+    assert.equal(await control.hGet(incidentKey,'acknowledgedAt'),String(12*60000));
+    for (const who of ['founder','technicalLead']) for (const channel of ['email','whatsapp','dashboard']) {
+      assert.ok(sent.has([id,who,channel,0].join(':')));
+    }
     minute=15;
     await worker().raise({...event,reason:'deadline'});
     await worker().tick();
@@ -134,6 +140,30 @@ async function main() {
     assert.equal(await control.zCard(admission.ADMISSION_KEYS.global),1);assert.equal(await control.sendCommand(['ZSCORE',admission.ADMISSION_KEYS.global,b.token]),'inf');
     await admission.reconcileTerminalTryOn(control,b.token,runId,'owned-terminal-proof');
     pass('Operator reconciliation is identity-bound, exact-token scoped and preserves another tenant hold');
+    const linked = await acquire(10);
+    linked.reservationId = crypto.randomUUID();
+    await admission.dispatchTryOnSlot(linked);
+    await admission.closeTryOnConcurrencyForTests();
+    await admission.reconcileTerminalTryOn(control,linked.token,runId,'owned-terminal-proof');
+    const marker = linked.token + ':' + linked.reservationId;
+    assert.deepEqual(await admission.recoverySlots.proofs(),[marker]);
+    assert.equal(await admission.recoverySlots.clear(linked.token,10),true);
+    assert.equal(await admission.recoverySlots.consume(marker),1);
+    assert.equal(await admission.recoverySlots.consume(marker),0);
+    assert.equal(await control.zCard(admission.ADMISSION_KEYS.global),0);
+    pass('After restart an operator release journals the exact durable reservation until SQL consumes it');
+    const outage = await acquire(10);
+    outage.reservationId = crypto.randomUUID();
+    await admission.dispatchTryOnSlot(outage);
+    admission.observeTryOnTerminalResponse(outage,receipt(outage,'terminal'));
+    outage.journalTerminal = true;
+    await admission.releaseTryOnSlot(outage);
+    await admission.closeTryOnConcurrencyForTests();
+    const journal = await admission.recoverySlots.proofs();
+    assert.deepEqual(journal,[outage.token + ':' + outage.reservationId]);
+    await admission.recoverySlots.consume(journal[0]);
+    assert.equal(await control.hLen(admission.ADMISSION_KEYS.work),0);
+    pass('Terminal evidence survives a database outage and API restart without leaking the slot');
     const cancel=new AbortController(),reserved=await acquire(12,cancel.signal);cancel.abort();await wait(50);assert.equal(reserved.signal.aborted,true);await assert.rejects(admission.dispatchTryOnSlot(reserved),/LEASE_LOST/);
     process.env.DRAPIXAI_TRYON_RESERVATION_MAX_MS='100';const bounded=await acquire(13);await wait(200);assert.equal(bounded.signal.aborted,true);await assert.rejects(admission.dispatchTryOnSlot(bounded),/LEASE_LOST/);delete process.env.DRAPIXAI_TRYON_RESERVATION_MAX_MS;
     pass('Client abort and an absolute pre-dispatch deadline stop renewal and cannot start remote work');

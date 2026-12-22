@@ -3,6 +3,15 @@ set -euo pipefail
 
 # Exercise the actual shell entry point with a synthetic ss executable. This
 # never scans a host, starts a service or changes any network configuration.
+# Git Bash often resolves python3 to a Microsoft Store shortcut. Use the
+# configured Python 3 interpreter only in this test and its child Bash.
+if [[ "$OSTYPE" == msys* ]]; then
+  listener_python="$(cygpath -u "${DRAPIXAI_PYTHON:-$(command -v python.exe)}")"
+  "$listener_python" -c 'import sys; sys.exit(sys.version_info.major != 3)'
+  export listener_python
+  python3() { "$listener_python" "$@"; }
+  export -f python3
+fi
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/drapixai-private-listeners.XXXXXX")"
 cleanup() {

@@ -18,7 +18,7 @@ GRANT USAGE ON SCHEMA public TO drapixai_staging_funding;
 GRANT SELECT ("id","customerId","planType") ON public."User" TO drapixai_staging_funding;
 GRANT SELECT, INSERT ("userId"), UPDATE ("mandateRevision","mandateValidUntil","fundingBlockedAt","closedAt")
   ON public."DeveloperAccount" TO drapixai_staging_funding;
-GRANT SELECT, INSERT ("paymentRef","userId","amountMinor"), UPDATE ("reversedMinor")
+GRANT SELECT, INSERT ("paymentRef","userId","amountMinor","currency"), UPDATE ("reversedMinor")
   ON public."WalletDeposit" TO drapixai_staging_funding;
 GRANT SELECT, INSERT ON public."DeveloperFundingEvent" TO drapixai_staging_funding;
 GRANT SELECT ("id","userId","prepaidUnitMinor","status") ON public."UsageReservation" TO drapixai_staging_funding;

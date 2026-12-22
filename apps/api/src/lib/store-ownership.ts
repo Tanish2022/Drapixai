@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { TRIAL_PLANS } from './trial-terms';
 import type { Prisma } from '@prisma/client';
 import { parse } from 'parse5';
 import { getDomain } from 'tldts';
@@ -77,7 +78,7 @@ export async function mayLinkStore(db: Prisma.TransactionClient, userId: number,
     OR: [{ status: { in: ['creating','created','failed','reconcile'] } },
       { status: 'ended', expiresAt: { gt: new Date() }, trialInvoiceId: null },
       { status: { in: ['completed', 'ended'] }, trialInvoiceId: { not: null },
-        user: { planType: 'trial', trialExpiresAt: { gt: new Date() } } }] },
+        user: { planType: { in: TRIAL_PLANS }, trialExpiresAt: { gt: new Date() } } }] },
     orderBy: { createdAt: 'desc' }, select: { id: true } });
   if (!pending) return true;
   const hashes = trialIdentities({ verifiedStoreDomain: null, storeVerifiedAt: null },

@@ -3,9 +3,7 @@ import { observeTryOnIntakeRejection } from './operational-metrics';
 
 export const isTryOnIntakeEnabled = () => {
   const configured = String(process.env.DRAPIXAI_TRYON_INTAKE_ENABLED || '').trim();
-  if (configured === '1') return true;
-  if (configured === '0') return false;
-  return process.env.NODE_ENV !== 'production';
+  return configured === '1';
 };
 
 export const requireTryOnIntake: RequestHandler = (_req, res, next) => {

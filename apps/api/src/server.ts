@@ -1,5 +1,6 @@
 import { processFeedImports } from './services/catalog-feed-worker';
 import { releaseMissedDeliveries } from './lib/quota-reservations';
+import { reconcileTryOns } from './services/tryon-reconciliation';
 import { isTryOnIntakeEnabled } from './lib/tryon-intake';
 import { issueMonthlyApiBills } from './lib/metered-api';
 import { stockFashnHeaders, stockWorkerReady, STOCK_UPPER_CACHE, STOCK_UPPER_PROFILE } from './lib/stock-fashn-receipt';
@@ -18,7 +19,7 @@ import analyticsRoutes from './routes/analytics';
 import adminRoutes from './routes/admin';
 import publicRoutes from './routes/public';
 import accountRoutes from './routes/account';
-import shopifyRoutes from './routes/shopify';
+import shopifyRoutes, { disabledShopifyStatus } from './routes/shopify';
 import shopifyEmbeddedRoutes from './routes/shopify-embedded';
 import shopifyStorefrontRoutes from './routes/shopify-storefront';
 import shopifyWebhookRoutes from './routes/shopify-webhooks';
@@ -43,6 +44,7 @@ import { inputValidationMiddleware } from './lib/input-validation';
 import { aiFetch, assertAiMtlsConfiguration } from './lib/ai-client';
 import { admissionEpoch, isTryOnAdmissionAcknowledged } from './lib/tryon-concurrency';
 import { assertStripeEnvironment } from './lib/billing';
+import { productionBillingErrors } from './lib/billing-enrollment';
 import { assertSmtpConfiguration } from './services/emailer';
 import { getEmailDeliveryConfig, stagingMailDisabled } from './lib/email-delivery-policy';
 import { mountEmailWebhook } from './routes/email-webhooks';
@@ -159,7 +161,7 @@ const requireProductionConfig = () => {
     }
   }
   const apiEnvironment = requireValue('DRAPIXAI_API_ENVIRONMENT');
-  if (apiEnvironment && !['live', 'sandbox'].includes(apiEnvironment)) {
+  if (apiEnvironment && (!['live', 'sandbox'].includes(apiEnvironment) || apiEnvironment !== process.env.DRAPIXAI_API_ENVIRONMENT)) {
     weak.push('DRAPIXAI_API_ENVIRONMENT must equal live or sandbox');
   }
   const secretsProvider = requireValue('DRAPIXAI_SECRETS_PROVIDER');
@@ -167,11 +169,7 @@ const requireProductionConfig = () => {
     weak.push('DRAPIXAI_SECRETS_PROVIDER must use aws-secrets-manager or mounted-file in production');
   }
   requireExact('DRAPIXAI_AWS_USE_WORKLOAD_IDENTITY', '1');
-  requireExact('DRAPIXAI_STRIPE_LIVE_MODE', apiEnvironment === 'live' ? '1' : '0');
-  if (apiEnvironment === 'live') requireExact('DRAPIXAI_STRIPE_BILLING_ENABLED', '1');
-  if (apiEnvironment === 'live' || process.env.DRAPIXAI_STRIPE_BILLING_ENABLED === '1') {
-    requireExact('DRAPIXAI_STRIPE_CURRENCY', 'usd');
-  }
+  weak.push(...productionBillingErrors(process.env));
   if (secretsProvider === 'aws-secrets-manager' && process.env.DRAPIXAI_AWS_USE_WORKLOAD_IDENTITY !== '1') {
     weak.push('AWS Secrets Manager must be bootstrapped with workload identity');
   }
@@ -309,6 +307,7 @@ async function readGpuQueueDepth(): Promise<number> {
 }
 
 const sdkExposedHeaders = [
+  'x-drapixai-reservation-id',
   'x-drapixai-delivery-nonce',
   'x-drapixai-tryon-result-id',
   'x-drapixai-engine',
@@ -404,6 +403,7 @@ app.use('/account', accountRoutes);
 app.use('/billing', billingRoutes);
 app.use('/admin', adminRoutes);
 if (shopifyEnabled) app.use('/shopify', shopifyRoutes);
+else app.get('/shopify/status', ...disabledShopifyStatus);
 app.use('/', publicRoutes);
 
 app.get('/health', (req, res) => {
@@ -546,13 +546,14 @@ app.use((error: Error & { status?: number; statusCode?: number; type?: string },
 // Catch up after downtime. Each nonempty India calendar month is issued once.
 cron.schedule('* * * * *', withMaintenanceLease('monthly-api-bills', () => issueMonthlyApiBills(prisma)));
 cron.schedule('* * * * *', withMaintenanceLease('unconfirmed-deliveries', () => releaseMissedDeliveries(prisma)));
+cron.schedule('* * * * *', withMaintenanceLease('tryon-reconciliation', () => reconcileTryOns(prisma)));
 
 cron.schedule('* * * * *', withMaintenanceLease('catalog-feed-imports', () => processFeedImports(prisma)));
 
 cron.schedule('0 0 * * *', withMaintenanceLease('trial-expiry', () => prisma.$executeRaw`
   UPDATE "User" SET "planType" = 'expired',
     "subscriptionStatus" = CASE WHEN "subscriptionStatus" = 'trialing' THEN 'trial_expired' ELSE "subscriptionStatus" END
-  WHERE "planType" = 'trial' AND "trialExpiresAt" < ${new Date()}
+  WHERE "planType" IN ('trial', 'trial_public_v1') AND "trialExpiresAt" < ${new Date()}
 `));
 
 cron.schedule('*/15 * * * *', withMaintenanceLease('tryon-retention', async () => {

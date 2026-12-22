@@ -1,9 +1,9 @@
-import { Router } from 'express';
+import { Router, type Request, type Response, type RequestHandler } from 'express';
 import crypto from 'crypto';
 import { prisma } from '../lib/prisma';
 import { createRateLimitMiddleware } from '../lib/rate-limit';
 import { resolveActiveApiKey, applyVerifiedPassword, passwordCredentialWhere } from '../lib/api-key-auth';
-import { requireDashboardProxy } from '../lib/dashboard-proxy-auth';
+import { requireDashboardProxy, hasDashboardProxyToken } from '../lib/dashboard-proxy-auth';
 import { requiresAdminMfa } from '../lib/admin-mfa';
 import { beginMerchantMfa, confirmMerchantSetup, consumeMerchantFactor, merchantMfaConfigured } from '../lib/merchant-mfa';
 import { appendSecurityAuditInTransaction } from '../lib/audit-log';
@@ -20,7 +20,11 @@ import { hashPassword, verifyPassword, isPasswordHashBusy } from '../lib/passwor
 import { hasPermission } from '../lib/authorization';
 
 const router = Router();
-const accountRateLimit = createRateLimitMiddleware(20, 15 * 60 * 1000);
+const windowMs = 15 * 60 * 1000;
+const untrustedLimit = createRateLimitMiddleware(20, windowMs);
+const invalidSessionLimit = createRateLimitMiddleware(20, windowMs, req => 'account:invalid:' + req.ip);
+const accountLimits = { read: 120, store: 20, security: 20, profile: 20 } as const;
+type AccountAction = keyof typeof accountLimits;
 
 const generateVerificationToken = () => `drapix_${crypto.randomBytes(18).toString('base64url')}`;
 const normalizeDomainInput = storeHost;
@@ -57,9 +61,11 @@ const normalizeVerificationFailure = (error: unknown) => {
   return 'STORE_VERIFICATION_REQUEST_FAILED';
 };
 
-
-
-router.use(accountRateLimit);
+// Keep direct requests under the original IP cap, including missing or forged proxy proof.
+router.use((req, res, next) => {
+  if (hasDashboardProxyToken(req)) return next();
+  return untrustedLimit(req, res, next);
+});
 router.use(requireDashboardProxy);
 
 const resolveUser = async (authorizationHeader: string | undefined, dashboardOnly = true) => {
@@ -79,24 +85,49 @@ const resolveUser = async (authorizationHeader: string | undefined, dashboardOnl
   return { activeKey, user };
 };
 
+type Account = NonNullable<Awaited<ReturnType<typeof resolveUser>>>;
+
+// Bound aggregate proxy traffic before database work. Charge the inner limit
+// to the validated account across all its sessions, never to a supplied ID.
+function accountAction(
+  group: AccountAction,
+  handle: (req: Request, res: Response, account: Account) => Promise<unknown>,
+  dashboardOnly = true,
+): RequestHandler[] {
+  const gateway = createRateLimitMiddleware(accountLimits[group] * 10, windowMs,
+    req => 'account:gateway:' + group + ':' + req.ip);
+  const authenticated: RequestHandler = async (req, res, next) => {
+    const account = await resolveUser(req.headers.authorization, dashboardOnly);
+    if (!account) {
+      return invalidSessionLimit(req, res, err => {
+        if (err) return next(err);
+        res.status(401).json({ error: req.path.startsWith('/security') ? 'DASHBOARD_KEY_REQUIRED' : 'INVALID_API_KEY' });
+      });
+    }
+    const limit = createRateLimitMiddleware(accountLimits[group], windowMs,
+      () => 'account:merchant:' + group + ':' + account.user.id);
+    return limit(req, res, err => {
+      if (err) return next(err);
+      return handle(req, res, account).catch(next);
+    });
+  };
+  return [gateway, authenticated];
+}
+
 router.use('/security', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-router.get('/security', async (req, res) => {
-  const auth = await resolveUser(req.headers.authorization);
-  if (!auth) return res.status(401).json({ error: 'DASHBOARD_KEY_REQUIRED' });
+router.get('/security', ...accountAction('read', async (req, res, auth) => {
   const manualKey = await prisma.apiKey.findFirst({ where: { userId: auth.user.id, kind: 'manual', isActive: true,
     revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
     orderBy: { createdAt: 'desc' }, select: { createdAt: true, lastUsedAt: true, expiresAt: true } });
   res.json({ enabled: auth.user.merchantMfaEnabled, available: merchantMfaConfigured(),
     operator: requiresAdminMfa(auth.user.email, auth.user.role), manualKey });
-});
+}));
 
-router.post('/security/authenticator/:action', async (req, res) => {
-  const auth = await resolveUser(req.headers.authorization);
-  if (!auth) return res.status(401).json({ error: 'DASHBOARD_KEY_REQUIRED' });
+router.post('/security/authenticator/:action', ...accountAction('security', async (req, res, auth) => {
   const { user } = auth;
   if (requiresAdminMfa(user.email, user.role)) return res.status(403).json({ error: 'OPERATOR_MFA_MANAGED_SEPARATELY' });
   const action = req.params.action;
-  if (!['setup','confirm','disable'].includes(action)) return res.sendStatus(404);
+  if (typeof action !== 'string' || !['setup','confirm','disable'].includes(action)) return res.sendStatus(404);
   if (user.merchantMfaEnabled !== (action === 'disable')) return res.status(409).json({ error: 'MFA_STATE_CHANGED' });
   if (action !== 'disable' && !merchantMfaConfigured()) return res.status(503).json({ error: 'MERCHANT_MFA_UNAVAILABLE' });
   if (!(await verifyPassword(req.body?.password, user.passwordHash)).matches) return res.status(403).json({ error: 'CURRENT_PASSWORD_INCORRECT' });
@@ -117,14 +148,9 @@ router.post('/security/authenticator/:action', async (req, res) => {
   });
   if (!changed) return res.status(403).json({ error: 'MFA_REQUIRED_OR_INVALID' });
   return res.json({ enabled: Boolean(factor), signInRequired: true });
-});
+}));
 
-router.get('/profile', async (req, res) => {
-  const resolved = await resolveUser(req.headers.authorization, false);
-  if (!resolved) {
-    return res.status(401).json({ error: 'INVALID_API_KEY' });
-  }
-
+router.get('/profile', ...accountAction('read', async (req, res, resolved) => {
   const { user, activeKey } = resolved;
   if (activeKey.kind !== 'dashboard') return res.status(403).json({ error: 'DASHBOARD_CREDENTIAL_REQUIRED' });
   const verified = Boolean(user.storeVerifiedAt && user.verifiedStoreDomain === activeKey.domainWhitelist);
@@ -151,14 +177,9 @@ router.get('/profile', async (req, res) => {
     catalogLastSyncedAt: user.catalogLastSyncedAt?.toISOString() || null,
     catalogLastSyncStatus: user.catalogLastSyncStatus || null,
   });
-});
+}, false));
 
-router.post('/profile', async (req, res) => {
-  const resolved = await resolveUser(req.headers.authorization);
-  if (!resolved) {
-    return res.status(401).json({ error: 'INVALID_API_KEY' });
-  }
-
+router.post('/profile', ...accountAction('profile', async (req, res, resolved) => {
   const { companyName, mobileNumber, themePreference } = req.body || {};
   const nextTheme = String(themePreference || '').trim().toLowerCase();
   if (nextTheme && !['dark', 'light'].includes(nextTheme)) {
@@ -180,14 +201,9 @@ router.post('/profile', async (req, res) => {
     mobileNumber: user.mobileNumber || '',
     themePreference: user.themePreference || 'light',
   });
-});
+}));
 
-router.post('/password', async (req, res) => {
-  const resolved = await resolveUser(req.headers.authorization);
-  if (!resolved) {
-    return res.status(401).json({ error: 'INVALID_API_KEY' });
-  }
-
+router.post('/password', ...accountAction('security', async (req, res, resolved) => {
   const { currentPassword, newPassword } = req.body || {};
   if (!currentPassword || !newPassword) {
     return res.status(400).json({ error: 'CURRENT_AND_NEW_PASSWORD_REQUIRED' });
@@ -221,14 +237,9 @@ router.post('/password', async (req, res) => {
     if ((error as { code?: string })?.code === 'P2025') return res.status(400).json({ error: 'CURRENT_PASSWORD_INCORRECT' });
     return res.status(500).json({ error: 'PASSWORD_CHANGE_FAILED' });
   }
-});
+}));
 
-router.post('/email/request-change', async (req, res) => {
-  const resolved = await resolveUser(req.headers.authorization);
-  if (!resolved) {
-    return res.status(401).json({ error: 'INVALID_API_KEY' });
-  }
-
+router.post('/email/request-change', ...accountAction('security', async (req, res, resolved) => {
   const { newEmail } = req.body || {};
   if (!newEmail) {
     return res.status(400).json({ error: 'NEW_EMAIL_REQUIRED' });
@@ -271,14 +282,9 @@ router.post('/email/request-change', async (req, res) => {
     debugCurrentEmailOtp: !process.env.SMTP_HOST && process.env.NODE_ENV !== 'production' ? currentEmailCode.code : undefined,
     debugNewEmailOtp: !process.env.SMTP_HOST && process.env.NODE_ENV !== 'production' ? newEmailCode.code : undefined,
   });
-});
+}));
 
-router.post('/email/verify-change', async (req, res) => {
-  const resolved = await resolveUser(req.headers.authorization);
-  if (!resolved) {
-    return res.status(401).json({ error: 'INVALID_API_KEY' });
-  }
-
+router.post('/email/verify-change', ...accountAction('security', async (req, res, resolved) => {
   const { newEmail, currentEmailOtp, newEmailOtp } = req.body || {};
   if (!newEmail || !currentEmailOtp || !newEmailOtp) {
     return res.status(400).json({ error: 'EMAIL_AND_BOTH_OTPS_REQUIRED' });
@@ -331,14 +337,9 @@ router.post('/email/verify-change', async (req, res) => {
   ]);
 
   return res.json({ ok: true, email: user.email, sessionsRevoked: true });
-});
+}));
 
-router.post('/store', async (req, res) => {
-  const resolved = await resolveUser(req.headers.authorization);
-  if (!resolved) {
-    return res.status(401).json({ error: 'INVALID_API_KEY' });
-  }
-
+router.post('/store', ...accountAction('store', async (req, res, resolved) => {
   const { domain, syncSource, feedUrl } = req.body || {};
   const normalizedSyncSource = String(syncSource || 'manual').trim().toLowerCase();
   if (!['manual', 'feed_url', 'shopify', 'woocommerce'].includes(normalizedSyncSource)) {
@@ -362,6 +363,7 @@ router.post('/store', async (req, res) => {
     prisma.user.update({
       where: { id: resolved.user.id, storeVerificationToken: resolved.user.storeVerificationToken },
       data: {
+        storeDomain: normalizedDomain === '*' ? null : normalizedDomain,
         storeVerificationToken: nextToken, ...(domainChanged && { storeVerifiedAt: null, verifiedStoreDomain: null }),
         catalogSyncSource: normalizedSyncSource, catalogFeedUrl: normalizedFeedUrl,
         ...(normalizedFeedUrl !== resolved.user.catalogFeedUrl && { catalogLastSyncStatus: null }),
@@ -387,14 +389,9 @@ router.post('/store', async (req, res) => {
     catalogSyncSource: user.catalogSyncSource || 'manual',
     catalogFeedUrl: user.catalogFeedUrl || '',
   });
-});
+}));
 
-router.post('/store/verify', async (req, res) => {
-  const resolved = await resolveUser(req.headers.authorization);
-  if (!resolved) {
-    return res.status(401).json({ error: 'INVALID_API_KEY' });
-  }
-
+router.post('/store/verify', ...accountAction('store', async (req, res, resolved) => {
   let domain: string;
   try { domain = storeHost(resolved.activeKey.domainWhitelist); }
   catch { return res.status(400).json({ error: 'STORE_DOMAIN_NOT_CONFIGURED' }); }
@@ -457,14 +454,9 @@ router.post('/store/verify', async (req, res) => {
     throw error;
   }
   return res.json({ ok: true, storeVerified: true, storeVerifiedAt: verifiedAt.toISOString() });
-});
+}));
 
-router.post('/store/resync', async (req, res) => {
-  const resolved = await resolveUser(req.headers.authorization);
-  if (!resolved) {
-    return res.status(401).json({ error: 'INVALID_API_KEY' });
-  }
-
+router.post('/store/resync', ...accountAction('store', async (req, res, resolved) => {
   const feedUrl = String(resolved.user.catalogFeedUrl || '').trim();
   if (!feedUrl) {
     return res.status(400).json({ error: 'FEED_URL_REQUIRED' });
@@ -472,6 +464,6 @@ router.post('/store/resync', async (req, res) => {
 
   await queueFeedImport(prisma, resolved.user.id, feedUrl);
   return res.status(202).json({ ok: true, status: 'queued' });
-});
+}));
 
 export default router;

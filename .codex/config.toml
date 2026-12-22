@@ -1,0 +1,23 @@
+# Repository defaults. AGENTS.md is discovered automatically.
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+project_doc_max_bytes = 32768
+developer_instructions = """
+Follow root AGENTS.md and applicable directory instructions. Use the relevant
+project skills under .agents/skills/. For routine searches and context gathering,
+exclude structure.txt, **/node_modules/**, **/.venv/**, runtime/**, docs/*.pptx,
+models/**, output/** and outputs/**. Narrow searches to source paths.
+Only inspect generated artifacts explicitly needed for an authorized task.
+"""
+
+[sandbox_workspace_write]
+network_access = false
+
+[shell_environment_policy]
+inherit = "core"
+ignore_default_excludes = false
+exclude = [
+  "*SECRET*", "*TOKEN*", "*PASSWORD*", "*PRIVATE_KEY*", "*API_KEY*",
+  "AWS_*", "*DATABASE_URL*", "DIRECT_URL", "PGPASSWORD", "DRAPIXAI_*_KEY*",
+  "GOOGLE_CLIENT_SECRET", "NEXTAUTH_SECRET", "RAZORPAY_*", "SMTP_PASS", "STRIPE_*",
+]

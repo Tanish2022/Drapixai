@@ -15,7 +15,7 @@ const parseAllowedOrigins = (value: string) => value
   .map((origin) => origin.trim().replace(/\/+$/, ''))
   .filter((origin) => /^https:\/\//i.test(origin) || (process.env.NODE_ENV !== 'production' && /^http:\/\//i.test(origin)));
 
-const buildContentSecurityPolicy = (nonce: string) => {
+const buildContentSecurityPolicy = (nonce: string, pathname: string) => {
   const connectSources = [
     "'self'",
     process.env.NEXT_PUBLIC_WEB_BASE_URL || '',
@@ -46,7 +46,7 @@ const buildContentSecurityPolicy = (nonce: string) => {
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",
-    "form-action 'self'",
+    pathname === '/subscription/top-up' ? "form-action https://api.razorpay.com/v1/checkout/embedded" : "form-action 'self'",
     "frame-ancestors 'none'",
     ...(process.env.NODE_ENV === 'production' ? ['upgrade-insecure-requests'] : []),
   ].join('; ');
@@ -63,7 +63,7 @@ const withCsp = (response: NextResponse, policy: string, pathname: string) => {
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const nonce = btoa(crypto.randomUUID());
-  const policy = buildContentSecurityPolicy(nonce);
+  const policy = buildContentSecurityPolicy(nonce, pathname);
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set('x-nonce', nonce);
   // Metadata must use the actual route, never a caller-supplied path or query.

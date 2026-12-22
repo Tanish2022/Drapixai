@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { stagingService } from './neon-staging';
 import path from 'path';
 import { addAbortSignal, Readable } from 'stream';
 import { GetObjectCommand, PutObjectCommandInput, S3Client } from '@aws-sdk/client-s3';
@@ -53,7 +54,9 @@ async function readStagingSession(file: string) {
 
 export function createStorageClient() {
   const sessionFile = process.env.DRAPIXAI_STAGING_S3_SESSION_FILE;
-  if (sessionFile && (process.env.DRAPIXAI_REQUIRE_NEON_STAGING !== '1' || hasStaticCredentials || isCustomEndpoint)) {
+  const isolatedIntegration = process.env.DRAPIXAI_NEON_INTEGRATION === '1'
+    && stagingService(process.env) === 'isolated-api-service';
+  if (sessionFile && ((!isolatedIntegration && process.env.DRAPIXAI_REQUIRE_NEON_STAGING !== '1') || hasStaticCredentials || isCustomEndpoint)) {
     throw new Error('STAGING_S3_IDENTITY_CONFIGURATION_INVALID');
   }
   const client = new S3Client({

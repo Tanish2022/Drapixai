@@ -24,7 +24,8 @@ DRAPIXAI_TRYON_RESERVATION_MAX_MS=420000
 DRAPIXAI_TRYON_ADMISSION_EPOCH=replace-with-deployment-uuid
 DRAPIXAI_AI_REQUEST_TIMEOUT_MS=360000
 DRAPIXAI_AI_MAX_RESPONSE_BYTES=67108864
-DRAPIXAI_TRYON_INTAKE_ENABLED=1
+# The release validator requires a separate, approved intake cutover.
+DRAPIXAI_TRYON_INTAKE_ENABLED=0
 DRAPIXAI_METRICS_TOKEN=replace-with-a-long-random-secret
 DRAPIXAI_GPU_QUEUE_MONITORING_ENABLED=1
 # Rotation-only key rings. Keep empty except during a controlled rotation window.
@@ -100,12 +101,27 @@ DRAPIXAI_EMAIL_LOG_RETENTION_DAYS=0
 DRAPIXAI_WEBHOOK_DELIVERY_RETENTION_DAYS=0
 DRAPIXAI_ENTERPRISE_QUOTA=100000
 BILLING_UPGRADE_URL=https://drapixai.com/pricing
-DRAPIXAI_STRIPE_BILLING_ENABLED=1
-DRAPIXAI_STRIPE_LIVE_MODE=1
-DRAPIXAI_STRIPE_CURRENCY=usd
-# Store DRAPIXAI_STRIPE_SECRET_KEY and DRAPIXAI_STRIPE_WEBHOOK_SECRET only in the configured managed secret provider.
-DRAPIXAI_STRIPE_PRICE_STARTER=replace-with-stripe-starter-price-id
-DRAPIXAI_STRIPE_PRICE_GROWTH=replace-with-stripe-growth-price-id
+# Keep enrollment closed until all 22 gates are approved on the release commit.
+DRAPIXAI_PUBLIC_ENROLLMENT_ENABLED=0
+DRAPIXAI_PUBLIC_REGISTRATION_ENABLED=0
+# Both providers start off. Live startup requires at least one explicitly enabled provider.
+# Razorpay alone supports INR and USD. Keep these four values in the managed secret provider:
+# DRAPIXAI_RAZORPAY_KEY_ID, DRAPIXAI_RAZORPAY_KEY_SECRET, DRAPIXAI_RAZORPAY_WEBHOOK_SECRET, DRAPIXAI_RAZORPAY_ACCOUNT_ID.
+DRAPIXAI_RAZORPAY_BILLING_ENABLED=0
+# Before opening enrollment, configure the approved subscription count and distinct plan IDs.
+# DRAPIXAI_RAZORPAY_TOTAL_COUNT=replace-with-approved-count-1-to-119
+# DRAPIXAI_TRIAL_VERSION=public-v1
+# DRAPIXAI_RAZORPAY_PLAN_STARTER_INR=replace-with-plan-id
+# DRAPIXAI_RAZORPAY_PLAN_STARTER_USD=replace-with-plan-id
+# DRAPIXAI_RAZORPAY_PLAN_GROWTH_INR=replace-with-plan-id
+# DRAPIXAI_RAZORPAY_PLAN_GROWTH_USD=replace-with-plan-id
+# Optional Stripe requires live mode 1, USD, both prices and managed
+# DRAPIXAI_STRIPE_SECRET_KEY and DRAPIXAI_STRIPE_WEBHOOK_SECRET.
+DRAPIXAI_STRIPE_BILLING_ENABLED=0
+DRAPIXAI_STRIPE_LIVE_MODE=0
+# DRAPIXAI_STRIPE_CURRENCY=usd
+# DRAPIXAI_STRIPE_PRICE_STARTER=replace-with-stripe-starter-price-id
+# DRAPIXAI_STRIPE_PRICE_GROWTH=replace-with-stripe-growth-price-id
 S3_BUCKET=drapixai-prod
 AWS_REGION=us-east-1
 DRAPIXAI_AWS_USE_WORKLOAD_IDENTITY=1

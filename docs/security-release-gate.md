@@ -73,17 +73,17 @@ commit and environment.
 7. Private database, Redis, storage administration, and GPU services.
 8. Backup restoration and rollback drill.
 9. Secret rotation and revocation drill.
-10. Delivered security, availability, queue, and quality alerts.
-11. SDK and direct Standard quality parity.
-12. Three-tenant GPU quality, latency, capacity, and isolation proof.
-13. Rights-cleared 50-case upper-body quality matrix.
+10. Critical alerts delivered to both the founder and designated technical lead through email, WhatsApp and Admin Dashboard, including the reminder and acknowledgement drill.
+11. SDK and direct API quality parity for each enabled category and mode.
+12. Three-store burst, separate continuous 48-hour load, per-route speed, capacity and isolation proof.
+13. Rights-cleared fine-tuned comparison covering all 300 attempts across six independent decisions.
 14. Authorized independent penetration test with no unresolved high/critical findings.
 15. WAF/edge, firewall, VPN-only administration, MFA, and operator-access proof.
 16. Physical sandbox/production data, queue, storage, secret, key, and AI isolation.
 17. Complete user and operator authentication/session lifecycle proof.
 18. Production log-privacy proof across API, web, AI, proxies, and observability exports.
 19. Production billing lifecycle, signed-webhook replay, quota, refund, and tax proof.
-20. Queue, GPU, worker, dependency, tenant-fairness, and emergency-disable failure containment.
+20. Queue, GPU, worker, dependency, FIFO and emergency controls, including automatic rollback rehearsals for verified critical deployment failures.
 21. Qualified legal approval for privacy, consent, retention, terms, refunds, DPA, and subprocessors.
 22. Controlled-pilot exit evidence and founder approval for the exact commit.
 
@@ -220,7 +220,7 @@ closed.
 7. Exercise retention with a short test window, confirm object deletion, database URL clearing, failure retry, and immutable audit evidence.
 8. Verify Redis, PostgreSQL, MinIO/S3 management, and the GPU worker have no public listener. Only HTTPS edge ports may be public. Save the GPU listener check plus an API-host mTLS test that proves no-client access is rejected and the dedicated API client certificate receives `/health` HTTP `200`.
 9. Verify backup restore, secret rotation, key revocation, alert delivery, and incident rollback.
-10. Run the three-tenant public API batch on the exact serving GPU image and release commit. It must form worker batches of three, retain at least 20% VRAM headroom, preserve tenant isolation, return no warnings, meet the approved Standard quality threshold, and report p95 total latency at or below 12 seconds. Attach the redacted `three-user-gpu-report.json` before launch.
+10. Run the three-tenant public API batch test on the exact serving GPU image and release commit. Require 398 technical completions in 100 bursts of four concurrent client requests, with 400 original attempts counted. Record actual GPU overlap separately. Retain at least 20% VRAM headroom, preserve tenant isolation, return no warnings on released results and meet each enabled mode's approved quality and measured latency limits. Run a separate 48-hour continuous test. Attach the redacted `three-user-gpu-report.json` with [staging measurements](private-launch-verification.md#model-capacity-and-pilot-evidence).
 
 ## Independent penetration test
 

@@ -247,6 +247,9 @@ def preprocess_garment(
     opts = options or GarmentPreprocessOptions()
     rule = resolve_garment_rule(opts.garment_profile, opts.category_hint, opts.product_name, opts.garment_id)
     garment_type = (opts.garment_type or "upper").strip().lower()
+    if garment_type == "one-piece":
+        from drapixai_ai.services.garment_rules import DRESS_RULE
+        rule = DRESS_RULE
     lower_allowed = (
         settings.enable_lower_body
         and garment_type == "lower"

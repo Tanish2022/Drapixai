@@ -20,10 +20,14 @@ protocol = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(protocol)
 
 
+PROFILE = dict(category="tops", quality="standard", garment_photo_type="flat-lay",
+               model_adapter="none", stock_profile_sha256="test-profile", render_profile_sha256="test-render")
+
+
 def stock_receipt(**fields):
     return {"engine": "fashn_vton_1_5", "output_safety": "passed",
             "metadata": {"model_revision": "test-revision", "model_category": "tops",
-                         "model_adapter": "none", "stock_profile_sha256": "test-profile"}, **fields}
+                         "safety_blocked": False, **PROFILE}, **fields}
 
 
 class HttpError(Exception):
@@ -88,6 +92,7 @@ def actual_routes(mode, service_token="", received=None):
                      Form=lambda *a, **k: None, File=lambda *a, **k: None,
                      settings=SimpleNamespace(request_max_bytes=1024, ai_service_token=service_token),
                      _quality_mode=lambda value: "standard", _normalize_garment_type=lambda value: "upper",
+                     _request_profile=lambda *args: ("upper", "upper", "flat-lay"),
                      _tryon_profile_type=lambda *a: "upper", _validate_person_for_garment_type=noop,
                      _read_upload_limited=lambda *a: asyncio.sleep(0, result=b"image"),
                      _decode_base64_image=lambda *a: b"image", _validate_image_bytes=lambda *a: None,
@@ -128,7 +133,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                         request = SimpleNamespace(state=state, url=SimpleNamespace(path="/ai/tryon/base64"))
                         if route_name == "tryon":
                             return await routes[route_name](request=request, user_id="synthetic", person_image=object(), cloth_image=object(), quality="standard", garment_type="upper", garment_category=None, cloth_cache_key=None)
-                        payload = SimpleNamespace(user_id="synthetic", quality="standard", garment_type="upper", garment_category=None, person_image_base64="eA==", cloth_image_base64="eA==", cloth_cache_key=None)
+                        payload = SimpleNamespace(user_id="synthetic", quality="standard", garment_type="upper", category=None, garment_photo_type=None, garment_category=None, person_image_base64="eA==", cloth_image_base64="eA==", cloth_cache_key=None)
                         return await routes[route_name](payload, request)
                     response = await self.receipt("/ai/tryon" + ("/base64" if route_name.endswith("base64") else ""), invoke)
                     headers = dict(response["headers"])
@@ -166,7 +171,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                                               headers=headers, state=SimpleNamespace())
                     async def route(req):
                         if path.endswith("/base64"):
-                            payload = SimpleNamespace(user_id="synthetic", quality="standard",
+                            payload = SimpleNamespace(user_id="synthetic", quality="standard", category=None, garment_photo_type=None,
                                                       garment_type="upper", garment_category=None,
                                                       person_image_base64="eA==", cloth_image_base64="eA==",
                                                       cloth_cache_key=None)
@@ -196,7 +201,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                                           headers={"x-drapixai-service-token": supplied})
                 if paid:
                     request.headers["x-drapixai-quota-reservation"] = str(uuid.uuid4())
-                payload = SimpleNamespace(user_id=user, quality="standard", garment_type="upper", garment_category=None,
+                payload = SimpleNamespace(user_id=user, quality="standard", garment_type="upper", garment_category=None, category=None, garment_photo_type=None,
                                           person_image_base64="eA==", cloth_image_base64="eA==", cloth_cache_key=None)
                 async def route(req):
                     try:
@@ -227,7 +232,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
 
         deleted_inputs = []
         namespace = dict(base64=base64, time=time, TryOnLimitExceeded=protocol.TryOnLimitExceeded,
-                         stock_upper_profile_digest=lambda settings: "test-profile",
+                         dispatch_profile=lambda *args: PROFILE,
                          EXPECTED_MODEL_REVISIONS={"model": ("fashn", "test-revision")},
                          TryOnSafetyRejected=protocol.TryOnSafetyRejected, TryOnSafetyUnavailable=protocol.TryOnSafetyUnavailable,
                          TryOnTerminalFailure=protocol.TryOnTerminalFailure, settings=SimpleNamespace(max_wait_seconds=0),
@@ -277,7 +282,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(charges, [])
 
         namespace["settings"].max_wait_seconds = 1
-        payload = {"user_id": "synthetic", "stock_profile_sha256": "test-profile", "count_local_quota_on_result": True}
+        payload = {"user_id": "synthetic", "render_profile": PROFILE, "count_local_quota_on_result": True}
         job = SimpleNamespace(refresh=lambda: None, get_status=lambda **kwargs: "finished",
                               result=None, args=(payload,), delete=lambda: None)
         with self.assertRaisesRegex(protocol.TryOnTerminalFailure, "TRY_ON_OUTPUT_MISSING"):
@@ -325,7 +330,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
 
                 namespace["time"] = SimpleNamespace(monotonic=lambda: now, sleep=sleep)
                 job = SimpleNamespace(
-                    status="queued", result=None, args=({"stock_profile_sha256": "test-profile"},), refresh=refresh,
+                    status="queued", result=None, args=({"render_profile": PROFILE},), refresh=refresh,
                     get_status=lambda **kwargs: job.status, delete=lambda: deleted_jobs.append(True),
                 )
                 if score is not None:

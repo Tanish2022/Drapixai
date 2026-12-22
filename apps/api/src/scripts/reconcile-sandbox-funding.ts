@@ -2,7 +2,7 @@ import { createPublicKey } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { reconcileFunding } from '../lib/developer-funding';
 
-// Offline handoff only. The private signing key must never be available here.
+// Signed input via stdin. Deposits require a fresh Razorpay test-mode read. The private signing key must never be available here.
 async function main() {
   const url = process.env.DRAPIXAI_FUNDING_DATABASE_URL;
   const publicKey = process.env.DRAPIXAI_FUNDING_PUBLIC_KEY;

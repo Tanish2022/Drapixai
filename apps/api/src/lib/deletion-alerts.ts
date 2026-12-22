@@ -44,9 +44,11 @@ export class DeletionAlerts {
         !recipients.some(role=>this.staff[role]===actor.userId)) throw Error('FORBIDDEN');
     return (await this.db.eval(`
       if redis.call('EXISTS',KEYS[2])==0 then return 0 end
+      if redis.call('HSETNX',KEYS[2],'acknowledgedBy',ARGV[2])==0 then return 0 end
+      redis.call('HSET',KEYS[2],'acknowledgedAt',ARGV[3])
       redis.call('ZREM',KEYS[1],ARGV[1])
-      return redis.call('HSETNX',KEYS[2],'acknowledgedBy',ARGV[2])
-    `,{keys:[index,index+':'+id],arguments:[id,String(actor.userId)]}))===1;
+      return 1
+    `,{keys:[index,index+':'+id],arguments:[id,String(actor.userId),String(this.now())]}))===1;
   }
 
   private async dispatch(id: string) {
@@ -67,8 +69,17 @@ export class DeletionAlerts {
     const results = await Promise.allSettled(recipients.flatMap(recipient=>channels.map(async channel=>{
       const field = recipient+':'+channel;
       const [ack,owner,last] = await this.db.hmGet(key,['acknowledgedBy','owner',field]);
-      if (ack || owner!==token || last===String(minute)) return;
-      await this.send({incident:id,recipient,channel,minute,deliveryId:[id,field,minute].join(':')});
+      // An immediate acknowledgement must not suppress a sibling first-failure send.
+      if ((ack && minute!==0) || owner!==token || last===String(minute)) return;
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          this.send({incident:id,recipient,channel,minute,deliveryId:[id,field,minute].join(':')}),
+          new Promise<never>((_, reject) => {
+            timer=setTimeout(()=>reject(Error('ALERT_SEND_TIMEOUT')),10_000);
+          }),
+        ]);
+      } finally { clearTimeout(timer); }
       await this.db.eval("if redis.call('HGET',KEYS[1],'owner')==ARGV[1] then redis.call('HSET',KEYS[1],ARGV[2],ARGV[3]) end",
         {keys:[key],arguments:[token,field,String(minute)]});
     })));

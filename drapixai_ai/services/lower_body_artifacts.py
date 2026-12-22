@@ -81,6 +81,12 @@ def stock_upper_profile_digest(
 
 
 def worker_name_prefix(role: str, config, model_digest: str | None = None) -> str:
+    if config.fashn_package_mode != "stock" or config.fashn_package_sha256:
+        from drapixai_ai.services.render_profile import worker_profile
+
+        if model_digest is not None and model_digest != config.fashn_package_sha256:
+            raise ValueError("MODEL_WORKER_PIN_MISMATCH")
+        return f"fashn-ft-{role}-{worker_profile(config)}-"
     model = model_digest or canonical_sha256(stock_identity())
     if role == "upper":
         return f"fashn-upper-{stock_upper_profile_digest(config, model)}-"

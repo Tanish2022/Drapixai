@@ -1,6 +1,6 @@
 # DrapixAI launch work and evidence
 
-19 December 2026 · [Roadmap](https://chatgpt.com/space/page_08162c6b01108191974751620261113a) · [Release checklist](public-launch-readiness-checklist.md)
+21 December 2026 · [Roadmap](https://chatgpt.com/space/page_08162c6b01108191974751620261113a) · [Release checklist](public-launch-readiness-checklist.md) · [Oracle cutover](launch-remaining.md#oracle-staging-cutover)
 
 **Private staging only.** The public waitlist is a separate project. No fine-tuned combination has been approved here. Keep paid checkout and shopper intake closed. Leave training and the GPU alone while working through the merchant journey.
 
@@ -72,3 +72,5 @@ The [scope record](../deploy/release/launch-scope.json) is a review input. It ne
 Use `release-record/quality-matrix.json` under the private evidence directory. Include the full `releaseCommit` and a `reviews` object keyed by exactly the selected combinations. Each entry records `model` equal to `fine-tuned`, `packageSha256`, `humanReviewer`, affirmative `rightsCleared` and `unseen` booleans, and an `outcomes` object. Use a stable opaque SHA-256 case identifier for each of 50 unique pairs per family. Match the identifiers across Standard and HD. Keep the source manifest and named review records private.
 
 Use `approved` only for a shown result that passed human review of garment, person and background together. Record `withheld`, `technical-failure` or `unsafe` honestly. Never relabel an unsafe shown result as withheld. Require at least 45 approved per selected combination and zero unsafe or unknown outcomes. A failed review can be recorded as FAIL. A public PASS requires the public scope and is checked on recording and when reading evidence. The check validates the submitted record. Independent reviewers must still verify rights, unseen cases, deployed weights, delivery behavior and actual images.
+
+For public review list approved markets as uppercase two-letter country codes including `IN` and at least one international market. Independently confirm market eligibility. Put every excluded combination in `excludedReviews` with its actual benchmark package hash and the same review fields as above. Keep the corresponding release package null. Report any unsafe result shown in the private comparison with `shown: true` and its result hash. These comparisons complete the 300-attempt record without approving a disabled mode. Partial private reviews can still be used for diagnosis.

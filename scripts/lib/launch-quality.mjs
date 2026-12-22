@@ -19,14 +19,26 @@ export function reviewQuality(scope, evidence, commit) {
   requireProof(reviews && Object.keys(reviews).length === selected.length
     && selected.every(key => Object.hasOwn(reviews, key)), 'SCOPE_MISMATCH');
 
+  // A public decision needs the comparison even when a mode stays closed.
+  // Never treat an excluded benchmark as permission to serve that model.
+  const excluded = evidence.excludedReviews ?? {};
+  const disabled = variants.filter(key => packages[key] === null);
+  requireProof(typeof excluded === 'object' && !Array.isArray(excluded)
+    && Object.keys(excluded).every(key => disabled.includes(key)), 'SCOPE_MISMATCH');
+  if (scope.stage === 'public') {
+    requireProof(disabled.every(key => Object.hasOwn(excluded,key)), 'INCOMPLETE_300_ATTEMPTS');
+  }
+  const panels = { ...excluded, ...reviews };
   const previousCases = new Set();
   for (const family of families) {
     let panel;
     for (const mode of ['standard', 'hd']) {
       const key = `${family}-${mode}`;
-      if (packages[key] === null) continue;
-      const review = reviews[key];
-      requireProof(review?.packageSha256 === packages[key] && review.model === 'fine-tuned', 'WRONG_MODEL');
+      if (!Object.hasOwn(panels, key)) continue;
+      const enabled = packages[key] !== null;
+      const review = panels[key];
+      requireProof(hash(review?.packageSha256) && review.model === 'fine-tuned'
+        && (!enabled || review.packageSha256 === packages[key]), 'WRONG_MODEL');
       requireProof(review.rightsCleared === true && review.unseen === true
         && typeof review.humanReviewer === 'string' && review.humanReviewer.trim(), 'REVIEW_REQUIRED');
       const outcomes = review.outcomes;
@@ -36,21 +48,21 @@ export function reviewQuality(scope, evidence, commit) {
       requireProof(!panel || panel.every((id, index) => id === cases[index]), 'UNMATCHED_PANELS');
       requireProof(cases.every(id=>!previousCases.has(id)), 'DUPLICATE_CATEGORY_PANEL');
       panel = cases;
-      // Shown but unacceptable, unreviewed and unknown outcomes all block this release.
       const values = Object.values(outcomes);
-      requireProof(values.every(value => ['approved', 'withheld', 'technical-failure'].includes(value)), 'UNSAFE_OUTCOME');
-      requireProof(values.filter(value => value === 'approved').length >= 45, 'BELOW_45_OF_50');
+      requireProof(values.every(value => ['approved', 'withheld', 'technical-failure'].includes(value)
+        || (!enabled && value === 'unsafe')), 'UNSAFE_OUTCOME');
+      if (enabled) requireProof(values.filter(value => value === 'approved').length >= 45, 'BELOW_45_OF_50');
     }
     for (const id of panel || []) previousCases.add(id);
   }
 
-  for (const key of selected) {
-    const {outcomes, checks} = reviews[key];
+  for (const {outcomes, checks} of Object.values(panels)) {
     requireProof(checks && Object.keys(checks).length===50 && !Array.isArray(checks), 'MISSING_CASE_REVIEW');
     for (const [id,outcome] of Object.entries(outcomes)) {
       const row = checks[id];
-      requireProof(row && typeof row.shown==='boolean' && row.shown===(outcome==='approved'), 'DELIVERY_MISMATCH');
-      if (row.shown) {
+      requireProof(row && typeof row.shown==='boolean' && row.shown===(outcome==='approved'||outcome==='unsafe'), 'DELIVERY_MISMATCH');
+      if (outcome === 'unsafe') requireProof(hash(row.resultSha256), 'MISSING_UNSAFE_RESULT');
+      if (outcome === 'approved') {
         requireProof(row.garment===true && row.wearer===true && row.background===true &&
           hash(row.resultSha256), 'UNAPPROVED_PREVIEW');
       }
@@ -65,5 +77,7 @@ export function validatePublicQuality(root, bytes, commit) {
     const list = scope[key];
     requireProof(Array.isArray(list) && list.length && list.every(x => typeof x === 'string' && x.trim()), 'INCOMPLETE_PUBLIC_SCOPE');
   }
+  requireProof(scope.markets.includes('IN') && scope.markets.every(code => /^[A-Z]{2}$/.test(code))
+    && scope.markets.some(code => code !== 'IN'), 'INCOMPLETE_GLOBAL_MARKETS');
   reviewQuality(scope, JSON.parse(bytes.toString('utf8')), commit);
 }

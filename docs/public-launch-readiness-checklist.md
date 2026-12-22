@@ -1,6 +1,6 @@
 # DrapixAI Public Launch Readiness Checklist
 
-Last updated 17 December 2026
+Last updated 21 December 2026 · [Public launch roadmap](https://chatgpt.com/space/page_08162c6b01108191974751620261113a) · [Current staging and remaining work](launch-remaining.md)
 
 For the current execution order and GPU dependencies, see the
 [non-GPU-first P0 plan](p0-execution-plan.md).
@@ -26,8 +26,7 @@ If any item above is incomplete, the decision is **NO-GO**.
 - [ ] Identify the stage, markets, audiences, integrations, billing choices and immutable model package for every selected category and quality. Keep unapproved combinations disabled. Exclude saris and complex layered outfits.
 - [ ] Verify actual storefront, SDK, API, worker, cache and catalog routing against the record. Test denials for disabled combinations. The record itself grants no access.
 - [ ] Test store eligibility, guest access and verified guardian approval before accepting photos from minors.
-- [ ] Record the final supported garment list: shirts, T-shirts, polos,
-      hoodies/sweatshirts, blouses/tops, short kurtis, and sleeveless tops.
+- [ ] Record approved garment types separately for tops, bottoms and one-piece garments in Standard and HD. Include India and approved international markets in the same public opening. Verify each market's privacy, support, payment and delivery requirements.
 - [ ] Remove or revise every website claim that exceeds the verified launch
       scope, latency, garment coverage, or quality evidence.
 
@@ -103,9 +102,7 @@ concurrency, legal approval, pilot results, or an independent penetration test.
 - [ ] Set separate delivery targets after benchmarking both modes. Prove each advertised target under load.
 - [ ] SDK output matches direct output in each enabled mode for identical person, product,
       cache, seed/settings, and generation environment.
-- [ ] Three simultaneous shopper requests are tested on the RTX PRO 6000 96 GB
-      workstation without OOM, worker crash, quality regression, starvation,
-      or hidden error.
+- [ ] Benchmark one through four simultaneous requests per mode and mixed traffic. Choose the highest measured safe limit for each mode and a separately measured shared limit. Keep unqualified modes off. Check memory, worker stability, queue ordering and output quality.
 - [ ] Use the maximum safely measured parallelism. Prove at least 398 technical completions in 100 bursts of four requests across three stores. Count a failed original even if a retry succeeds. Measure actual GPU overlap separately.
 - [ ] Complete a separate 48-hour continuous load test with sandbox billing. Check thermal stability, memory, queue recovery, usage accounting and deletion.
 - [ ] Cold start, model reload, malformed input, GPU OOM, worker restart, and
@@ -137,6 +134,7 @@ Evidence:
       states on Chrome, Edge, Safari, Android, and iOS.
 - [ ] Test responsive behavior at phone, tablet, laptop, and wide desktop
       widths.
+- [ ] Check cold and repeat visits per route using the real staging API and database. Require 95% usable under one second on standard desktop and mobile, and test the 2.5-second slow-mobile target separately. Include errors and time to a working primary action. Check keyboard navigation, zoom and screen readers.
 - [ ] Run REST API onboarding from a clean customer account using only public
       documentation.
 - [ ] Verify API and SDK return identical quality and latency metadata.
@@ -149,8 +147,10 @@ Evidence:
 ## 6. Pricing, Billing And Commercial Controls
 
 - [x] Public pricing lists Starter and Growth allowances and custom Enterprise terms.
-- [x] SDK and REST API share the account quota.
-- [ ] Replace render-time settlement with one charge on confirmed delivery. Exercise lost acknowledgements, replay and disconnection in both subscription and API billing.
+- [ ] Prove subscription SDK and API calls share the subscription allowance. Keep developer prepaid and postpaid keys separate. Exercise exactly one settlement after confirmed delivery across lost acknowledgements, replay and disconnection. Pause only the affected integration after repeated missing receipts.
+- [ ] Verify monthly anniversary renewals, one mode per subscription, next-cycle mode changes, manual top-ups from 80 whole credits and earliest expiry first. Check one credit per Standard delivery and two per HD, 90-day expiry, carryover and cancellation.
+- [ ] Verify the store-free developer path, 2FA before production keys, ten keys total, fixed funding method and quality per key, shared prepaid wallet and tax-inclusive per-key limits. Reconcile postpaid AutoPay, account ceiling and one monthly invoice. Require payment before resetting postpaid limits.
+- [ ] Verify stable local prices, USD or EUR fallback and approved market-specific taxes. Rehearse mandate withdrawal, early upgrade and the 48-hour reminder without collecting real payments.
 - [ ] Verify each paid subscription meets its own minimum gross margin at full quota and the largest eligible discount simultaneously. Require at least 40% for Enterprise including GPU rental.
 - [ ] Separate the 14-day free pilot (120 successful deliveries) from the 10-day public trial (50 Standard deliveries, ₹10 in India or US$1 equivalent elsewhere). Verify trial eligibility, explicit AutoPay consent, advance notice and cancellation in sandbox.
 - [x] Hosted Checkout and customer portal are implemented without DrapixAI
@@ -229,14 +229,13 @@ npm --prefix apps/api run security:audit:verify
 - [x] Privacy, terms, refund, and cookie pages exist.
 - [x] Shopper consent language exists in the SDK.
 - [x] Retention purge and customer-deletion tooling exist.
-- [ ] Obtain Indian legal review of privacy, terms, refund, cookies, data
-      processing, consent, and international subprocessors.
+- [ ] Obtain legal review for India and each intended launch market covering privacy, terms, refunds, cookies, data processing, consent and international subprocessors.
+- [ ] Verify separate store-specific guardian approval for try-on before a minor uploads a photo. Waitlist consent is insufficient. Test withdrawal, expiration, cross-store and sibling separation, verified returning shoppers and guest access. Keep shopping available on denial.
 - [ ] Confirm the public policy and SDK use the same retention periods.
 - [ ] Schedule the production retention purge and monitor every run.
 - [ ] Test encrypted temporary copies, browser session clearing, five-minute reconnect and 30-minute delivered preview expiry. Verify physical removal within 60 seconds of each deadline and alert both operators on the first failure. Check URL clearing, retries and audit records. The existing 15-minute interrupted-job failsafe alone cannot prove this.
 - [ ] Prove account deletion, Shopify uninstall/redact, and brand data export.
-- [ ] Publish whether shopper images are used for training. Default launch
-      policy should be no training without separate explicit consent.
+- [ ] Exclude shopper photos from training, analytics and logs. Verify the same policy in published notices, code and storage.
 - [ ] Document breach notification, privacy request, and law-enforcement
       request handling.
 
@@ -251,7 +250,7 @@ npm --prefix apps/api run tryon:purge-review-retention -- --confirm
 
 - [ ] Deploy health, latency, quality, authentication, quota, queue, GPU,
       storage, database, webhook, and worker metrics.
-- [ ] Deliver test alerts to named on-call operators.
+- [ ] Alert the founder and technical lead immediately by email, WhatsApp and Admin Dashboard. Repeat at 5, 15, 30, 90 minutes and hourly thereafter until either acknowledges. Test separate MFA accounts, audited pause and resume, and continuing cleanup. Deletion failure alone requires operator approval to pause intake.
 - [ ] Publish and monitor the status page.
 - [ ] Define warning and critical thresholds for queue depth and failure rate.
 - [ ] Run backup, restore, rollback, worker-restart, and database-failover
@@ -278,13 +277,13 @@ npm --prefix apps/api run tryon:purge-review-retention -- --confirm
 - [ ] Prepare before/garment/after examples using rights-cleared assets.
 - [ ] Prepare the supported-garment certification explanation.
 - [ ] Prepare a demo video and sales demo account with no customer data.
-- [ ] Train both founders to perform onboarding, cache regeneration, rollback,
+- [ ] Train the founder and designated technical lead to perform onboarding, cache regeneration, rollback,
       and first-line support without developer assistance.
 
 ## 12. Controlled Rollout
 
 - [ ] Complete internal testing on the exact production stack.
-- [ ] Start with one store's staff after fine-tuned qualification. Allow invited shoppers only after staff approval.
+- [ ] Start with one store's staff after fine-tuned qualification. Require staff, merchant and DrapixAI approvals before inviting shoppers. Review the first store before expanding to five and all five before expanding to twenty.
 - [ ] Use a tenant feature flag and traffic cap.
 - [ ] Review quality, warnings, latency, queue time, failures, conversion
       events, privacy requests, and support tickets daily.
@@ -293,7 +292,7 @@ npm --prefix apps/api run tryon:purge-review-retention -- --confirm
 - [ ] Open founder invitations only at public registration. Respect prior promises, store verification, waitlist priority, the shared 20-slot limit and 72-hour invitation expiry.
 - [ ] Keep a one-command or one-control emergency disable for try-on creation.
 - [ ] Keep the previous production image and database rollback evidence.
-- [ ] Announce general availability only after the pilot exit criteria pass.
+- [ ] Rehearse returning to the waitlist, preserving existing links and stopping new try-ons. Check signup, public links and monitoring after cutover. Announce general availability only after the pilot exit criteria pass.
 
 ## Required P0 Evidence Files
 
@@ -319,7 +318,7 @@ The release record must contain, at minimum:
 - `release-record/environment-isolation.json`
 - `release-record/auth-lifecycle.json`
 - `release-record/log-privacy.json`
-- `release-record/founder-go-live-approval.md`
+- `release-record/controlled-pilot-approval.json` with the hash of the signed founder decision
 - `release-record/failure-containment.json`
 - `release-record/legal-privacy-approval.pdf`
 

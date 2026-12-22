@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { verifiedStagingClient } from './staging-runtime';
 
 // One bounded pool per API process. Keep operator-supplied pool limits and
 // transport options, including the managed provider's pooled endpoint.
@@ -17,4 +18,4 @@ const options = (() => {
   return { datasourceUrl: url.toString() };
 })();
 
-export const prisma = new PrismaClient(options);
+export const prisma = verifiedStagingClient() ?? new PrismaClient(options);

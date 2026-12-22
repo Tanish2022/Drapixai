@@ -124,7 +124,12 @@ async function main() {
     catalogMode='cursor-loop';const before=productRequests;await assert.rejects(syncShopifyCatalog(prisma,installationId,'fixture-loop'),/SHOPIFY_.*PAGINATION/);assert.ok(productRequests-before<=3);
     catalogMode='deleted';await syncShopifyCatalog(prisma,installationId,'fixture-deleted');assert.equal(await prisma.catalogProduct.count({where:{userId:a.id,source:'shopify:fixture-store.myshopify.com',status:'archived'}}),3);
     pass('Failed or repeating-cursor sync preserves catalog; complete empty sync archives only the owning shop catalog');
-    const webhook=(id:string,topic:string,shop='fixture-store.myshopify.com',valid=true)=>{const bytes=Buffer.from('{"id":123}');return request('/shopify/webhooks',bytes,{'x-shopify-shop-domain':shop,'x-shopify-topic':topic,'x-shopify-webhook-id':id,'x-shopify-hmac-sha256':valid?crypto.createHmac('sha256',process.env.SHOPIFY_API_SECRET!).update(bytes).digest('base64'):'invalid'});};
+    const webhook=(id:string,topic:string,shop='fixture-store.myshopify.com',valid=true)=>{
+      const bytes=Buffer.from('{"id":123}');
+      return request('/shopify/webhooks',bytes,{'x-shopify-shop-domain':shop,'x-shopify-topic':topic,
+        'x-shopify-webhook-id':id,'x-shopify-triggered-at':new Date().toISOString(),
+        'x-shopify-hmac-sha256':valid?crypto.createHmac('sha256',process.env.SHOPIFY_API_SECRET!).update(bytes).digest('base64'):'invalid'});
+    };
     assert.equal((await webhook(crypto.randomUUID(),'app/uninstalled',undefined,false)).status,401);
     const busyId=crypto.randomUUID();await prisma.shopifyWebhookEvent.create({data:{webhookId:busyId,shopDomain:'fixture-store.myshopify.com',topic:'app/uninstalled',status:'processing'}});
     await prisma.shopifyInstallation.update({where:{id:installationId},data:{linkTokenHash:hashLinkToken('pending-at-uninstall'),linkTokenExpiresAt:new Date(Date.now()+60000)}});

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import fsum, isfinite
+from numbers import Real
+from typing import Literal, Protocol, Sequence
 
 import numpy as np
 from PIL import Image, ImageFilter
@@ -22,6 +25,62 @@ LOWER_BODY_CATEGORY_PROFILES: dict[str, dict[str, float | str]] = {
 }
 
 
+def _normalize_weights(**weights: float) -> dict[str, float]:
+    if not all(isfinite(weight) and weight >= 0 for weight in weights.values()):
+        raise ValueError("Scoring weights must be finite and nonnegative")
+    total = fsum(weights.values())
+    if total <= 0:
+        raise ValueError("Scoring weights must have a positive total")
+    return {key: weight / total for key, weight in weights.items()}
+
+
+# Preserve relative importance without allowing a category to inflate the gate score.
+UPPER_BODY_WEIGHTS = _normalize_weights(
+    face_preservation=0.19,
+    body_preservation=0.14,
+    pose_preservation=0.15,
+    garment_color_similarity=0.13,
+    garment_texture_similarity=0.12,
+    garment_structure=0.10,
+    edge_quality=0.07,
+    untucked_hem_presence=0.07,
+    long_sleeve_preservation=0.06,
+    hem_quality=0.03,
+    artifact_score=0.03,
+    rectangular_artifact_score=0.03,
+    background_cast_score=0.03,
+    overall_realism=0.01,
+)
+
+LOWER_BODY_WEIGHTS = {
+    category: _normalize_weights(
+        face_preservation=0.14,
+        upper_body_preservation=0.13,
+        pose_preservation=0.12,
+        lower_garment_color_similarity=0.10,
+        lower_garment_texture_similarity=0.09,
+        lower_garment_coverage=0.08,
+        waistband_alignment=0.07,
+        leg_integrity=0.06,
+        shoe_preservation=float(profile["shoe_weight"]),
+        knee_preservation=0.05,
+        ankle_preservation=0.04,
+        hem_alignment=0.03,
+        crotch_artifact_score=float(profile["crotch_weight"]),
+        edge_quality=0.03,
+        artifact_score=0.03,
+        rectangular_artifact_score=0.02,
+        background_cast_score=0.01,
+        overall_realism=0.01,
+    )
+    for category, profile in LOWER_BODY_CATEGORY_PROFILES.items()
+}
+
+
+def _weighted_score(weights: dict[str, float], metrics: dict[str, float]) -> float:
+    return fsum(weight * metrics[key] for key, weight in weights.items())
+
+
 @dataclass(frozen=True)
 class TryOnScore:
     score: float
@@ -29,15 +88,46 @@ class TryOnScore:
     metrics: dict[str, float] = field(default_factory=dict)
 
 
-class TryOnScorer:
-    """Lightweight first-pass scorer for candidate ranking.
+class PerceptualEvaluator(Protocol):
+    """A calibrated scalar veto. Implementations keep embeddings local to evaluate()."""
 
-    This intentionally avoids heavyweight face/CLIP dependencies for the first
-    migration pass. Later scoring can plug in identity, CLIP, and artifact models
-    behind this same interface.
-    """
+    name: Literal["arcface", "siglip", "dinov2"]
+    minimum: float
+
+    def evaluate(self, person: Image.Image, garment: Image.Image, candidate: Image.Image) -> float | None: ...
+
+
+class TryOnScorer:
+    """Rank with the normalized baseline. Optional calibrated checks can only veto."""
+
+    def __init__(self, evaluators: Sequence[PerceptualEvaluator] = ()) -> None:
+        self._checks = []
+        names = set()
+        for evaluator in evaluators:
+            name, minimum = evaluator.name, evaluator.minimum
+            if (name not in {"arcface", "siglip", "dinov2"} or name in names
+                    or type(minimum) not in (float, int) or not 0 < minimum <= 1):
+                raise ValueError("INVALID_PERCEPTUAL_EVALUATOR")
+            names.add(name)
+            self._checks.append((evaluator, float(minimum)))
 
     def score_candidate(
+        self, person: Image.Image, garment: Image.Image, candidate: Image.Image, *, garment_type: str | None = None,
+    ) -> TryOnScore:
+        baseline = self._baseline(person, garment, candidate, garment_type=garment_type)
+        for evaluator, minimum in self._checks:
+            try:
+                value = evaluator.evaluate(person, garment, candidate)
+                if isinstance(value, bool) or not isinstance(value, Real) or not isfinite(value) or not 0 <= value <= 1:
+                    raise ValueError
+                if value < minimum:
+                    return TryOnScore(0.0, [*baseline.warnings, "PERCEPTUAL_EVALUATION_BLOCKED"])
+            except Exception:
+                # Neither outputs nor exception messages may cross the evaluator boundary.
+                return TryOnScore(0.0, [*baseline.warnings, "PERCEPTUAL_EVALUATION_UNAVAILABLE"])
+        return baseline
+
+    def _baseline(
         self,
         person: Image.Image,
         garment: Image.Image,
@@ -68,22 +158,24 @@ class TryOnScorer:
         pose_preservation = self._pose_preservation(person_rgb, candidate_rgb)
         garment_coverage = self._garment_coverage_score(garment_rgb, candidate_rgb)
 
-        score = (
-            0.19 * face_similarity
-            + 0.14 * body_similarity
-            + 0.15 * pose_preservation
-            + 0.13 * color_similarity
-            + 0.12 * texture_similarity
-            + 0.10 * garment_structure
-            + 0.07 * edge_quality
-            + 0.07 * untucked_hem_presence
-            + 0.06 * long_sleeve_preservation
-            + 0.03 * hem_quality
-            + 0.03 * artifact_score
-            + 0.03 * rectangular_artifact_score
-            + 0.03 * background_cast_score
-            + 0.01 * realism_score
-        )
+        metrics = {
+            "face_preservation": face_similarity,
+            "body_preservation": body_similarity,
+            "garment_color_similarity": color_similarity,
+            "garment_texture_similarity": texture_similarity,
+            "edge_quality": edge_quality,
+            "artifact_score": artifact_score,
+            "rectangular_artifact_score": rectangular_artifact_score,
+            "background_cast_score": background_cast_score,
+            "overall_realism": realism_score,
+            "garment_structure": garment_structure,
+            "hem_quality": hem_quality,
+            "untucked_hem_presence": untucked_hem_presence,
+            "long_sleeve_preservation": long_sleeve_preservation,
+            "pose_preservation": pose_preservation,
+            "garment_coverage": garment_coverage,
+        }
+        score = _weighted_score(UPPER_BODY_WEIGHTS, metrics)
         score *= 0.72 + 0.28 * garment_coverage
         score = float(max(0.0, min(1.0, score)))
 
@@ -117,27 +209,7 @@ class TryOnScorer:
         if garment_coverage < 0.72:
             warnings.append("GARMENT_COVERAGE_INCOMPLETE")
 
-        return TryOnScore(
-            score=score,
-            warnings=warnings,
-            metrics={
-                "face_preservation": face_similarity,
-                "body_preservation": body_similarity,
-                "garment_color_similarity": color_similarity,
-                "garment_texture_similarity": texture_similarity,
-                "edge_quality": edge_quality,
-                "artifact_score": artifact_score,
-                "rectangular_artifact_score": rectangular_artifact_score,
-                "background_cast_score": background_cast_score,
-                "overall_realism": realism_score,
-                "garment_structure": garment_structure,
-                "hem_quality": hem_quality,
-                "untucked_hem_presence": untucked_hem_presence,
-                "long_sleeve_preservation": long_sleeve_preservation,
-                "pose_preservation": pose_preservation,
-                "garment_coverage": garment_coverage,
-            },
-        )
+        return TryOnScore(score=score, warnings=warnings, metrics=metrics)
 
     def choose_best(
         self,
@@ -165,14 +237,15 @@ class TryOnScorer:
                 continue
 
             result = self.score_candidate(person, garment, candidate.image, garment_type=garment_type)
+            withheld = any(w.startswith("PERCEPTUAL_EVALUATION_") for w in result.warnings)
             candidate_scores.append(result.score)
             scored.append(
                 TryOnCandidate(
-                    image=candidate.image,
+                    image=Image.new("RGB", candidate.image.size) if withheld else candidate.image,
                     seed=candidate.seed,
                     score=result.score,
                     warnings=sorted(set([*candidate.warnings, *result.warnings])),
-                    metadata={**candidate.metadata, **result.metrics},
+                    metadata={**candidate.metadata, **result.metrics, **({"perceptual_blocked": True} if withheld else {})},
                 )
             )
 
@@ -218,26 +291,34 @@ class TryOnScorer:
         rectangular_artifact_score = self._rectangular_artifact_score(candidate)
         realism_score = self._realism_score(candidate)
 
-        score = (
-            0.14 * face_similarity
-            + 0.13 * upper_body_preservation
-            + 0.12 * pose_preservation
-            + 0.10 * color_similarity
-            + 0.09 * texture_similarity
-            + 0.08 * lower_garment_coverage
-            + 0.07 * waistband_alignment
-            + 0.06 * min(left_leg_integrity, right_leg_integrity)
-            + float(profile["shoe_weight"]) * shoe_preservation
-            + 0.05 * knee_preservation
-            + 0.04 * ankle_preservation
-            + 0.03 * hem_alignment
-            + float(profile["crotch_weight"]) * crotch_artifact_score
-            + 0.03 * edge_quality
-            + 0.03 * artifact_score
-            + 0.02 * rectangular_artifact_score
-            + 0.01 * background_cast_score
-            + 0.01 * realism_score
-        )
+        metrics = {
+            "face_preservation": face_similarity,
+            "upper_body_preservation": upper_body_preservation,
+            "background_cast_score": background_cast_score,
+            "pose_preservation": pose_preservation,
+            "shoe_preservation": shoe_preservation,
+            "waistband_alignment": waistband_alignment,
+            "left_leg_integrity": left_leg_integrity,
+            "right_leg_integrity": right_leg_integrity,
+            "knee_preservation": knee_preservation,
+            "ankle_preservation": ankle_preservation,
+            "lower_garment_color_similarity": color_similarity,
+            "lower_garment_texture_similarity": texture_similarity,
+            "lower_garment_coverage": lower_garment_coverage,
+            "hem_alignment": hem_alignment,
+            "crotch_artifact_score": crotch_artifact_score,
+            "experimental_layered_garment_score": layered_garment_score,
+            "experimental_revealed_leg_integrity": revealed_leg_integrity,
+            "edge_quality": edge_quality,
+            "artifact_score": artifact_score,
+            "rectangular_artifact_score": rectangular_artifact_score,
+            "overall_realism": realism_score,
+            "lower_body_category_profile": float(self._category_profile_code(str(profile["label"]))),
+        }
+        weights = LOWER_BODY_WEIGHTS[str(profile["label"])]
+        score = _weighted_score(weights, {
+            **metrics, "leg_integrity": min(left_leg_integrity, right_leg_integrity),
+        })
         score = float(max(0.0, min(1.0, score)))
 
         warnings: list[str] = []
@@ -274,35 +355,8 @@ class TryOnScorer:
         if artifact_score < 0.55:
             warnings.append("IMAGE_ARTIFACT_RISK")
 
-        return TryOnScore(
-            score=score,
-            warnings=warnings,
-            metrics={
-                "face_preservation": face_similarity,
-                "upper_body_preservation": upper_body_preservation,
-                "background_cast_score": background_cast_score,
-                "pose_preservation": pose_preservation,
-                "shoe_preservation": shoe_preservation,
-                "waistband_alignment": waistband_alignment,
-                "left_leg_integrity": left_leg_integrity,
-                "right_leg_integrity": right_leg_integrity,
-                "knee_preservation": knee_preservation,
-                "ankle_preservation": ankle_preservation,
-                "lower_garment_color_similarity": color_similarity,
-                "lower_garment_texture_similarity": texture_similarity,
-                "lower_garment_coverage": lower_garment_coverage,
-                "hem_alignment": hem_alignment,
-                "crotch_artifact_score": crotch_artifact_score,
-                "experimental_layered_garment_score": layered_garment_score,
-                "experimental_revealed_leg_integrity": revealed_leg_integrity,
-                "edge_quality": edge_quality,
-                "artifact_score": artifact_score,
-                "rectangular_artifact_score": rectangular_artifact_score,
-                "overall_realism": realism_score,
-                "lower_body_category_profile": float(self._category_profile_code(str(profile["label"]))),
-                f"{str(profile['label'])}_profile_score": score,
-            },
-        )
+        metrics[f"{str(profile['label'])}_profile_score"] = score
+        return TryOnScore(score=score, warnings=warnings, metrics=metrics)
 
     @staticmethod
     def _parse_garment_type(value: str | None) -> tuple[str, str | None]:
@@ -315,7 +369,7 @@ class TryOnScorer:
             if garment_type in LOWER_BODY_CATEGORY_PROFILES:
                 category = garment_type
                 garment_type = "lower"
-        if garment_type in {"lower_body"}:
+        if garment_type in {"lower_body", "bottoms"}:
             garment_type = "lower"
         if garment_type in {"upper_body"}:
             garment_type = "upper"

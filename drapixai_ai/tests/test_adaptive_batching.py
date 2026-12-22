@@ -10,6 +10,7 @@ from drapixai_ai.configs.settings import settings
 from drapixai_ai.engines.base import TryOnCandidate, TryOnEngine, TryOnResult
 from drapixai_ai.pipeline.tryon_pipeline import DrapixAITryOnPipeline
 from drapixai_ai.worker import gpu_worker
+from drapixai_ai.services.render_profile import dispatch_profile
 
 
 class _FallbackEngine(TryOnEngine):
@@ -28,6 +29,8 @@ class _FallbackEngine(TryOnEngine):
         guidance_scale=None,
         seed=None,
         garment_type=None,
+        quality=None,
+        garment_photo_type=None,
     ):
         return person.copy()
 
@@ -49,6 +52,8 @@ class _BatchEngine(_FallbackEngine):
         guidance_scale=None,
         seeds=None,
         garment_types=None,
+        qualities=None,
+        garment_photo_types=None,
     ):
         self.last_generation_masks = [
             Image.new("L", person.size, 255) for person in persons
@@ -71,6 +76,12 @@ class _Scorer:
 
 
 class _WorkerBatchPipeline:
+    @staticmethod
+    def _metadata():
+        return {**dispatch_profile(settings, "upper", "standard", None),
+                "model_revision": "test-revision", "model_category": "tops",
+                "timings": {}, "safety_blocked": False}
+
     def _engine_for(self, garment_type):
         return SimpleNamespace(check_output_safety=lambda image: False)
 
@@ -88,7 +99,7 @@ class _WorkerBatchPipeline:
                 candidate_count=1,
                 candidate_scores=[0.97],
                 warnings=[],
-                metadata={"timings": {}, "batch_index": index, "safety_blocked": False},
+                metadata={**self._metadata(), "batch_index": index},
             )
             for index, person in enumerate(persons)
         ]
@@ -102,7 +113,7 @@ class _WorkerBatchPipeline:
             candidate_count=1,
             candidate_scores=[0.97],
             warnings=[],
-            metadata={"timings": {}, "safety_blocked": False},
+            metadata=self._metadata(),
         )
 
 
@@ -180,6 +191,7 @@ class AdaptiveBatchingTests(unittest.TestCase):
                 "cloth_image_ref": f"cloth-{index}",
                 "quality": "standard",
                 "garment_type": "upper",
+                "render_profile": dispatch_profile(settings, "upper", "standard", None),
             }
             for index in range(3)
         ]
@@ -219,6 +231,7 @@ class AdaptiveBatchingTests(unittest.TestCase):
             "cloth_image_ref": "cloth",
             "quality": "standard",
             "garment_type": "upper",
+            "render_profile": dispatch_profile(settings, "upper", "standard", None),
         }
         image = Image.new("RGB", (32, 48), (30, 60, 90))
 

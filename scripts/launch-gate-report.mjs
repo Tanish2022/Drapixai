@@ -111,6 +111,7 @@ const validateEvidenceArtifact = (reference, expectedSha256, passGate, commit) =
   try {
     validateRollout(passGate, bytes, commit);
   } catch {
+    if (passGate === "audit-chain-staging") return { error: "original or isolated audit and MFA continuity is unverified" };
     return { error: "required rollout measurements are missing or below threshold" };
   }
   if (passGate === "quality-matrix") {

@@ -91,7 +91,9 @@ class FashnOutputSafetyTests(unittest.TestCase):
     def test_worker_checks_final_resized_pixels_before_spooling(self):
         image = Image.new("RGB", (8, 12), "teal")
         image.putpixel((1, 2), (120, 48, 60))
+        profile = {"render_profile_sha256": "stock-test", "quality": "standard", "model_adapter": "none"}
         result = TryOnResult(image, "fashn_vton_1_5", 1.0, 1, metadata={
+            **profile,
             "safety_blocked": False, "postprocess_applied": False, "model_category": "tops",
         })
         checker = Mock()
@@ -108,7 +110,7 @@ class FashnOutputSafetyTests(unittest.TestCase):
             get_pipeline.return_value._engine_for.return_value = checker
             for expected in ("blocked", "unavailable", "passed"):
                 receipt = gpu_worker._serialize_result(
-                    {"garment_type": "upper"}, result, total_start=time.perf_counter(), job_started_at_ms=0,
+                    {"garment_type": "upper", "render_profile": profile}, result, total_start=time.perf_counter(), job_started_at_ms=0,
                     pipeline_ms=1, batch_size=1, memory_metrics={},
                 )
                 self.assertEqual(receipt["output_safety"], expected)

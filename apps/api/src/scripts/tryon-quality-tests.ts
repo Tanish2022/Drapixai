@@ -56,6 +56,11 @@ const valid: TryOnQualityInput = {
 };
 
 assert.equal(shouldAutoRejectTryOn(valid), false, '9.5/10 meets the minimum score');
+for (const warning of ['PERCEPTUAL_EVALUATION_BLOCKED', 'PERCEPTUAL_EVALUATION_UNAVAILABLE']) {
+  const input = { ...valid, qualityScore: 1, warnings: [warning] };
+  assert.equal(getTryOnConfidenceBadge(input), 'Not publishable');
+  assert.equal(shouldAutoRejectTryOn(input), true);
+}
 assert.equal(shouldAutoRejectTryOn({ ...valid, qualityScore: 0.949999 }), true);
 for (const qualityScore of [undefined, null, Number.NaN, Number.POSITIVE_INFINITY, -1, 1.01]) {
   const input = { ...valid, qualityScore };

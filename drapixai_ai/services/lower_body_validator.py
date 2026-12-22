@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Callable
 
 import numpy as np
@@ -56,7 +57,10 @@ def validate_lower_body_person(
     try:
         if pose_estimator is None:
             from drapixai_ai.configs.settings import settings
+            from drapixai_ai.services.fashn_package import fine_tuned, verify_package
 
+            if fine_tuned(settings):
+                verify_package(Path(settings.fashn_weights_dir), settings)
             pose_estimator = get_lower_body_pose_estimator(settings.fashn_weights_dir)
         pose = pose_estimator(image)
         if not isinstance(pose, LowerBodyPose):

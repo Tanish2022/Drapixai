@@ -12,7 +12,8 @@ from drapixai_ai.configs.settings import settings
 from drapixai_ai.limits.usage_limiter import UsageLimiter
 from drapixai_ai.queue.redis_queue import get_queue
 from drapixai_ai.services.logger import get_logger
-from drapixai_ai.services.lower_body_artifacts import EXPECTED_MODEL_REVISIONS, stock_upper_profile_digest
+from drapixai_ai.services.lower_body_artifacts import EXPECTED_MODEL_REVISIONS
+from drapixai_ai.services.render_profile import dispatch_profile
 from drapixai_ai.services.transient_spool import (
     cleanup_expired_transients,
     delete_transient,
@@ -34,13 +35,6 @@ class TryOnService:
         self.lower_queue = get_queue(settings.lower_body_queue_name)
         cleanup_expired_transients()
 
-    @staticmethod
-    def _is_lower_body(garment_type: str | None) -> bool:
-        normalized = (garment_type or "upper").strip().lower().replace("-", "_")
-        return normalized in {"lower", "lower_body"} or normalized.startswith(
-            ("lower:", "lower_body:")
-        )
-
     def enqueue_tryon(
         self,
         user_id: str,
@@ -52,9 +46,14 @@ class TryOnService:
         request_id: str | None = None,
         garment_type: str | None = None,
         *,
+        garment_photo_type: str | None = None,
         subscription_quota_reserved: bool = False,
         defer_demo_quota: bool = False,
     ) -> Job:
+        try:
+            profile = dispatch_profile(settings, garment_type, quality, garment_photo_type, inference_steps, guidance_scale)
+        except (ValueError, OSError):
+            raise TryOnPreDispatchFailure("TRY_ON_PROFILE_UNAVAILABLE") from None
         # Direct and demo calls use the local guard. API-dispatched work is
         # accounted for by the tenant's subscription reservation ledger.
         count_local_quota = not subscription_quota_reserved
@@ -66,7 +65,7 @@ class TryOnService:
             if not has_capacity:
                 raise TryOnLimitExceeded("TRY_ON_LIMIT_EXCEEDED")
 
-        lower = self._is_lower_body(garment_type)
+        lower = profile["category"] == "bottoms"
         if not lower and (
             (inference_steps is not None and inference_steps != settings.fashn_num_timesteps)
             or (guidance_scale is not None and guidance_scale != settings.fashn_guidance_scale)
@@ -85,7 +84,9 @@ class TryOnService:
                 "user_id": user_id,
                 "person_image_ref": person_ref,
                 "cloth_image_ref": cloth_ref,
-                "quality": "standard",
+                "quality": profile["quality"],
+                "garment_photo_type": profile["garment_photo_type"],
+                "render_profile": profile,
                 "inference_steps": inference_steps,
                 "guidance_scale": guidance_scale,
                 "request_id": request_id,
@@ -94,8 +95,8 @@ class TryOnService:
                 "count_local_quota_on_result": count_local_quota and not defer_demo_quota,
             }
 
-            if not lower:
-                payload["stock_profile_sha256"] = stock_upper_profile_digest(settings)
+            if "stock_profile_sha256" in profile:
+                payload["stock_profile_sha256"] = profile["stock_profile_sha256"]
             queue = self.lower_queue if lower else self.upper_queue
             return queue.enqueue(
                 run_tryon_job,
@@ -145,13 +146,16 @@ class TryOnService:
                         raise TryOnTerminalFailure("TRY_ON_OUTPUT_MISSING")
                     payload = self._job_payload(job)
                     metadata = result.get("metadata")
-                    lower = self._is_lower_body(payload.get("garment_type"))
+                    expected = payload.get("render_profile")
                     if (not isinstance(metadata, dict)
+                            or not isinstance(expected, dict)
+                            or not expected.get("render_profile_sha256")
+                            or any(metadata.get(k) != v for k, v in expected.items())
+                            or metadata.get("safety_blocked") is not False
+                            or metadata.get("perceptual_blocked")
                             or metadata.get("model_revision") != EXPECTED_MODEL_REVISIONS["model"][1]
-                            or metadata.get("model_category") != ("bottoms" if lower else "tops")
-                            or metadata.get("model_adapter") != "none"
-                            or (not lower and (not payload.get("stock_profile_sha256")
-                                or metadata.get("stock_profile_sha256") != payload["stock_profile_sha256"]))):
+                            or metadata.get("model_category") != expected["category"]
+                            or metadata.get("model_adapter") != expected["model_adapter"]):
                         raise TryOnTerminalFailure("TRY_ON_WORKER_PROFILE_MISMATCH")
                     try:
                         image_bytes = read_transient_bytes(output_ref)

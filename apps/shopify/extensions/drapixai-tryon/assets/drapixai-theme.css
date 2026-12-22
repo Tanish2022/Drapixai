@@ -1,3 +1,7 @@
+.drapixai-shopify-block[hidden] {
+  display: none;
+}
+
 .drapixai-shopify-block {
   display: block;
   width: 100%;

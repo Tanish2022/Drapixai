@@ -35,7 +35,8 @@ class TryOnEngine(ABC):
         return None
 
     def render_identity(
-        self, garment_type: str | None, *, inference_steps: int | None = None, guidance_scale: float | None = None
+        self, garment_type: str | None, *, inference_steps: int | None = None, guidance_scale: float | None = None,
+        quality: str | None = None, garment_photo_type: str | None = None, seed: int | None = None,
     ) -> dict:
         """Return the verified identity of the model that rendered the garment."""
         raise NotImplementedError
@@ -55,6 +56,8 @@ class TryOnEngine(ABC):
         guidance_scale: float | None = None,
         seed: int | None = None,
         garment_type: str | None = None,
+        quality: str | None = None,
+        garment_photo_type: str | None = None,
     ) -> Image.Image:
         """Generate one try-on candidate."""
 
@@ -68,6 +71,8 @@ class TryOnEngine(ABC):
         guidance_scale: float | None = None,
         seeds: Sequence[int | None] | None = None,
         garment_types: Sequence[str | None] | None = None,
+        qualities: Sequence[str | None] | None = None,
+        garment_photo_types: Sequence[str | None] | None = None,
     ) -> list[Image.Image]:
         """Generate candidates as a batch, falling back to isolated calls."""
         count = len(persons)
@@ -76,13 +81,15 @@ class TryOnEngine(ABC):
         batch_masks = list(masks) if masks is not None else [None] * count
         batch_seeds = list(seeds) if seeds is not None else [None] * count
         batch_types = list(garment_types) if garment_types is not None else [None] * count
-        if not (len(batch_masks) == len(batch_seeds) == len(batch_types) == count):
+        modes = list(qualities) if qualities is not None else [None] * count
+        photos = list(garment_photo_types) if garment_photo_types is not None else [None] * count
+        if not (len(batch_masks) == len(batch_seeds) == len(batch_types) == len(modes) == len(photos) == count):
             raise ValueError("BATCH_INPUT_LENGTH_MISMATCH")
         images = []
         safety_flags = []
         generation_masks = []
-        for person, garment, mask, seed, garment_type in zip(
-            persons, garments, batch_masks, batch_seeds, batch_types
+        for person, garment, mask, seed, garment_type, mode, photo in zip(
+            persons, garments, batch_masks, batch_seeds, batch_types, modes, photos
         ):
             image = self.generate(
                 person,
@@ -92,6 +99,8 @@ class TryOnEngine(ABC):
                 guidance_scale=guidance_scale,
                 seed=seed,
                 garment_type=garment_type,
+                quality=mode,
+                garment_photo_type=photo,
             )
             images.append(image)
             safety_flags.append(getattr(self, "last_safety_blocked", None))

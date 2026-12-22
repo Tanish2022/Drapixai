@@ -144,7 +144,7 @@
     },
     "controlled-pilot-approval": {
       "status": "PENDING",
-      "evidence": "runtime/launch-evidence/release-record/founder-go-live-approval.md",
+      "evidence": "runtime/launch-evidence/release-record/controlled-pilot-approval.json",
       "verifiedAt": "2026-01-01T00:00:00.000Z",
       "verifiedBy": "founder@example.com",
       "sha256": "REPLACE_WITH_ARTIFACT_SHA256"

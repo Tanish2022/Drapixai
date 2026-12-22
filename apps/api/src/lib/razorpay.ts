@@ -1,14 +1,19 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { getMonthlyPriceMinor, PUBLIC_PLAN_KEYS, type PublicPlanKey } from './plans';
-import { currencies, trialLine as RAZORPAY_TRIAL_LINE, trialAmount } from './product-catalog';
+import { getMonthlyPriceMinor, PUBLIC_PLAN_KEYS, releasedQuality, type PublicPlanKey } from './plans';
+import type { Quality } from './subscription-credits';
+import { currencies, trialLine as RAZORPAY_TRIAL_LINE, trialLineFor } from './product-catalog';
+import { enrollmentAllowed, type BillingMode } from './billing-enrollment';
+import { matchesTrialTerms, resolveTrial, type TrialTerms } from './trial-terms';
 export { RAZORPAY_TRIAL_LINE };
 export type RazorpayCurrency = 'INR' | 'USD';
 export type RazorpayOffer = {
+  quality: Quality;
   plan: PublicPlanKey;
   currency: RazorpayCurrency;
   monthlyAmountMinor: number;
   planId: string;
   totalCount: number;
+  founderPercent?: number;
 };
 
 export const isRazorpayBillingEnabled = () => process.env.DRAPIXAI_RAZORPAY_BILLING_ENABLED === '1';
@@ -36,16 +41,21 @@ function positiveInteger(value: string, max: number): number {
 
 export const getRazorpayAccountId = () => providerId(required('DRAPIXAI_RAZORPAY_ACCOUNT_ID'), 'acc');
 
-function assertSandbox(): void {
-  if (!isRazorpayBillingEnabled() || process.env.DRAPIXAI_API_ENVIRONMENT !== 'sandbox'
-    || !/^rzp_test_[A-Za-z0-9]{1,64}$/.test(required('DRAPIXAI_RAZORPAY_KEY_ID'))) {
-    throw new Error('RAZORPAY_SANDBOX_REQUIRED');
-  }
+export function razorpayMode(): BillingMode {
+  const environment = process.env.DRAPIXAI_API_ENVIRONMENT;
+  const key = process.env.DRAPIXAI_RAZORPAY_KEY_ID?.trim();
+  if (!key && !isRazorpayBillingEnabled()) return environment === 'live' ? 'live' : 'test';
+  if (environment === 'sandbox' && /^rzp_test_[A-Za-z0-9]{1,64}$/.test(key || '')) return 'test';
+  if (environment === 'live' && /^rzp_live_[A-Za-z0-9]{1,64}$/.test(key || '')) return 'live';
+  throw new Error('RAZORPAY_SANDBOX_REQUIRED_OR_LIVE_KEY_MISMATCH');
 }
+
+export const razorpayEnrollmentEnabled = () => isRazorpayBillingEnabled() && enrollmentAllowed(razorpayMode());
 
 export function getRazorpayOffers(): RazorpayOffer[] {
   if (!isRazorpayBillingEnabled()) return [];
-  assertSandbox();
+  const mode = razorpayMode();
+  if (!enrollmentAllowed(mode)) return [];
   const totalCount = positiveInteger(required('DRAPIXAI_RAZORPAY_TOTAL_COUNT'), 119);
   const offers: RazorpayOffer[] = [];
   const planIds = new Set<string>();
@@ -60,24 +70,25 @@ export function getRazorpayOffers(): RazorpayOffer[] {
       const monthlyAmountMinor = getMonthlyPriceMinor(plan, currency);
       if (amount && amount !== String(monthlyAmountMinor)) throw new Error('RAZORPAY_CATALOG_PRICE_MISMATCH');
       planIds.add(planId);
-      offers.push({ plan, currency, monthlyAmountMinor, planId, totalCount });
+      offers.push({ plan, currency, monthlyAmountMinor, planId, totalCount, quality: 'standard' });
     }
   }
   if (!offers.length) throw new Error('RAZORPAY_OFFERS_REQUIRED');
-  return offers;
+  return addReleasedOffers(offers);
 }
 
 export function assertRazorpayEnvironment(): void {
   if (!isRazorpayBillingEnabled()) return;
-  assertSandbox();
+  razorpayMode();
   getRazorpayAccountId();
   const keySecret = required('DRAPIXAI_RAZORPAY_KEY_SECRET');
   if (keySecret === required('DRAPIXAI_RAZORPAY_WEBHOOK_SECRET')) throw new Error('RAZORPAY_SECRETS_MUST_DIFFER');
-  getRazorpayOffers();
+  for (const offer of getRazorpayOffers()) resolveTrial(offer.currency, razorpayMode());
 }
 
 export function verifyRazorpayWebhook(raw: Buffer, signature: string): boolean {
-  assertSandbox();
+  if (!isRazorpayBillingEnabled()) return false;
+  razorpayMode();
   if (!Buffer.isBuffer(raw) || typeof signature !== 'string' || !/^[a-fA-F0-9]{64}$/.test(signature)) return false;
   const expected = createHmac('sha256', required('DRAPIXAI_RAZORPAY_WEBHOOK_SECRET')).update(raw).digest();
   return timingSafeEqual(expected, Buffer.from(signature, 'hex'));
@@ -120,14 +131,15 @@ function hostedUrl(value: unknown): string | null {
   return url.href;
 }
 
-async function request(path: string, body?: JsonObject): Promise<JsonObject> {
-  assertSandbox();
+async function request(path: string, body?: JsonObject, method = body ? 'POST' : 'GET'): Promise<JsonObject> {
+  if (!isRazorpayBillingEnabled()) throw Error('RAZORPAY_DISABLED');
+  razorpayMode();
   const basic = Buffer.from(required('DRAPIXAI_RAZORPAY_KEY_ID') + ':' + required('DRAPIXAI_RAZORPAY_KEY_SECRET')).toString('base64');
   // A timed-out subscription POST may already have created a chargeable mandate.
   // Its caller must reconcile the original attempt before initiating another one.
   try {
     const response = await fetch('https://api.razorpay.com/v1/' + path, {
-      method: body ? 'POST' : 'GET',
+      method,
       headers: { Authorization: 'Basic ' + basic, Accept: 'application/json', ...(body && { 'Content-Type': 'application/json' }) },
       body: body && JSON.stringify(body),
       redirect: 'error',
@@ -144,15 +156,17 @@ async function request(path: string, body?: JsonObject): Promise<JsonObject> {
   }
 }
 
-export async function monthlyBillPaymentLink(id: string, amount: number) {
+export async function monthlyBillPaymentLink(id: string, amount: number, currency = 'INR') {
+  if (currency !== 'INR' && currency !== 'USD') throw Error('BILL_CURRENCY_INVALID');
+  if (!razorpayEnrollmentEnabled()) throw Error('BILLING_UNAVAILABLE');
   const reference = encodeURIComponent(id);
   const existing = await request('payment_links?reference_id=' + reference);
   if (!Array.isArray(existing.payment_links)) throw Error('INVALID_PAYMENT_LINK_LIST');
   const link = existing.payment_links.length ? object(existing.payment_links[0]) :
-    await request('payment_links', { amount, currency: 'INR', reference_id: id,
+    await request('payment_links', { amount, currency, reference_id: id,
       description: 'DrapixAI monthly API usage', accept_partial: false,
       notes: { drapixai_bill: id } });
-  if (link.reference_id !== id || link.amount !== amount || link.currency !== 'INR'
+  if (link.reference_id !== id || link.amount !== amount || link.currency !== currency
     || link.status !== 'created' || object(link.notes).drapixai_bill !== id) throw Error('BILL_LINK_UNAVAILABLE');
   return hostedUrl(link.short_url);
 }
@@ -186,22 +200,37 @@ function subscriptionRecord(value: unknown) {
 }
 export type RazorpaySubscription = ReturnType<typeof subscriptionRecord>;
 
+// A separate provider plan stops after twelve monthly charges. Never silently
+// fall back to the ordinary price when a founder plan has not been provisioned.
+export function founderOffer(base:RazorpayOffer, percent:number): RazorpayOffer | null {
+  if (![25, base.quality === 'standard' ? 20 : 15].includes(percent)) return null;
+  const suffix = [base.plan,base.currency,base.quality,percent].join('_').toUpperCase();
+  const id = process.env['DRAPIXAI_RAZORPAY_FOUNDER_PLAN_'+suffix]?.trim();
+  if (!id) return null;
+  return {...base, planId:providerId(id,'plan'), totalCount:12, founderPercent:percent,
+    monthlyAmountMinor:base.monthlyAmountMinor-Math.round(base.monthlyAmountMinor*percent/100)};
+}
+
 export async function createRazorpaySubscription(input: {
-  offer: RazorpayOffer; attemptId: string; startAt: number; expireBy: number;
+  offer: RazorpayOffer; terms: TrialTerms; attemptId: string; startAt: number; expireBy: number;
 }): Promise<RazorpaySubscription> {
   const {offer, attemptId, startAt, expireBy} = input;
   if (!/^[A-Za-z0-9-]{1,100}$/.test(attemptId) || !Number.isSafeInteger(startAt) || !Number.isSafeInteger(expireBy)
     || expireBy <= Date.now() / 1000 || startAt <= expireBy) throw new Error('RAZORPAY_SUBSCRIPTION_INPUT_INVALID');
-  const configured = getRazorpayOffers().find(row => row.planId === offer.planId);
-  if (!configured || configured.currency !== offer.currency || configured.plan !== offer.plan
+  const base = getRazorpayOffers().find(row => row.plan === offer.plan && row.quality === offer.quality && row.currency === offer.currency);
+  const configured = base && offer.founderPercent ? founderOffer(base,offer.founderPercent) : base;
+  if (!configured || configured.planId !== offer.planId || configured.quality !== offer.quality || configured.currency !== offer.currency || configured.plan !== offer.plan
     || configured.monthlyAmountMinor !== offer.monthlyAmountMinor || configured.totalCount !== offer.totalCount) {
     throw new Error('RAZORPAY_OFFER_CONFIG_INVALID');
   }
+  const trial = resolveTrial(offer.currency, razorpayMode());
+  if (!matchesTrialTerms(input.terms, trial)) throw Error('RAZORPAY_TRIAL_TERMS_CHANGED');
+  if (startAt !== expireBy + trial.trialDays * 86400) throw Error('RAZORPAY_TRIAL_PERIOD_INVALID');
   const sub = subscriptionRecord(await request('subscriptions', {
     plan_id: offer.planId, total_count: offer.totalCount, quantity: 1,
     customer_notify: false, start_at: startAt, expire_by: expireBy,
     notes: { drapixai_attempt: attemptId },
-    addons: [{ item: { name: RAZORPAY_TRIAL_LINE, amount: trialAmount(offer.currency), currency: offer.currency } }],
+    addons: [{ item: { name: trialLineFor(trial.trialDays), amount: trial.trialAmountMinor, currency: offer.currency } }],
   }));
   if (sub.plan_id !== offer.planId || sub.notes.drapixai_attempt !== attemptId || sub.start_at !== startAt
     || sub.expire_by !== expireBy || sub.total_count !== offer.totalCount || sub.quantity !== 1 || sub.status !== 'created'
@@ -268,9 +297,57 @@ export async function fetchRazorpayPayment(id: string) {
   const payment = entity(await request('payments/' + providerId(id, 'pay')), 'payment');
   if (payment.id !== id) throw new Error('RAZORPAY_PAYMENT_MISMATCH');
   return {
-    id, invoice_id: payment.invoice_id == null ? null : providerId(payment.invoice_id, 'inv'),
+    id, walletCustomer: payment.notes && !Array.isArray(payment.notes)
+      ? object(payment.notes).drapixai_wallet_customer : undefined,
+    invoice_id: payment.invoice_id == null ? null : providerId(payment.invoice_id, 'inv'),
+    order_id: payment.order_id == null ? null : providerId(payment.order_id, 'order'),
     status: text(payment.status), captured: payment.captured === true, amount: integer(payment.amount),
     amount_refunded: integer(payment.amount_refunded), currency: text(payment.currency),
     method: text(payment.method), created_at: integer(payment.created_at),
   };
+}
+
+export function sandboxCommerceEnabled() {
+  return razorpayEnrollmentEnabled() && razorpayMode() === 'test';
+}
+
+// Checkout and cycle-end changes must resolve to the same provider plan.
+function addReleasedOffers(offers: RazorpayOffer[]) {
+  if (!releasedQuality('hd')) return offers;
+  for (const offer of [...offers]) {
+    const suffix = offer.plan.toUpperCase() + '_' + offer.currency;
+    const id = process.env['DRAPIXAI_RAZORPAY_HD_PLAN_' + suffix];
+    if (!id) continue;
+    const planId = providerId(id, 'plan');
+    if (offers.some(o => o.planId === planId)) throw Error('RAZORPAY_OFFER_CONFIG_INVALID');
+    const monthlyAmountMinor = positiveInteger(required('DRAPIXAI_RAZORPAY_HD_AMOUNT_' + suffix), 2147483647);
+    offers.push({ ...offer, planId, quality: 'hd', monthlyAmountMinor });
+  }
+  return offers;
+}
+
+export async function scheduleRazorpayPlan(id: string, planId: string, end: Date) {
+  if (!sandboxCommerceEnabled()) throw Error('BILLING_UNAVAILABLE');
+  const result = subscriptionRecord(await request('subscriptions/' + providerId(id, 'sub'), {
+    plan_id: providerId(planId, 'plan'), schedule_change_at: 'cycle_end', customer_notify: true,
+  }, 'PATCH'));
+  if (result.id !== id || !result.has_scheduled_changes || result.status !== 'active'
+    || result.current_end !== end.getTime() / 1000) throw Error('SCHEDULE_NOT_CONFIRMED');
+}
+
+type OrderTerms = { id: string; currency: string; amountMinor: number };
+export async function razorpayCreditOrder(terms: OrderTerms, paidOrderId?: string) {
+  if (!sandboxCommerceEnabled()) throw Error('BILLING_UNAVAILABLE');
+  const order = entity(paidOrderId
+    ? await request('orders/' + providerId(paidOrderId, 'order'))
+    : await request('orders', { amount: terms.amountMinor, currency: terms.currency, receipt: terms.id,
+        partial_payment: false, notes: { drapixai_pack: terms.id } }), 'order');
+  const id = providerId(order.id, 'order');
+  if (order.amount !== terms.amountMinor || order.currency !== terms.currency || order.receipt !== terms.id
+    || object(order.notes).drapixai_pack !== terms.id
+    || (paidOrderId ? id !== paidOrderId || order.status !== 'paid' || order.amount_paid !== terms.amountMinor || order.amount_due !== 0
+      : order.status !== 'created' || order.amount_paid !== 0 || order.amount_due !== terms.amountMinor)) {
+    throw Error('TOP_UP_ORDER_MISMATCH');
+  }
+  return id;
 }

@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
+import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import stat
 
@@ -96,6 +99,19 @@ def main() -> int:
     args = parser.parse_args()
     try:
         results = [verify(root) for root in args.roots]
+        if os.getenv("DRAPIXAI_FASHN_PACKAGE_MODE", "stock") != "stock" or os.getenv("DRAPIXAI_FASHN_PACKAGE_SHA256"):
+            if (os.getenv("DRAPIXAI_FASHN_PACKAGE_MODE") != "finetuned"
+                    or not re.fullmatch("[0-9a-f]{64}", os.getenv("DRAPIXAI_FASHN_PACKAGE_SHA256", ""))):
+                raise ValueError("MODEL_PACKAGE_PIN_REQUIRED")
+            sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+            from drapixai_ai.configs.settings import settings
+            from drapixai_ai.services.fashn_package import verify_package
+
+            if len(args.roots) != 1:
+                raise ValueError("MODEL_SINGLE_PACKAGE_REQUIRED")
+            identity = verify_package(args.roots[0], settings)
+            print(json.dumps({"status": "PASS", "scope": "pinned-finetuned-package", **identity}))
+            return 0
     except (OSError, ValueError) as error:
         # Do not emit model content, index values or host paths into logs.
         code = str(error) if isinstance(error, ValueError) and str(error).startswith("MODEL_") else type(error).__name__

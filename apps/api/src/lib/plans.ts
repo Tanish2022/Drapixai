@@ -1,4 +1,8 @@
 import publicPlanCatalog, { PUBLIC_PLAN_KEYS, type PublicPlanKey, standardQuality } from './product-catalog';
+import { PUBLIC_TRIAL_PLAN, PUBLIC_V1 } from './trial-terms';
+import type { Quality } from './subscription-credits';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 export { PUBLIC_PLAN_KEYS, type PublicPlanKey };
 
 export const TRIAL_TRYONS = publicPlanCatalog.trial.quota;
@@ -27,6 +31,7 @@ type PlanConfig = {
 };
 
 export type PlanAccessInput = {
+  subscriptionQuality?: string | null;
   planType?: string | null;
   subscriptionStatus?: string | null;
   subscriptionProvider?: string | null;
@@ -39,10 +44,10 @@ export type PlanAccessContext = {
   normalizedPlan: PlanKey;
   planName: string;
   quota: number;
-  quality: 'standard';
+  quality: Quality;
   active: boolean;
   inactive: boolean;
-  blockedReason: 'PLAN_INACTIVE' | 'TRIAL_EXPIRED' | 'SUBSCRIPTION_INACTIVE' | 'SUBSCRIPTION_PERIOD_EXPIRED' | null;
+  blockedReason: 'PLAN_INACTIVE' | 'TRIAL_EXPIRED' | 'SUBSCRIPTION_INACTIVE' | 'SUBSCRIPTION_PERIOD_EXPIRED' | 'QUALITY_UNAVAILABLE' | null;
   trialDaysLeft: number;
 };
 
@@ -133,6 +138,7 @@ const STRIPE_PERIOD_GRACE_MS = 15 * 60 * 1000;
 
 export const normalizePlanKey = (value: string | null | undefined): PlanKey => {
   const normalized = String(value || '').trim().toLowerCase();
+  if (normalized === PUBLIC_TRIAL_PLAN) return 'trial';
   if (Object.prototype.hasOwnProperty.call(PLAN_CONFIG, normalized)) {
     return normalized as PlanKey;
   }
@@ -150,7 +156,8 @@ export const normalizeRecordedBillingPlan = (value: string | null | undefined): 
   String(value || '').trim().toLowerCase() === 'pro' ? 'pro' : normalizeSelectedPlan(value);
 
 export const getPlanConfig = (value: string | null | undefined): PlanConfig =>
-  PLAN_CONFIG[normalizePlanKey(value)];
+  value?.trim().toLowerCase() === PUBLIC_TRIAL_PLAN
+    ? { ...PLAN_CONFIG.trial, quota: PUBLIC_V1.quota } : PLAN_CONFIG[normalizePlanKey(value)];
 
 export const getPlanQuota = (value: string | null | undefined) =>
   getPlanConfig(value).quota;
@@ -169,9 +176,29 @@ export const isInactivePlan = (value: string | null | undefined) => {
   return plan === 'expired' || plan === 'canceled' || plan === 'none';
 };
 
+// No request or environment switch alone can select an unapproved package.
+// Images without the reviewed, read-only scope file remain Standard only.
+export function releasedQuality(value: unknown, family = 'upper'): value is Quality {
+  if (value === 'standard') return true;
+  if (value !== 'hd') return false;
+  const category = family === 'upper' ? 'tops' : family === 'lower' ? 'bottoms' : family === 'full' ? 'one-piece' : null;
+  if (!category) return false;
+  try {
+    const scope = JSON.parse(readFileSync(resolve(__dirname, '../../../../deploy/release/launch-scope.json'), 'utf8'));
+    const digest = scope.fineTunedPackageSha256?.[category + '-hd'];
+    return scope.stage === 'public' && typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest)
+      && digest === process.env.DRAPIXAI_APPROVED_HD_PACKAGE_SHA256;
+  } catch { return false; }
+}
+
+export function inferenceQuality(requested: unknown, entitlement: Quality, family: string) {
+  const value = requested === undefined ? entitlement : requested;
+  return value === entitlement && releasedQuality(value, family) ? entitlement : null;
+}
+
 export const getPlanAccessContext = (input: PlanAccessInput): PlanAccessContext => {
   const normalizedPlan = normalizePlanKey(input.planType);
-  const config = PLAN_CONFIG[normalizedPlan];
+  const config = getPlanConfig(input.planType);
   const subscriptionStatus = normalizeSubscriptionStatus(input.subscriptionStatus);
   const trialExpiresAt = normalizeTrialExpiry(input.trialExpiresAt);
   const subscriptionPeriodEndsAt = normalizeTrialExpiry(input.subscriptionCurrentPeriodEndsAt);
@@ -220,11 +247,16 @@ export const getPlanAccessContext = (input: PlanAccessInput): PlanAccessContext 
     blockedReason = 'SUBSCRIPTION_PERIOD_EXPIRED';
   }
 
+  const quality = input.subscriptionQuality ?? config.quality;
+  if (active && (!releasedQuality(quality) || (normalizedPlan === 'trial' && quality !== 'standard'))) {
+    active = false;
+    blockedReason = 'QUALITY_UNAVAILABLE';
+  }
   return {
     normalizedPlan,
     planName: config.name,
     quota: config.quota,
-    quality: config.quality,
+    quality: quality === 'hd' ? 'hd' : 'standard',
     active,
     inactive: !active,
     blockedReason,

@@ -2,6 +2,7 @@ import { isTryOnIntakeEnabled } from '../lib/tryon-intake';
 import { ENABLE_LOWER_BODY, LOWER_BODY_ALLOWED_CATEGORIES } from '../lib/garment-access';
 import { storeHost } from '../lib/store-ownership';
 import { createPublicKey, publicEncrypt, randomBytes } from 'node:crypto';
+import { remainingDeliveries } from '../lib/subscription-credits';
 import { Router } from 'express';
 import { getAccountAccessContext } from '../lib/metered-api';
 import { prisma } from '../lib/prisma';
@@ -64,7 +65,7 @@ router.get('/summary', async (req, res) => {
     prisma.user.findUnique({
       where: { id: validKey.userId },
       select: {
-        planType: true, subscriptionStatus: true, subscriptionProvider: true,
+        planType: true, subscriptionStatus: true, subscriptionProvider: true, subscriptionQuality: true,
         subscriptionCurrentPeriodEndsAt: true, trialExpiresAt: true, customerId: true,
         email: true, companyName: true, selectedPlan: true,
         subscriptionPlan: true, storeVerifiedAt: true, verifiedStoreDomain: true, catalogSyncSource: true,
@@ -100,6 +101,7 @@ router.get('/summary', async (req, res) => {
   }) === 'Excellent').length;
 
   const plan = getAccountAccessContext({
+    subscriptionQuality: user?.subscriptionQuality,
     planType: user?.planType,
     subscriptionStatus: user?.subscriptionStatus,
     subscriptionProvider: user?.subscriptionProvider,
@@ -120,13 +122,14 @@ router.get('/summary', async (req, res) => {
     productPreparationEnabled: isTryOnIntakeEnabled(),
     enabledBottoms: ENABLE_LOWER_BODY ? Array.from(LOWER_BODY_ALLOWED_CATEGORIES) : [],
     purchasedCredits, nextCreditExpiry,
-    quotaRemaining: Math.max(0, plan.quota - rendersUsed - quotaReserved) + purchasedCredits,
+    quotaRemaining: Math.max(0, plan.quota - rendersUsed - quotaReserved) + remainingDeliveries(purchasedCredits, plan.quality),
     customerId: user?.customerId ?? null,
     email: user?.email || null,
     companyName: user?.companyName || null,
     selectedPlan: user?.selectedPlan || null,
     selectedPlanName: user?.selectedPlan ? getPlanName(user.selectedPlan) : null,
     subscriptionPlan: user?.subscriptionPlan || null,
+    subscriptionQuality: plan.quality,
     subscriptionPlanName: user?.subscriptionPlan ? getPlanName(user.subscriptionPlan) : null,
     subscriptionStatus: user?.subscriptionStatus || null,
     subscriptionProvider: user?.subscriptionProvider || null,
@@ -185,7 +188,7 @@ router.post('/domain', async (req, res) => {
 
   await prisma.$transaction([
     prisma.user.update({ where: { id: validKey.userId }, data: {
-      storeVerifiedAt: null, verifiedStoreDomain: null, storeVerificationToken: 'drapix_' + randomBytes(18).toString('base64url'),
+      storeDomain: domain, storeVerifiedAt: null, verifiedStoreDomain: null, storeVerificationToken: 'drapix_' + randomBytes(18).toString('base64url'),
     } }),
     prisma.apiKey.update({ where: { id: validKey.id, domainWhitelist: '*', isActive: true }, data: { domainWhitelist: domain } }),
     prisma.apiKey.updateMany({ where: { userId: validKey.userId, kind: 'manual', isActive: true }, data: { domainWhitelist: domain } }),
@@ -271,7 +274,7 @@ router.get('/developer-keys', async (req, res) => {
     const account = await tx.developerAccount.findUnique({where:{userId}});
     const suspended = Boolean(account?.closedAt || account?.fundingBlockedAt);
     const postpaidStatus = suspended ? 'FUNDING_SUSPENDED' : await postpaidBlocked(tx,userId,now);
-    return { currency: 'INR', keys, wallet: await wallet(tx, userId), suspended, postpaidStatus };
+    return { currency: account?.currency ?? 'INR', keys, wallet: await wallet(tx, userId), suspended, postpaidStatus };
   });
   return res.json(snapshot);
 });
@@ -289,6 +292,9 @@ router.post(['/api-key/rotate', '/api-key/revoke', '/developer-keys/create', '/d
     return res.status(403).json({ error: 'METERED_ACCOUNT_AND_MFA_REQUIRED' });
   }
   const { monthlyLimitMinor, fundingMode, quality, keyId } = req.body ?? {};
+  if (developer && !creating && fundingMode !== undefined) {
+    return res.status(409).json({ error: 'NEW_KEY_REQUIRED' });
+  }
   if (developer && ((!creating && !Number.isSafeInteger(keyId)) ||
       (!action.endsWith('/revoke') && !validLimit(monthlyLimitMinor)) ||
       (creating && (!['prepaid','postpaid'].includes(fundingMode) || quality !== 'standard')))) {
@@ -326,12 +332,13 @@ router.post(['/api-key/rotate', '/api-key/revoke', '/developer-keys/create', '/d
         });
         return updated.count ? { ok: true } : { error: 'KEY_NOT_FOUND' };
       }
-      if (await tx.apiKey.count({ where: { userId, kind: 'manual', isActive: true } }) >= 10) return { error: 'KEY_LIMIT' };
+      if (await tx.apiKey.count({ where: { userId, kind: 'manual', isActive: true, revokedAt:null,
+        OR:[{expiresAt:null},{expiresAt:{gt:new Date()}}] } }) >= 10) return { error: 'KEY_LIMIT' };
       if (fundingMode === 'postpaid') {
         const blocked = await postpaidBlocked(tx, userId, new Date());
         if (blocked) return { error: blocked };
       }
-      // Staging may insert only userId. No UPDATE privilege on the mandate or credit ceiling.
+      // Existing INR accounts may predate enrollment snapshots.
       const funding = await tx.developerAccount.findUnique({ where:{ userId } });
       if (funding?.closedAt || funding?.fundingBlockedAt) return {error:'FUNDING_SUSPENDED'};
       if (!funding) {

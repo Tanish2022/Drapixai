@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from staging_topology import load_compose, validate
+from staging_topology import load_compose, validate, validate_integration, INTEGRATION_MOUNT_SOURCE
 
 
 def parse_env(path: Path) -> dict[str, str]:
@@ -37,7 +37,14 @@ def main() -> int:
             parse_env(root / "deploy/env/api.staging.example"),
             parse_env(root / "deploy/release/standard-fashn-v15-upper-v1.env"),
         )
-        sources = report.pop("secret_sources")
+        sources = report.pop("secret_sources") + [INTEGRATION_MOUNT_SOURCE, "./private/integration.env"]
+        safe = validate_integration(
+            load_compose((root / "deploy/staging/docker-compose.neon-integration.yml").read_text(encoding="utf-8")),
+            parse_env(root / "deploy/staging/neon-integration.env.example"),
+        )
+        report["controls"]["isolated_integrations_are_opt_in_and_sandbox_only"] = safe
+        if not safe:
+            report["failures"].append("Isolated staging integration locks or opt-ins changed")
         report["controls"]["secrets_are_mounted_and_git_ignored"] = False
         profile_attached = report["controls"]["standard_release_profile_is_loaded"]
         report["controls"]["standard_release_profile_is_loaded"] = False

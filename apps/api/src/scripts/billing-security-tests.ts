@@ -1,5 +1,8 @@
 import assert from 'assert';
 import fs from 'fs';
+import { tmpdir } from 'node:os';
+import { createHmac } from 'node:crypto';
+import type { Request, Response } from 'express';
 import path from 'path';
 import {
   assertStripeEnvironment,
@@ -15,8 +18,14 @@ import {
   resetStripeClientForTests,
   verifyStripeWebhook,
 } from '../lib/billing';
-import { getPlanAccessContext, normalizeSelectedPlan, PUBLIC_PLAN_KEYS } from '../lib/plans';
+import { getPlanAccessContext, normalizeSelectedPlan, PUBLIC_PLAN_KEYS, inferenceQuality, releasedQuality } from '../lib/plans';
+import { allocate, creditValue, remainingDeliveries } from '../lib/subscription-credits';
 import { getUsagePeriodBounds } from '../lib/usage';
+import { enrollmentAllowed, productionBillingErrors } from '../lib/billing-enrollment';
+import { loadExternalSecrets } from '../lib/external-secrets';
+import { assertRazorpayEnvironment, getRazorpayOffers, razorpayMode, razorpayEnrollmentEnabled, verifyRazorpayWebhook,
+  razorpayCreditOrder, sandboxCommerceEnabled } from '../lib/razorpay';
+import { acceptsTrial, resolveTrial, PUBLIC_TRIAL_PLAN } from '../lib/trial-terms';
 
 const trialEnd = new Date('2026-01-11T00:00:00Z');
 const trial = {planType: 'trial', trialExpiresAt: trialEnd};
@@ -42,6 +51,107 @@ const check = (name: string, callback: () => void) => {
   callback();
   checks.push(name);
 };
+
+check('A subscription admits only its current, released quality', () => {
+  const paid = {planType:'starter',subscriptionProvider:'razorpay',subscriptionStatus:'active',
+    subscriptionCurrentPeriodEndsAt:new Date(2000),at:new Date(1000)};
+  assert.equal(getPlanAccessContext({...paid,subscriptionQuality:'standard'}).active,true);
+  assert.equal(getPlanAccessContext({...paid,subscriptionQuality:'hd'}).blockedReason,'QUALITY_UNAVAILABLE');
+  assert.equal(getPlanAccessContext({...paid,subscriptionQuality:'standard',at:new Date(2000)}).active,false);
+  assert.equal(inferenceQuality(undefined, 'standard', 'upper'), 'standard');
+  assert.equal(inferenceQuality('standard', 'hd', 'upper'), null);
+  for (const family of ['upper','lower','full']) {
+    assert.equal(releasedQuality('hd',family), false);
+    assert.equal(inferenceQuality('hd','hd',family), null);
+    for (const bad of ['hd',null,'',true,['standard','hd']]) {
+      assert.equal(inferenceQuality(bad,'standard',family),null);
+    }
+  }
+});
+
+check('Top-ups need 80 whole credits and HD draws exactly two or none', () => {
+  for (const n of [79,80.5,NaN]) assert.throws(()=>creditValue(n,'standard'));
+  assert.equal(creditValue(80,'standard').deliveries,80);
+  assert.deepEqual(creditValue(81,'hd'),{deliveries:40,remainder:1});
+  assert.equal(remainingDeliveries(1,'hd'),0);
+  assert.equal(remainingDeliveries(3,'hd'),1);
+  assert.equal(remainingDeliveries(3,'standard'),3);
+  const lots=['z','a'].map(packRef=>({packRef,remaining:1,expiresAt:new Date(1)}));
+  assert.deepEqual(allocate(lots,'hd',new Date(2),true),[{packRef:'z',credits:1},{packRef:'a',credits:1}]);
+  assert.equal(allocate(lots.slice(0,1),'hd',new Date(2),false),null);
+  assert.deepEqual(allocate(lots,'standard',new Date(0),true),[]);
+});
+
+check('live enrollment needs explicit approval and cannot override sandbox or staging', () => {
+  const live = { DRAPIXAI_API_ENVIRONMENT: 'live' };
+  assert(!enrollmentAllowed('live', live));
+  assert(!enrollmentAllowed('test', live));
+  for (const flag of ['0', 'true', 'yes', ' 1']) {
+    assert(!enrollmentAllowed('live', { ...live, DRAPIXAI_PUBLIC_ENROLLMENT_ENABLED: flag }));
+  }
+  const enabled = { ...live, DRAPIXAI_PUBLIC_ENROLLMENT_ENABLED: '1' };
+  assert(enrollmentAllowed('live', enabled));
+  assert(!enrollmentAllowed('live', { ...enabled, DRAPIXAI_NEON_INTEGRATION: '1' }));
+  assert(!enrollmentAllowed('live', { ...enabled, DRAPIXAI_REQUIRE_NEON_STAGING: '1' }));
+  assert(!enrollmentAllowed('live', { ...enabled, DRAPIXAI_API_ENVIRONMENT: 'sandbox' }));
+  assert(enrollmentAllowed('test', { DRAPIXAI_API_ENVIRONMENT: 'sandbox' }));
+});
+
+check('Razorpay mode matches the configured key and closed live offers cannot collect', () => {
+  const env = process.env;
+  try {
+    process.env = { DRAPIXAI_API_ENVIRONMENT: 'live', DRAPIXAI_RAZORPAY_BILLING_ENABLED: '1',
+      DRAPIXAI_RAZORPAY_KEY_ID: 'rzp_live_SyntheticOnly' };
+    assert.equal(razorpayMode(), 'live');
+    assert(!razorpayEnrollmentEnabled());
+    assert.deepEqual(getRazorpayOffers(), []);
+    process.env.DRAPIXAI_PUBLIC_ENROLLMENT_ENABLED = '1';
+    assert(razorpayEnrollmentEnabled());
+    process.env.DRAPIXAI_API_ENVIRONMENT = 'sandbox';
+    assert.throws(razorpayMode);
+    process.env.DRAPIXAI_RAZORPAY_KEY_ID = 'rzp_test_SyntheticOnly';
+    assert.equal(razorpayMode(), 'test');
+    process.env.DRAPIXAI_API_ENVIRONMENT = 'live';
+    assert.throws(razorpayMode);
+  } finally { process.env = env; }
+});
+
+check('trial consent binds all public terms even when the USD fee equals the legacy fee', () => {
+  const env = process.env;
+  try {
+    process.env = {};
+    const legacy = resolveTrial('INR', 'test');
+    assert.equal(legacy.trialAmountMinor, 100);
+    assert.equal(legacy.trialQuota, 120);
+    assert(acceptsTrial({ consent: true, trialDays: 10, trialAmountMinor: 100 }, legacy));
+    assert.throws(() => resolveTrial('INR', 'live'));
+    process.env.DRAPIXAI_TRIAL_VERSION = 'public-v1';
+    for (const currency of ['INR', 'USD'] as const) {
+      const offer = resolveTrial(currency, 'test');
+      assert.deepEqual(offer, { trialVersion: 'public-v1', trialAmountMinor: currency === 'INR' ? 1000 : 100,
+        trialDays: 10, trialQuota: 50, trialQuality: 'standard', reminderHours: 48, pauseAtQuota: true });
+      const consent = { ...offer, consent: true };
+      assert(acceptsTrial(consent, offer));
+      assert(!acceptsTrial({ ...legacy, consent: true }, offer));
+      for (const key of Object.keys(consent)) assert(!acceptsTrial({ ...consent, [key]: undefined }, offer));
+      assert(!acceptsTrial({ ...consent, trialQuota: 120 }, offer));
+    }
+    process.env.DRAPIXAI_TRIAL_VERSION = 'unknown';
+    assert.throws(() => resolveTrial('INR', 'test'), /TRIAL_VERSION_INVALID/);
+  } finally { process.env = env; }
+});
+
+check('trial limits and expiry follow the assigned agreement independently of new offers', () => {
+  const at = new Date('2026-01-01T00:00:00Z');
+  const user = { ...trial, createdAt: at, planType: PUBLIC_TRIAL_PLAN, at };
+  const access = getPlanAccessContext(user);
+  assert.equal(access.trialDaysLeft, 10);
+  assert.equal(access.quality, 'standard');
+  assert.equal(access.quota, 50);
+  assert.equal(getPlanAccessContext({ ...trial, at }).quota, 120);
+  assert.equal(getPlanAccessContext({ ...user, at: trialEnd }).active, false);
+  assert.deepEqual(getUsagePeriodBounds(user, at), { periodStart: at, periodEnd: trialEnd, source: 'trial' });
+});
 
 check('Starter and Growth are the self-service plans and need only their own Stripe prices', () => {
   assert.deepEqual(PUBLIC_PLAN_KEYS, ['starter', 'growth']);
@@ -216,8 +326,10 @@ check('billing endpoints require dashboard proxy, dashboard key, and distributed
   assert(route.includes('router.use(requireDashboardProxy)'));
   assert(route.includes("activeKey.kind !== 'dashboard'"));
   assert(route.includes('createRateLimitMiddleware('));
-  assert(route.includes('IDEMPOTENCY_KEY_REUSED_FOR_DIFFERENT_PLAN'));
-  assert(route.includes('USE_BILLING_PORTAL_FOR_EXISTING_SUBSCRIPTION'));
+  assert(!route.includes('checkout.sessions.create'));
+  const razorpay = read('apps/api/src/routes/razorpay.ts');
+  assert(razorpay.includes('BILLING_OFFER_CHANGED'));
+  assert(razorpay.includes('BILLING_CHECKOUT_IN_PROGRESS'));
 });
 
 check('webhook replay claim and mode separation are durable contracts', () => {
@@ -252,5 +364,128 @@ check('dashboard proxy forwards idempotency only to allowlisted billing actions'
   assert(proxy.includes("headers.set('Idempotency-Key', idempotencyKey)"));
 });
 
-console.log(`Billing security tests passed (${checks.length}):`);
-for (const name of checks) console.log(`- ${name}`);
+// Run only the startup checks and the disabled checkout handler. No HTTP
+// listener, database, payment SDK call or real provider credential is needed.
+async function verifyProviderStartup() {
+  const original = process.env;
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'billing-config-'));
+  const file = path.join(dir, 'fixture.json');
+  const base = Object.fromEntries([
+    'JWT_SECRET', 'DRAPIXAI_AUTH_SYNC_TOKEN', 'DRAPIXAI_DASHBOARD_PROXY_TOKEN', 'DRAPIXAI_AI_SERVICE_TOKEN',
+    'DRAPIXAI_ADMIN_TOKEN', 'DRAPIXAI_ADMIN_TOTP_SECRET', 'DRAPIXAI_STOREFRONT_TOKEN_SECRET',
+    'DRAPIXAI_AUDIT_LOG_SECRET', 'DRAPIXAI_WEBHOOK_ENCRYPTION_KEY', 'DRAPIXAI_METRICS_TOKEN', 'SMTP_PASS',
+  ].map(name => [name, 'fixture-' + name]));
+  base.DATABASE_URL = 'postgresql://fixture@127.0.0.1:1/disabled';
+  base.REDIS_URL = 'redis://127.0.0.1:1';
+  const razorpay = {
+    DRAPIXAI_RAZORPAY_KEY_ID: 'rzp_live_SyntheticOnly',
+    DRAPIXAI_RAZORPAY_KEY_SECRET: 'synthetic-key',
+    DRAPIXAI_RAZORPAY_WEBHOOK_SECRET: 'synthetic-webhook',
+    DRAPIXAI_RAZORPAY_ACCOUNT_ID: 'acc_SyntheticOnly',
+  };
+  const live = {
+    NODE_ENV: 'production', DRAPIXAI_API_ENVIRONMENT: 'live',
+    DRAPIXAI_SECRETS_PROVIDER: 'mounted-file', DRAPIXAI_MOUNTED_SECRET_FILE: file,
+    DRAPIXAI_RAZORPAY_BILLING_ENABLED: '1', DRAPIXAI_STRIPE_BILLING_ENABLED: '0', DRAPIXAI_STRIPE_LIVE_MODE: '0',
+  };
+  const load = async (env: NodeJS.ProcessEnv, secrets: Record<string, string>) => {
+    process.env = { ...env };
+    fs.writeFileSync(file, JSON.stringify({ ...base, ...secrets }), { mode: 0o600 });
+    await loadExternalSecrets();
+  };
+  try {
+    await load(live, razorpay);
+    check('live Razorpay-only startup accepts mounted credentials without any Stripe secrets or prices', () => {
+      assert.deepStrictEqual(productionBillingErrors(process.env), []);
+      assert.strictEqual(process.env.DRAPIXAI_STRIPE_SECRET_KEY, undefined);
+      assertStripeEnvironment();
+      assertRazorpayEnvironment();
+      assert.deepStrictEqual(getRazorpayOffers(), []);
+      assert.equal(sandboxCommerceEnabled(),false);
+    });
+    const { default: router } = await import('../routes/billing');
+    const checkout = router.stack.find(layer => layer.route?.path === '/checkout')?.route?.stack[0];
+    assert(checkout);
+    let status = 0;
+    let body: unknown;
+    const headers = new Map<string, string>();
+    const response = {
+      setHeader(name: string, value: string) { headers.set(name, value); },
+      status(code: number) { status = code; return this; },
+      json(value: unknown) { body = value; },
+    };
+    await checkout.handle({} as Request, response as unknown as Response, () => assert.fail('Unexpected checkout fallthrough'));
+    check('disabled Stripe checkout returns a non-cacheable 503 before accessing billing data', () => {
+      assert.strictEqual(status, 503);
+      assert.deepStrictEqual(body, { error: 'BILLING_UNAVAILABLE' });
+      assert.strictEqual(headers.get('Cache-Control'), 'no-store');
+    });
+    for (const name of Object.keys(razorpay)) {
+      const partial: Record<string, string> = { ...razorpay };
+      delete partial[name];
+      await assert.rejects(load(live, partial), { message: 'MANAGED_SECRET_SET_INCOMPLETE:' + name });
+      checks.push('managed Razorpay requires ' + name);
+    }
+    await load({ ...live, DRAPIXAI_RAZORPAY_BILLING_ENABLED: '0' }, {});
+    check('live startup rejects both providers disabled', () => {
+      assert.deepStrictEqual(productionBillingErrors(process.env),
+        ['DRAPIXAI_RAZORPAY_BILLING_ENABLED|DRAPIXAI_STRIPE_BILLING_ENABLED']);
+    });
+    const stripeOnly = { ...live, DRAPIXAI_RAZORPAY_BILLING_ENABLED: '0', DRAPIXAI_STRIPE_BILLING_ENABLED: '1' };
+    await assert.rejects(load(stripeOnly, {}), { message:
+      'MANAGED_SECRET_SET_INCOMPLETE:DRAPIXAI_STRIPE_SECRET_KEY,DRAPIXAI_STRIPE_WEBHOOK_SECRET' });
+    checks.push('Stripe-only requires both managed Stripe secrets and no Razorpay credentials');
+    check('Stripe requires live mode and exact usd currency even when Razorpay is enabled', () => {
+      for (const flag of ['0', '1']) {
+        const env = { ...stripeOnly, DRAPIXAI_RAZORPAY_BILLING_ENABLED: flag, DRAPIXAI_STRIPE_CURRENCY: 'usd' };
+        assert.deepStrictEqual(productionBillingErrors(env), ['DRAPIXAI_STRIPE_LIVE_MODE']);
+        env.DRAPIXAI_STRIPE_LIVE_MODE = '1';
+        assert.deepStrictEqual(productionBillingErrors(env), []);
+        for (const currency of ['inr', 'USD', '']) {
+          assert.deepStrictEqual(productionBillingErrors({ ...env, DRAPIXAI_STRIPE_CURRENCY: currency }), ['DRAPIXAI_STRIPE_CURRENCY']);
+        }
+      }
+    });
+    await load({ ...live, DRAPIXAI_API_ENVIRONMENT: 'sandbox', DRAPIXAI_RAZORPAY_TOTAL_COUNT: '12',
+      DRAPIXAI_RAZORPAY_PLAN_STARTER_INR: 'plan_StarterInr', DRAPIXAI_RAZORPAY_PLAN_STARTER_USD: 'plan_StarterUsd',
+      DRAPIXAI_RAZORPAY_PLAN_GROWTH_INR: 'plan_GrowthInr', DRAPIXAI_RAZORPAY_PLAN_GROWTH_USD: 'plan_GrowthUsd',
+    }, { ...razorpay, DRAPIXAI_RAZORPAY_KEY_ID: 'rzp_test_SyntheticOnly' });
+    check('Razorpay-only sandbox offers both currencies and validates untouched webhook bytes', () => {
+      process.env.DRAPIXAI_RAZORPAY_HD_PLAN_STARTER_USD = 'plan_ClosedHd';
+      process.env.DRAPIXAI_RAZORPAY_HD_AMOUNT_STARTER_USD = '7000';
+      assertRazorpayEnvironment();
+      const offers = getRazorpayOffers();
+      assert(offers.every(o=>o.quality==='standard'));
+      assert.deepStrictEqual(offers.map(o => o.plan + '/' + o.currency).sort(),
+        ['growth/INR', 'growth/USD', 'starter/INR', 'starter/USD']);
+      const raw = Buffer.from('{"event":"invoice.paid"}');
+      const signature = createHmac('sha256', razorpay.DRAPIXAI_RAZORPAY_WEBHOOK_SECRET).update(raw).digest('hex');
+      assert(verifyRazorpayWebhook(raw, signature));
+      assert(!verifyRazorpayWebhook(Buffer.concat([raw, Buffer.from(' ')]), signature));
+    });
+    const previousFetch = globalThis.fetch;
+    try {
+      const terms = {id:'local-order',currency:'USD',amountMinor:8000};
+      let currency = 'INR';
+      globalThis.fetch = async () => Response.json({entity:'order',id:'order_Local',status:'paid',amount:8000,
+        amount_paid:8000,amount_due:0,currency,receipt:terms.id,notes:{drapixai_pack:terms.id}});
+      await assert.rejects(razorpayCreditOrder(terms,'order_Local'), /ORDER_MISMATCH/);
+      currency='USD';
+      assert.equal(await razorpayCreditOrder(terms,'order_Local'),'order_Local');
+      await assert.rejects(razorpayCreditOrder({...terms,id:'different-order'},'order_Local'), /ORDER_MISMATCH/);
+      checks.push('USD top-up settlement requires the recorded order, currency and paid amount');
+    } finally { globalThis.fetch = previousFetch; }
+  } finally {
+    process.env = original;
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+    fs.rmdirSync(dir);
+  }
+}
+
+verifyProviderStartup().then(() => {
+  console.log(`Billing security tests passed (${checks.length}):`);
+  for (const name of checks) console.log(`- ${name}`);
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

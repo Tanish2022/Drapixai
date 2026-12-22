@@ -55,9 +55,23 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public."ApiUsageBill", public."UsageReserv
 -- statement --
 GRANT SELECT ON TABLE public."DeveloperAccount", public."SubscriptionCreditPack", public."WalletDeposit" TO drapixai_staging_api;
 -- statement --
-GRANT INSERT ("userId") ON TABLE public."DeveloperAccount" TO drapixai_staging_api;
+GRANT INSERT ("userId","currency","unitMinor") ON TABLE public."DeveloperAccount" TO drapixai_staging_api;
+GRANT SELECT ON public."FounderInvitation" TO drapixai_staging_api;
+GRANT SELECT, INSERT ON public."FounderAward", public."FounderStore" TO drapixai_staging_api;
+GRANT UPDATE ("subscriptionId","startsAt","endsAt","dueAt","forfeitedAt") ON public."FounderAward" TO drapixai_staging_api;
 -- statement --
 GRANT UPDATE ("voidedAt") ON TABLE public."SubscriptionCreditPack" TO drapixai_staging_api;
+-- statement --
+GRANT SELECT, INSERT ON TABLE public."SubscriptionChange" TO drapixai_staging_api;
+-- statement --
+GRANT UPDATE ("status") ON TABLE public."SubscriptionChange" TO drapixai_staging_api;
+-- statement --
+GRANT SELECT ON TABLE public."TopUpOrder" TO drapixai_staging_api;
+-- statement --
+GRANT INSERT ("id","userId","subscriptionId","requestHash","credits","amountMinor","currency","status")
+  ON TABLE public."TopUpOrder" TO drapixai_staging_api;
+-- statement --
+GRANT UPDATE ("status","providerOrderId","paymentRef","settledBy") ON TABLE public."TopUpOrder" TO drapixai_staging_api;
 -- statement --
 GRANT SELECT, INSERT ON TABLE public."StoreTrialClaim", public."SubscriptionDraw" TO drapixai_staging_api;
 -- statement --

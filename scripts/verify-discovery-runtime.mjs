@@ -127,7 +127,8 @@ try {
           const article = body.match(/<article\b[^>]*>([\s\S]*?)<\/article>/)?.[1] ?? '';
           assert.equal((article.match(/<h2\b/g) || []).length, 10, 'Ten answers in the merchant guide');
           for (const id of ['examples','costs','what-is-virtual-try-on','supported-garments','shopify','custom-store','garment-images','quality','photos','pilot']) {
-            assert.ok(article.includes('id="' + id + '"') && body.includes('href="#' + id + '"'), 'Missing answer or contents link for ' + id);
+            assert.equal(article.split('id="' + id + '"').length - 1, 1, 'Expected one answer for ' + id);
+            assert.ok(body.includes('href="#' + id + '"'), 'Missing contents link for ' + id);
           }
           assert.match(body, /public App Store listing and live installation are pending/);
           assert.match(body, /size chart to choose a size/);

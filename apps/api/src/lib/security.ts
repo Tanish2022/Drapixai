@@ -88,25 +88,30 @@ export const isAllowedImageFileContent = async (
   const detected = detectImageMimeType(header);
   if (!detected || detected !== normalizeImageMimeType(file.mimetype)) return false;
 
-  const configuredMaxPixels = Number(process.env.DRAPIXAI_MAX_IMAGE_PIXELS || 40_000_000);
-  const configuredMaxDimension = Number(process.env.DRAPIXAI_MAX_IMAGE_DIMENSION || 10_000);
-  const maxPixels = Math.max(1, Math.floor(limits.maxPixels ?? configuredMaxPixels));
-  const maxDimension = Math.max(1, Math.floor(limits.maxDimension ?? configuredMaxDimension));
+  const inMemory = Buffer.isBuffer(source);
+  const boundedLimit = (configured: number | string | undefined, ceiling: number) => {
+    if (configured === undefined || configured === '') return ceiling;
+    const value = Math.max(1, Math.floor(Number(configured)));
+    return inMemory ? Math.min(value, ceiling) : value;
+  };
+  const maxPixels = boundedLimit(limits.maxPixels ?? process.env.DRAPIXAI_MAX_IMAGE_PIXELS, 40_000_000);
+  const maxDimension = boundedLimit(limits.maxDimension ?? process.env.DRAPIXAI_MAX_IMAGE_DIMENSION, 10_000);
   try {
-    const metadata = await sharp(source, {
+    const image = sharp(source, {
       animated: false,
-      failOn: 'error',
+      failOn: inMemory ? 'warning' : 'error',
       limitInputPixels: maxPixels,
-    }).metadata();
+    });
+    const metadata = await image.metadata();
     const width = Number(metadata.width || 0);
     const height = Number(metadata.height || 0);
     const pages = Number(metadata.pages || 1);
-    return width > 0
-      && height > 0
-      && width <= maxDimension
-      && height <= maxDimension
-      && width * height <= maxPixels
-      && pages === 1;
+    if (!(width > 0 && height > 0 && width <= maxDimension && height <= maxDimension
+      && width * height <= maxPixels && pages === 1)) return false;
+    // Headers can survive a truncated upload. Force a bounded decode without
+    // retaining a second full-size copy or writing an intermediate file.
+    if (inMemory) await image.resize(1, 1, { fit: 'fill' }).png().toBuffer();
+    return true;
   } catch {
     return false;
   }

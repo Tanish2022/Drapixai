@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { prisma } from '../lib/prisma';
 import { formatLogError } from '../lib/security';
 import { createRateLimitMiddleware } from '../lib/rate-limit';
+import { authRateLimit } from '../lib/auth-rate-limit';
 import { issueApiKeyForUser, applyVerifiedPassword } from '../lib/api-key-auth';
 import { resolveActiveApiKey } from '../lib/api-key-auth';
 import { ADMIN_MFA_SCOPE, ADMIN_SESSION_KEY_MAX_AGE_MS, requiresAdminMfa, consumeAdminTotp } from '../lib/admin-mfa';
@@ -11,21 +12,21 @@ import { validatePasswordStrength } from '../lib/security';
 import { hashPassword, hashPasswordAfterAuthorization, verifyPassword, isPasswordHashBusy, LOGIN_TIMING_SENTINEL_HASH } from '../lib/password-hash';
 import { isConfiguredSystemAdmin } from '../lib/authorization';
 import { normalizeSelectedPlan } from '../lib/plans';
-import { issueVerificationCode, consumeVerificationCode, normalizeEmail } from '../lib/verification';
+import { generateDecoyOtp, issueVerificationCode, consumeVerificationCode, normalizeEmail } from '../lib/verification';
 import { assertSmtpConfiguration, sendOtpEmail, sendWelcomeEmail } from '../services/emailer';
 import { appendSecurityAudit } from '../lib/audit-log';
 import { hasCurrentAccountTerms, recordAccountTermsAcceptance, validateTermsAcceptance, TERMS_PENDING_SCOPE, TERMS_PENDING_MAX_AGE_MS } from '../lib/account-terms';
 
 const router = Router();
-const authRateLimit = createRateLimitMiddleware(10, 15 * 60 * 1000);
 const authIdentityRateLimit = createRateLimitMiddleware(5, 15 * 60 * 1000, (req) => {
   const identity = normalizeEmail(String(req.body?.email || 'missing'));
   const digest = crypto.createHash('sha256').update(identity).digest('hex');
-  return `auth-identity:${digest}:${req.path}`;
+  return `auth-identity:${digest}:${req.route.path}`;
 });
 const AUTH_SYNC_TOKEN = process.env.DRAPIXAI_AUTH_SYNC_TOKEN || '';
 
 const isProduction = () => process.env.NODE_ENV === 'production';
+const registrationClosed = () => process.env.DRAPIXAI_PUBLIC_REGISTRATION_ENABLED !== '1';
 
 const hasValidAuthSyncToken = (provided: unknown) => {
   if (!AUTH_SYNC_TOKEN) return false;
@@ -63,35 +64,31 @@ router.use((_req, res, next) => {
   next();
 });
 
+const deliverSignupCode = async (email: string) => {
+  const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+  if (existing) return;
+  const { code } = await issueVerificationCode(prisma, { email, purpose: 'signup' });
+  await sendOtpEmail(email, code, 'signup');
+  return code;
+};
+
 router.post('/register/request-otp', authIdentityRateLimit, async (req, res) => {
-  try {
-    const { email } = req.body || {};
-    if (!email) {
-      return res.status(400).json({ error: 'EMAIL_REQUIRED' });
-    }
+  const { email } = req.body || {};
+  if (!email) return res.status(400).json({ error: 'EMAIL_REQUIRED' });
+  const normalizedEmail = normalizeEmail(email);
+  if (registrationClosed()) return res.json({ ok: true });
 
-    const normalizedEmail = normalizeEmail(String(email));
-    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (existing) {
-      return res.status(400).json({ error: 'EMAIL_ALREADY_REGISTERED' });
-    }
-
-    const { code } = await issueVerificationCode(prisma, {
-      email: normalizedEmail,
-      purpose: 'signup',
-    });
-
-    const delivery = await sendOtpEmail(normalizedEmail, code, 'signup');
-    if (!delivery.sent && !(delivery.skipped && !isProduction() && !process.env.SMTP_HOST)) {
-      return res.status(503).json({ error: 'EMAIL_DELIVERY_UNAVAILABLE' });
-    }
-    return res.json({
-      ok: true,
-      debugOtp: !process.env.SMTP_HOST && process.env.NODE_ENV !== 'production' ? code : undefined,
-    });
-  } catch (err: unknown) {
-    return writeAuthFailure(res, err, 'OTP_REQUEST_FAILED');
+  // The local no-mail fixture needs a usable code before it submits /register.
+  if (!process.env.SMTP_HOST && ['development', 'test'].includes(process.env.NODE_ENV || '')) {
+    const code = await deliverSignupCode(normalizedEmail);
+    return res.json({ ok: true, debugOtp: code ?? await generateDecoyOtp() });
   }
+
+  // Keep account lookup, bcrypt and SMTP entirely off the public response path.
+  res.json({ ok: true });
+  setImmediate(() => deliverSignupCode(normalizedEmail).catch(() => {
+    console.warn('SIGNUP_OTP_REQUEST_FAILED');
+  }));
 });
 
 router.post('/password-reset/request-otp', authIdentityRateLimit, async (req, res) => {
@@ -182,7 +179,8 @@ router.post('/password-reset/confirm', authIdentityRateLimit, async (req, res) =
     return writeAuthFailure(res, err, 'PASSWORD_RESET_FAILED');
   }
 });
-router.post('/register', async (req, res) => {
+router.post('/register', authIdentityRateLimit, async (req, res) => {
+  if (registrationClosed()) return res.status(403).json({ error: 'REGISTRATION_CLOSED' });
   try {
     const { email, password, companyName, selectedPlan, otp, mobileNumber, termsAcceptance } = req.body || {};
     if (!email || !password || !otp) {
@@ -193,15 +191,12 @@ router.post('/register', async (req, res) => {
     const passwordError = validatePasswordStrength(password);
     if (passwordError) return res.status(400).json({ error: passwordError });
     const normalizedEmail = normalizeEmail(String(email));
-    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (existing) return res.status(400).json({ error: 'EMAIL_ALREADY_REGISTERED' });
-
     const passwordHash = await hashPasswordAfterAuthorization(password, () => consumeVerificationCode(prisma, {
       email: normalizedEmail,
       purpose: 'signup',
       code: String(otp),
     }));
-    if (!passwordHash) {
+    if (!passwordHash || await prisma.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } })) {
       return res.status(400).json({ error: 'INVALID_OR_EXPIRED_OTP' });
     }
     
@@ -363,6 +358,7 @@ router.post('/oauth/google', async (req, res) => {
       return res.status(409).json({ error: 'ORIGINAL_SIGN_IN_REQUIRED' });
     }
     if (!user) {
+      if (registrationClosed()) return res.status(403).json({ error: 'REGISTRATION_CLOSED' });
       user = await prisma.user.create({
         data: {
           email: normalizedEmail,

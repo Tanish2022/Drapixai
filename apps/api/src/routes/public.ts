@@ -157,10 +157,10 @@ router.post(
   ]),
   async (req: any, res) => {
     const inputFailure = validateMultipartFields(req.body);
-    if (inputFailure) {
+    if (inputFailure || (req.body?.quality !== undefined && req.body.quality !== 'standard')) {
       const uploaded = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
       for (const files of Object.values(uploaded || {})) files.forEach(removeUploadedFile);
-      return res.status(400).json({ error: inputFailure.code });
+      return res.status(400).json({ error: inputFailure?.code ?? 'INVALID_QUALITY' });
     }
     const files = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
     const personFile = files?.person_image?.[0];

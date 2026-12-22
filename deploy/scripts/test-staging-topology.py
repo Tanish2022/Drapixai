@@ -41,6 +41,20 @@ class TopologyTests(unittest.TestCase):
         self.assertTrue(report["passed"], report)
         self.assertTrue(all(report["controls"].values()))
 
+    def test_integration_overlay_locks_and_explicit_opt_ins(self):
+        overlay = load_compose((ROOT / "deploy/staging/docker-compose.neon-integration.yml").read_text())
+        example = CLI.parse_env(ROOT / "deploy/staging/neon-integration.env.example")
+        self.assertTrue(CLI.validate_integration(overlay, example))
+        for name, service in overlay["services"].items():
+            for key in service["environment"]:
+                with self.subTest(key=key):
+                    changed = deepcopy(overlay)
+                    changed["services"][name]["environment"][key] = "${UNTRUSTED:-1}"
+                    self.assertFalse(CLI.validate_integration(changed, example))
+        self.assertFalse(CLI.validate_integration(overlay, dict(example, INTEGRATION_STRIPE="1")))
+        overlay["services"]["api"]["ports"] = ["8000:8000"]
+        self.assertFalse(CLI.validate_integration(overlay, example))
+
     def test_both_ai_processes_need_the_same_writable_spool(self):
         control = "shared_transient_spool_is_private"
         for name in ("ai-api", "ai-worker"):

@@ -7,12 +7,17 @@
   data-container-id="drapixai-container-{{ block.id }}"
   data-shop="{{ shop.permanent_domain | escape }}"
   data-product-id="{{ product.id | escape }}"
+  data-default-variant="{{ product.has_only_default_variant }}"
+  data-selected-variant="{{ product.selected_or_first_available_variant.id | escape }}"
+  data-variants="{{ product.variants | map: 'id' | join: ',' | escape }}"
+  data-available-variants="{{ product.variants | where: 'available', true | map: 'id' | join: ',' | escape }}"
+  hidden
   data-api-base="{{ block.settings.api_base_url | escape }}"
   data-button-text="{{ block.settings.button_text | escape }}"
   data-buy-text="{{ block.settings.buy_button_text | escape }}"
 >
   <div id="drapixai-container-{{ block.id }}"></div>
-  <p class="drapixai-shopify-status" data-drapixai-status hidden></p>
+  <p class="drapixai-shopify-status" data-drapixai-status role="status" hidden></p>
 </div>
 
 <script src="{{ 'drapixai-theme.js' | asset_url }}" defer></script>

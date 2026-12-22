@@ -52,6 +52,7 @@ const main = async () => {
   for (const result of [second, third, afterRelease]) {
     if (result.ok) await concurrency.releaseTryOnSlot(result.lease);
   }
+  console.log('PASS tenant and global concurrency limits with immediate release');
 
   // A crashed API process cannot release its lease. The next request must reclaim
   // the expired ZSET member instead of leaving a tenant or the GPU permanently full.
@@ -66,7 +67,10 @@ const main = async () => {
     if (result.ok) await concurrency.releaseTryOnSlot(result.lease);
   }
   await concurrency.closeTryOnConcurrencyForTests();
+  console.log('PASS expired lease reclaimed after heartbeat loss');
   try {
+    const { verifyPreviewRecovery } = await import('./preview-recovery-tests');
+    await verifyPreviewRecovery(controlRedis);
     const { verifyRateLimitRedis } = await import('./rate-limit-redis-tests');
     await verifyRateLimitRedis(controlRedis, redisUrl);
   } finally {
@@ -90,6 +94,7 @@ const main = async () => {
     claimWebhookDelivery(mockPrisma, 'delivery-1', 0, now, staleAt),
   ]);
   assert.deepStrictEqual([claimA.count, claimB.count].sort(), [0, 1], 'Only one API replica may claim a webhook delivery');
+  console.log('PASS exactly one replica claims a webhook delivery');
 
   console.log('Distributed concurrency and webhook claim tests passed.');
 };

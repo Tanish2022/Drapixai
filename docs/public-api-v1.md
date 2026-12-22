@@ -107,6 +107,8 @@ Collect an explicit adult declaration and photo permission before submitting a r
 
 ### Private queue and developer controls
 
+If the API returns HTTP 403 with `TRYON_AUTHORIZATION_CHANGED`, the queued request stopped before generation. It incurs no usage charge. Check the key, spending limit, two-factor authentication and funding status before starting a new request. Do not retry this error automatically. A budget reduction or revocation cannot recall work already dispatched.
+
 These changes need the December 17 schema and matching API and SDK versions. The optional FIFO queue is disabled by default. Where enabled, call `POST /v1/queue` with the scoped bearer credential and JSON containing `productId` and `queueNonce`. Generate 32 random bytes as 64 lowercase hexadecimal characters for each job. Keep them private. Poll with the same pair every three seconds while connected. On `ready: true`, include the same `queueNonce` in the try-on multipart form. Recheck the response for capacity contention. A stale poll loses active priority after 20 seconds. The original position is recoverable for five minutes from the most recent successful heartbeat. A wait estimate uses configured service time and capacity. A ready response is advisory. The final Redis acquisition decides admission.
 
 To withdraw a pending request, repeat the queue POST with the original product and nonce plus `"cancel": true`. HTTP 204 acknowledges cancellation even on retry. A late poll for a consumed or cancelled ticket receives 410 during the five-minute replay window. Stop polling and use a fresh nonce for any new request. Cancellation here releases a pending place only. It cannot reverse a confirmed delivery.

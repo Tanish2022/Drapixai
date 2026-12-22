@@ -15,6 +15,14 @@ It contains no images, URLs, credentials or serialized request bodies.
   plan, and checks completed usage plus all reserved work in that billing period.
   Every key/API replica for the same account shares that lock. No transaction
   spans an AI, object-store or Redis request.
+- Immediately before dispatch, the API locks the account again and checks key
+  ownership, expiry, revocation, delivery pauses and the current plan. For a
+  funded key it checks 2FA, quality, funding type, unit price, key budget and
+  wallet or postpaid eligibility. The existing hold already counts toward
+  those totals. An exact-budget request needs no second unit of headroom.
+- If this check fails, the dispatcher releases the hold and worker slot without
+  sending the photo to the renderer. After dispatch, a later revocation cannot
+  recall work. Reconcile outstanding holds against delivery and terminal events.
 - Dispatch is recorded before the external call. A second dispatch of the same
   reservation is refused. Failure before dispatch releases the reservation;
   failure after dispatch keeps it reserved because remote work may still exist.

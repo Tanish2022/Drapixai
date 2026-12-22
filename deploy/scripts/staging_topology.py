@@ -61,6 +61,52 @@ def load_compose(source: str) -> dict:
     return result
 
 
+INTEGRATION_MOUNT_SOURCE = "./private/isolated-integration-api.json"
+
+
+def validate_integration(overlay: dict, example: dict) -> bool:
+    """Allow only explicit opt-ins on top of the private CPU services."""
+    services = overlay.get("services", {})
+    if set(overlay) != {"services"} or set(services) != {"api", "web"}:
+        return False
+    api, web = services["api"], services["web"]
+    if set(api) != {"volumes", "environment"} or set(web) != {"environment"}:
+        return False
+    if api["volumes"] != [INTEGRATION_MOUNT_SOURCE + ":/run/secrets/drapixai-api:ro"]:
+        return False
+    flags = ["DRAPIXAI_REQUIRE_NEON_STAGING", "DRAPIXAI_PUBLIC_REGISTRATION_ENABLED",
+             "DRAPIXAI_PUBLIC_ENROLLMENT_ENABLED", "DRAPIXAI_TRYON_INTAKE_ENABLED",
+             "DRAPIXAI_METERED_API_ENABLED", "DRAPIXAI_STRIPE_LIVE_MODE",
+             "DRAPIXAI_SHOPIFY_AUTO_PREPARE", "DRAPIXAI_ALLOW_LOCAL_STORAGE_FALLBACK"]
+    required = {key: "0" for key in flags}
+    required.update({
+        "DRAPIXAI_NEON_INTEGRATION": "1", "DRAPIXAI_API_ENVIRONMENT": "sandbox",
+        "DRAPIXAI_DISABLE_STAGING_MAIL": "1", "DRAPIXAI_S3_SERVER_SIDE_ENCRYPTION": "aws:kms",
+        "DRAPIXAI_SECRETS_PROVIDER": "mounted-file", "DRAPIXAI_MOUNTED_SECRET_FILE": "/run/secrets/drapixai-api",
+        "DRAPIXAI_TRIAL_VERSION": "${INTEGRATION_TRIAL_VERSION:-legacy-v1}",
+        "DRAPIXAI_SHOPIFY_DEV_STORE": "${INTEGRATION_SHOPIFY_STORE:-}",
+        "DRAPIXAI_SHOPIFY_ENABLED": "${INTEGRATION_SHOPIFY:-0}",
+        "DRAPIXAI_STRIPE_BILLING_ENABLED": "${INTEGRATION_STRIPE:-0}",
+        "DRAPIXAI_RAZORPAY_BILLING_ENABLED": "${INTEGRATION_RAZORPAY:-0}",
+    })
+    web_required = {"DRAPIXAI_GOOGLE_AUTH_ENABLED": "${INTEGRATION_GOOGLE:-0}", "DRAPIXAI_PUBLIC_INDEXING": "0"}
+    for env, names, variable in (
+        (required, ["DRAPIXAI_S3_KMS_KEY_ID"], "DRAPIXAI_S3_KMS_KEY_ID"),
+        (required, ["DRAPIXAI_PUBLIC_API_BASE_URL"], "INTEGRATION_API_ORIGIN"),
+        (required, ["DRAPIXAI_WEB_BASE_URL", "DRAPIXAI_CORS_ORIGINS"], "INTEGRATION_WEB_ORIGIN"),
+        (web_required, ["NEXT_PUBLIC_API_BASE_URL"], "INTEGRATION_API_ORIGIN"),
+        (web_required, ["NEXTAUTH_URL", "NEXT_PUBLIC_WEB_BASE_URL"], "INTEGRATION_WEB_ORIGIN"),
+    ):
+        for name in names:
+            value = (api if env is required else web)["environment"].get(name, "")
+            if not value.startswith("${" + variable + ":?") or value.count("}") != 1 or not value.endswith("}"):
+                return False
+            env[name] = value
+    return (api["environment"] == required and web["environment"] == web_required
+            and example.get("INTEGRATION_TRIAL_VERSION") == "legacy-v1"
+            and all(example.get("INTEGRATION_" + key) == "0" for key in ("GOOGLE", "SHOPIFY", "STRIPE", "RAZORPAY")))
+
+
 def environment(value) -> dict:
     if value is None:
         return {}

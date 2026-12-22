@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { get } from 'node:http';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
@@ -52,6 +53,26 @@ const binding = (id, port) => {
   const value = docker(['port', id, `${port}/tcp`]);
   assert.match(value, /^127\.0\.0\.1:[0-9]+$/); return value;
 };
+// A pending fetch plus an unreferenced AbortSignal timer can let the test
+// exit before finally runs on Windows. Keep a bounded timer alive through
+// response headers, disable socket reuse and never follow a redirect.
+function storageReady(endpoint) {
+  return new Promise((resolve) => {
+    const request = get(endpoint + '/minio/health/ready', { agent: false }, response => {
+      clearTimeout(deadline);
+      response.destroy();
+      resolve(response.statusCode === 200);
+    });
+    const deadline = setTimeout(() => {
+      request.destroy();
+      resolve(false);
+    }, 2000);
+    request.once('error', () => {
+      clearTimeout(deadline);
+      resolve(false);
+    });
+  });
+}
 let storage;
 let prisma;
 let failure = null;
@@ -73,8 +94,7 @@ try {
       assert.equal(docker(['exec', '-e', 'PGPASSWORD', db, 'psql', '-X', '-t', '-A',
         '-h', '127.0.0.1', '-U', 'postgres', '-d', database, '-c', 'SELECT current_database();'],
       { env: { ...process.env, PGPASSWORD: password } }), database);
-      const response = await fetch(`${endpoint}/minio/health/ready`, { signal: AbortSignal.timeout(2000) });
-      if (response.ok) { ready = true; break; }
+      if (await storageReady(endpoint)) { ready = true; break; }
     } catch { /* Both containers must become ready before any fixture is seeded. */ }
     await delay(500);
   }

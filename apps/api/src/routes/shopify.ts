@@ -27,12 +27,14 @@ import {
 } from '../services/shopify';
 
 const router = Router();
-const scopes = (process.env.SHOPIFY_SCOPES || 'read_products,write_app_proxy').split(',').map((value) => value.trim()).filter(Boolean).join(',');
+const scopes = 'read_products,write_app_proxy';
 const useLegacyInstallFlow = process.env.SHOPIFY_USE_LEGACY_INSTALL_FLOW === '1';
 const publicApiBaseUrl = (process.env.DRAPIXAI_PUBLIC_API_BASE_URL || '').replace(/\/+$/, '');
 const webBaseUrl = (process.env.DRAPIXAI_WEB_BASE_URL || 'http://localhost:3000').replace(/\/+$/, '');
 
 const requireShopifyConfig = () => {
+  const configured = (process.env.SHOPIFY_SCOPES || scopes).split(',').map(s => s.trim()).sort().join(',');
+  if (configured !== scopes) throw new Error('SHOPIFY_SCOPE_MISMATCH');
   if (!process.env.SHOPIFY_API_KEY || !process.env.SHOPIFY_API_SECRET || !publicApiBaseUrl) {
     throw new Error('SHOPIFY_CONFIGURATION_INCOMPLETE');
   }
@@ -48,6 +50,10 @@ const authMiddleware = async (req: any, res: any, next: any) => {
   req.user = user;
   return next();
 };
+
+// Only expose the authenticated status read when Shopify routes are disabled.
+export const disabledShopifyStatus = [authMiddleware, requireDashboardProxy, (_req: any, res: any) =>
+  res.set('Cache-Control', 'no-store').json({ enabled: false, installation: null })];
 
 router.get('/install', (req, res) => {
   try {

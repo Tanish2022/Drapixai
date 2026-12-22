@@ -1,4 +1,5 @@
 (function () {
+  var mounts = new WeakMap();
   var sdkScriptElement = document.currentScript;
   var sdkAssetBaseUrl = sdkScriptElement && sdkScriptElement.src
     ? new URL('.', sdkScriptElement.src).toString().replace(/\/$/, '')
@@ -162,8 +163,13 @@
     return fallback;
   }
 
-  function sanitizeServiceUrl(value, fallback) {
-    var resolved = sanitizeAssetUrl(value, fallback);
+  function sanitizeServiceUrl(value) {
+    // A bad API URL must never redirect a bearer token to the embedding shop.
+    var resolved = sanitizeAssetUrl(value, '');
+    if (!resolved) return '';
+    var url = new URL(resolved);
+    if (url.username || url.password || url.search || url.hash ||
+        (isLocalHttpAsset(url) && !isLocalHttpAsset(window.location))) return '';
     return resolved.replace(/\/$/, '');
   }
 
@@ -343,7 +349,7 @@
         productSelector: options.productSelector || '[data-drapix-product-id]',
         productIdAttribute: options.productIdAttribute || 'data-drapix-product-id',
         buttonTargetSelector: options.buttonTargetSelector || '[data-drapix-button-slot]',
-        baseUrl: sanitizeServiceUrl(options.baseUrl || window.DRAPIXAI_API_BASE_URL || window.location.origin, window.location.origin),
+        baseUrl: sanitizeServiceUrl(options.baseUrl || window.DRAPIXAI_API_BASE_URL || window.location.origin),
         garmentType: (options.garmentType || 'upper').toLowerCase(),
         garmentCategory: options.garmentCategory ? String(options.garmentCategory).toLowerCase() : '',
         enableLowerBody: Boolean(options.enableLowerBody),
@@ -388,6 +394,7 @@
         return headers;
       }
 
+      if (!config.baseUrl) throw reportStartupError('INVALID_SERVICE_URL');
       if (config.garmentType !== 'upper' && config.garmentType !== 'lower') {
         throw reportStartupError('UNSUPPORTED_GARMENT_TYPE');
       }
@@ -403,9 +410,26 @@
         throw reportStartupError('CONTAINER_NOT_FOUND');
       }
 
+      var owner = config.autoAttach ? document : container;
+      var previous = mounts.get(owner);
+      var lifecycle = new AbortController();
+      if (options.signal) {
+        options.signal.throwIfAborted();
+        options.signal.addEventListener('abort', function () { lifecycle.abort(); }, { once:true, signal:lifecycle.signal });
+      }
+      if (previous) previous.abort();
+      mounts.set(owner, lifecycle);
+      var launched = new Set();
+      lifecycle.signal.addEventListener('abort', function () {
+        launched.forEach(function (element) { element.remove(); });
+        launched.clear();
+        if (mounts.get(owner) === lifecycle) mounts.delete(owner);
+      }, {once:true});
       ensureWidgetStyles();
 
       var validationController = new AbortController();
+      function cancelValidation() { validationController.abort(); }
+      lifecycle.signal.addEventListener('abort', cancelValidation, {once:true});
       var validation;
       try {
         validation = await withRequestDeadline(validationController, config.timeoutMs, async function (signal) {
@@ -422,14 +446,23 @@
           return { ok: response.ok, body: await readResponseJson(response) };
         });
       } catch (error) {
+        if (lifecycle.signal.aborted) return;
         throw reportStartupError(error && error.message === 'TRY_ON_TIMEOUT' ? 'VALIDATION_TIMEOUT' : 'VALIDATION_NETWORK_FAILED');
       } finally {
+        lifecycle.signal.removeEventListener('abort', cancelValidation);
         validationController.abort();
       }
 
+      if (lifecycle.signal.aborted) return;
       if (!validation.ok) {
         var validateErr = validation.body;
         throw reportStartupError(validateErr && (validateErr.message || validateErr.error) || 'VALIDATION_FAILED');
+      }
+      // The merchant subscription selects quality. An existing tab cannot
+      // override it after a renewal because admission rechecks the account.
+      if (validation.body && validation.body.subscriptionQuality === 'hd') {
+        if (options.quality) throw reportStartupError('INVALID_QUALITY');
+        config.quality = 'hd';
       }
 
       function createLauncherMarkup(productId, theme) {
@@ -445,6 +478,9 @@
       }
 
       function bindLauncher(openBtn, productId) {
+        openBtn.type = 'button';
+        openBtn.setAttribute('aria-haspopup', 'dialog');
+        launched.add(openBtn);
         openBtn.addEventListener('click', function () {
         if (document.getElementById('drapix-modal')) {
           return;
@@ -682,6 +718,8 @@
           if (!signal.aborted) throw Error('Delivery unconfirmed');
         }
         window.addEventListener('pagehide', closeModal);
+        lifecycle.signal.addEventListener('abort', closeModal, {once:true});
+        modal.addEventListener('close', closeModal, {once:true});
         document.addEventListener('visibilitychange', expireResult);
 
         function closeModal() {
@@ -689,6 +727,7 @@
             return;
           }
           isClosed = true;
+          lifecycle.signal.removeEventListener('abort', closeModal);
           window.removeEventListener('pagehide', closeModal);
           document.removeEventListener('visibilitychange', expireResult);
           personInput.value = '';
@@ -1044,13 +1083,15 @@
             }
           }
         });
-        });
+        }, {signal:lifecycle.signal});
       }
 
       function attachLaunchers(root) {
         var scope = root && root.querySelectorAll ? root : document;
         var productNodes = Array.prototype.slice.call(scope.querySelectorAll(config.productSelector));
+        if (scope.matches && scope.matches(config.productSelector)) productNodes.unshift(scope);
         productNodes.forEach(function (node) {
+          if (node.closest('[data-drapix-launcher]')) return;
           var productId = node.getAttribute(config.productIdAttribute);
           if (!productId) {
             return;
@@ -1061,7 +1102,7 @@
           }
           var wrapper = document.createElement('div');
           wrapper.innerHTML = createLauncherMarkup(productId, resolveBrandTheme(node, options, config));
-          var launcher = wrapper.firstElementChild;
+          var launcher = wrapper.querySelector('[data-drapix-launcher]');
           targetNode.appendChild(launcher);
           if (launcher) {
             bindLauncher(launcher, productId);
@@ -1072,8 +1113,9 @@
       if (config.autoAttach) {
         attachLaunchers(document);
 
-        if (!window.__drapixObserverAttached) {
+        {
           var observer = new MutationObserver(function (mutations) {
+            launched.forEach(function (button) { if (!button.isConnected) launched.delete(button); });
             mutations.forEach(function (mutation) {
               Array.prototype.slice.call(mutation.addedNodes || []).forEach(function (node) {
                 if (node && node.nodeType === 1) {
@@ -1083,7 +1125,7 @@
             });
           });
           observer.observe(document.body, { childList: true, subtree: true });
-          window.__drapixObserverAttached = true;
+          lifecycle.signal.addEventListener('abort', function () { observer.disconnect(); }, {once:true});
         }
         return;
       }

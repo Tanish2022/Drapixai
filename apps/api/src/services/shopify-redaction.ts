@@ -6,8 +6,9 @@ import { cleanupShopifyPreparationJob, recoverShopifyPreparationJobs, deleteShop
 export const redactShopifyInstallationData = async (
   prisma: PrismaClient,
   target: ShopifyInstallation | string,
+  triggeredAt?: Date,
 ) => {
-  const stopped = await deactivateShopifyInstallation(prisma, typeof target === 'string' ? target : target.shopDomain, 'redacting');
+  const stopped = await deactivateShopifyInstallation(prisma, typeof target === 'string' ? target : target.shopDomain, 'redacting', triggeredAt);
   if (!stopped || typeof target !== 'string' && stopped.id !== target.id) return;
   const installation = stopped;
   await recoverShopifyPreparationJobs(prisma, installation.id);
