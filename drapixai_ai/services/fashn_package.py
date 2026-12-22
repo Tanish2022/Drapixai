@@ -40,6 +40,9 @@ def fine_tuned(config) -> bool:
 
 def release_cells(config) -> frozenset[str]:
     fine = fine_tuned(config)
+    if getattr(config, "release_profile", "") == "standard-fashn-v15-upper-v1":
+        if fine or config.fashn_release_cells not in ("", "tops:standard"):
+            raise ValueError("MODEL_RELEASE_CELLS_INVALID")
     if not config.fashn_release_cells and not fine:
         return frozenset({"tops:standard"})
     values = config.fashn_release_cells.split(",")

@@ -957,7 +957,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, p
       const buffer = Buffer.from(await aiResponse.arrayBuffer());
       const contentType = detectImageMimeType(buffer);
       const modelReceipt = stockFashnReceipt(aiResponse.headers, garmentType);
-      const returnedQuality = aiResponse.headers.get('x-drapixai-quality-mode') ?? 'standard';
+      const returnedQuality = aiResponse.headers.get('x-drapixai-quality-mode');
       if (!contentType || !modelReceipt || returnedQuality !== selectedQuality) {
         try {
           if (!await releaseProvenNoResultUsage(prisma, usageTicket, 'ai_terminal_failure')) {
@@ -979,7 +979,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, p
       const processingMs = aiResponse.headers.get('x-drapixai-processing-ms') || '';
       const timingJson = aiResponse.headers.get('x-drapixai-timing-json') || '';
       const qualityJson = aiResponse.headers.get('x-drapixai-quality-json') || '';
-      const qualityMode = aiResponse.headers.get('x-drapixai-quality-mode') || selectedQuality;
+      const qualityMode = returnedQuality;
       const qualityProfile = aiResponse.headers.get('x-drapixai-quality-profile') || '';
       const parsedTimingJson = parseJsonSafe<Record<string, unknown>>(timingJson);
       const parsedQualityJson = parseJsonSafe<Record<string, unknown>>(qualityJson);

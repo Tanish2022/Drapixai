@@ -1,4 +1,4 @@
-import { balances, allocate } from './subscription-credits';
+import { balances, allocate, creditCutoff } from './subscription-credits';
 import { developerBlock } from './developer-spend';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { Prisma, PrismaClient, TryOnResult } from '@prisma/client';
@@ -141,12 +141,20 @@ export const markUsageDispatched = async (prisma: PrismaClient, ticket: QuotaTic
       const current = getPlanAccessContext({ ...key.user, at: now });
       if (key.fundingMode || !current.active || current.quality !== reservation.quality) throw new TryOnAuthorizationChanged();
       if (ticket.kind === 'tryon') {
-        const draws = await transaction.subscriptionDraw.findMany({
-          where: { reservationId: ticket.id },
-          select: { pack: { select: { userId:true, subscriptionId:true, voidedAt:true, expiresAt:true } } },
-        });
-        if (draws.some(({pack})=>pack.userId !== ticket.userId || pack.subscriptionId !== key.user.subscriptionId
-          || (pack.voidedAt && pack.voidedAt <= now) || pack.expiresAt <= now)) throw new TryOnAuthorizationChanged();
+        // Cancellation triggers and refunds can update packs outside the quota
+        // advisory lock. Serialize those writes with dispatch, including split HD draws.
+        const packs = await transaction.$queryRaw<Array<{
+          userId: number; subscriptionId: string; voidedAt: Date | null; expiresAt: Date;
+        }>>`
+          SELECT p."userId", p."subscriptionId", p."voidedAt", p."expiresAt"
+          FROM "SubscriptionDraw" d JOIN "SubscriptionCreditPack" p ON p."paymentRef" = d."packRef"
+          WHERE d."reservationId" = ${ticket.id}
+          ORDER BY p."sequence" FOR SHARE OF p`;
+        if (packs.length) {
+          const cutoff = await creditCutoff(transaction, now);
+          if (packs.some(pack => pack.userId !== ticket.userId || pack.subscriptionId !== key.user.subscriptionId
+            || (pack.voidedAt && pack.voidedAt <= cutoff) || pack.expiresAt <= cutoff)) throw new TryOnAuthorizationChanged();
+        }
       }
     }
     if (ticket.kind === 'legacy_render') {

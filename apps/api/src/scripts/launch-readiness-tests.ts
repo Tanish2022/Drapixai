@@ -9,8 +9,18 @@ import { generateApiKey, hashApiKey } from '../lib/api-key-auth';
 import { generateOtpCode } from '../lib/verification';
 import { getMonthlyPriceMinor, getPlanName, getPlanQuota, PUBLIC_PLAN_KEYS } from '../lib/plans';
 import { getTryOnConfidenceBadge, shouldAutoRejectTryOn } from '../lib/tryon-quality';
+import { matchesOwnershipTag } from '../lib/store-ownership';
 
 const repoRoot = path.resolve(process.cwd(), '../..');
+
+// Exercise the actual parser through the API's CommonJS build and ownership boundary.
+const proof = '<meta content="fixture" name="drapixai-domain-verification">';
+assert.ok(matchesOwnershipTag(`<head>${proof}</head>`, 'fixture'));
+for (const html of [`<!--${proof}-->`, `<script>${proof}</script>`, `<body>${proof}</body>`, '<head></head>']) {
+  assert.equal(matchesOwnershipTag(html, 'fixture'), false);
+}
+assert.equal(matchesOwnershipTag(proof, 'wrong'), false);
+console.log('PASS storefront ownership requires the matching head meta element');
 
 const read = (relativePath: string) => {
   return fs.readFileSync(path.join(repoRoot, relativePath), 'utf8').replace(/\r\n/g, '\n');

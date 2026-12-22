@@ -31,12 +31,20 @@ export function allocate(lots: Lot[], quality: Quality, monthlyEnd: Date, monthl
   return monthlyAvailable ? [] : null;
 }
 
+// Cancellation is stamped by PostgreSQL in UTC at millisecond precision.
+// Sample its wall clock after locks, never the transaction start or API clock.
+export async function creditCutoff(tx: Prisma.TransactionClient, at: Date) {
+  const [row] = await tx.$queryRaw<{ now: Date }[]>`
+    SELECT (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) AS "now"`;
+  return new Date(Math.max(at.getTime(), row.now.getTime()));
+}
+
 // Call while holding the account lock. The ledger uses reservation status as
 // its sole source of truth. A release restores credits only until pack expiry.
 export async function balances(tx: Prisma.TransactionClient, userId: number, subscriptionId: string, at: Date) {
   // A request may have waited for the usage lock since admission. Never
   // revive a cancelled or refunded pack using that older request timestamp.
-  const cutoff = new Date(Math.max(at.getTime(), Date.now()));
+  const cutoff = await creditCutoff(tx, at);
   const packs = await tx.subscriptionCreditPack.findMany({
     where: { userId, subscriptionId, purchasedAt: { lte: at }, OR: [{voidedAt:null}, {voidedAt:{gt:cutoff}}], expiresAt: { gt: cutoff } },
     select: { paymentRef:true, credits:true, expiresAt:true }, orderBy:[{expiresAt:'asc'},{purchasedAt:'asc'},{sequence:'asc'}],

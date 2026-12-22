@@ -2,6 +2,7 @@ import { allocate, creditValue, balances } from '../lib/subscription-credits';
 import { wallet } from '../lib/developer-spend';
 import products from '../lib/product-catalog';
 import assert from 'assert';
+import { mock } from 'node:test';
 import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { requireDisposableDatabase } from '../lib/disposable-database';
@@ -538,6 +539,21 @@ export const verifyQuotaReservations = async (prisma: PrismaClient, ownedUsers: 
         assert.ok(cancelledHold.ok);
         await prisma.user.update({where:{id:userId},data:{subscriptionStatus:'canceled'}});
         await prisma.user.update({where:{id:userId},data:{subscriptionStatus:'active'}});
+        // Reproduce an API clock behind the database, even on a fast local replica.
+        // The reservation must remain invalid after reactivation, without waiting
+        // for the application clock to cross PostgreSQL's cancellation timestamp.
+        const draw = await replica.subscriptionDraw.findFirstOrThrow({
+          where: { reservationId: cancelledHold.ticket.id },
+          select: { pack: { select: { voidedAt: true } } },
+        });
+        assert.ok(draw.pack.voidedAt);
+        mock.timers.enable({ apis: ['Date'], now: draw.pack.voidedAt.getTime() - 1000 });
+        try {
+          await assert.rejects(markUsageDispatched(replica, cancelledHold.ticket), /TRYON_AUTHORIZATION_CHANGED/);
+          assert.deepEqual(await balances(replica, userId, subscriptionId, at), []);
+        } finally {
+          mock.timers.reset();
+        }
         await assert.rejects(markUsageDispatched(prisma,cancelledHold.ticket), /TRYON_AUTHORIZATION_CHANGED/);
         assert.ok(await releaseUndispatchedUsage(prisma,cancelledHold.ticket));
         assert.deepEqual(await balances(prisma,userId,subscriptionId,at),[]);

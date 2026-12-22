@@ -10,7 +10,8 @@ const stockHeaders = {
   'x-drapixai-model-adapter': 'none',
   'x-drapixai-stock-profile-sha256': expectedProfile,
 };
-const workerReceipt = new Headers({ ...stockHeaders, 'x-drapixai-engine': 'fashn_vton_1_5', 'x-internal-test-header': 'private' });
+const workerReceipt = new Headers({ ...stockHeaders, 'x-drapixai-engine': 'fashn_vton_1_5',
+  'x-drapixai-quality-mode': 'standard', 'x-internal-test-header': 'private' });
 assert.deepEqual(stockFashnReceipt(workerReceipt), stockHeaders);
 assert.equal(stockFashnReceipt(workerReceipt, 'lower'), null);
 const lowerReceipt = new Headers(workerReceipt);
@@ -18,7 +19,10 @@ lowerReceipt.set('x-drapixai-model-category', 'bottoms');
 lowerReceipt.delete('x-drapixai-stock-profile-sha256');
 assert.ok(stockFashnReceipt(lowerReceipt, 'lower'));
 assert.equal(stockFashnReceipt(lowerReceipt), null);
-for (const name of [...Object.keys(stockHeaders), 'x-drapixai-engine']) {
+const falseHd = new Headers(workerReceipt);
+falseHd.set('x-drapixai-quality-mode', 'hd');
+assert.equal(stockFashnReceipt(falseHd), null, 'Stock images cannot satisfy HD requests');
+for (const name of [...Object.keys(stockHeaders), 'x-drapixai-engine', 'x-drapixai-quality-mode']) {
   const received = new Headers(workerReceipt);
   received.delete(name);
   assert.equal(stockFashnReceipt(received), null, 'Missing stock evidence: ' + name);

@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 from drapixai_ai.services.lower_body_artifacts import sha256_file
 from drapixai_ai.services.logger import get_logger

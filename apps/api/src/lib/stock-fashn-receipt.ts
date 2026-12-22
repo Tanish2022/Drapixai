@@ -41,7 +41,8 @@ export function stockSkuApproved(garment: { status: string; cacheKey: string | n
 
 export function stockFashnReceipt(headers: Headers, garmentType: 'upper' | 'lower' = 'upper'): Record<string, string> | null {
   const category = garmentType === 'upper' ? 'tops' : 'bottoms';
-  if (headers.get('x-drapixai-engine') !== 'fashn_vton_1_5'
+  if (headers.get('x-drapixai-quality-mode') !== 'standard'
+    || headers.get('x-drapixai-engine') !== 'fashn_vton_1_5'
     || headers.get('x-drapixai-model-category') !== category
     || headers.get('x-drapixai-model-adapter') !== 'none'
     || headers.get('x-drapixai-model-revision') !== '7720683168567eb5a2a4c67f15116c6e29c83ded') return null;
