@@ -16,8 +16,8 @@ vendors, production geography, and the exact release commit.
   excluded from application logs.
 - Merchant garment assets, product mappings, quality metadata, security audit
   records, billing metadata, and consent records have separate retention needs.
-- Shopify launch access is limited to `read_products`; it does not request
-  customer, order, payment, or checkout data.
+- Shopify launch scopes are `read_products,write_app_proxy` for product mapping
+  and the storefront app proxy. The app requests no customer, order, payment or checkout data.
 
 These statements must match the deployed service before publication. The source
 of truth for the current implementation is `apps/web/app/privacy/page.tsx`,

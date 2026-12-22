@@ -1,4 +1,4 @@
-import { claimTrialReminder } from '../services/trial_notifier';
+import { claimTrialReminder, deliverTrialReminder } from '../services/trial_notifier';
 import { appendSecurityAuditInTransaction } from '../lib/audit-log';
 import products, { trialAmount, trialLine } from '../lib/product-catalog';
 import assert from 'node:assert/strict';
@@ -257,9 +257,21 @@ async function main() {
     await db.billingCheckoutAttempt.update({where:{id:attempt.id},data:{monthlyAmountMinor:monthlyAmountMinor+1}});
     await assert.rejects(claimTrialReminder(db,user.id,new Date(remindAt)),/TRIAL_CONSENT_MISMATCH/);
     await db.billingCheckoutAttempt.update({where:{id:attempt.id},data:{monthlyAmountMinor}});
-    const reminders=await Promise.all([0,1].map(()=>claimTrialReminder(db,user.id,new Date(remindAt))));
+    const reminderTime = new Date(remindAt);
+    const sendReminder = (send:Parameters<typeof deliverTrialReminder>[3]) => deliverTrialReminder(db,user.id,reminderTime,send);
+    assert.equal(await sendReminder(async()=>({sent:false,skipped:false})),false);
+    await assert.rejects(sendReminder(async()=>{ throw Error('fixture failure'); }),/fixture failure/);
+    assert.equal(await db.emailLog.count({where:{userId:user.id,event:'trial_reminder_claim',status:'failed'}}),2);
+    let sent = 0;
+    const reminders=await Promise.all([0,1].map(()=>sendReminder(async(_id,_email,_at,renewal)=>{
+      assert.deepEqual(renewal,{mode:'test',quality:'standard',plan:'starter',currency:'INR',amountMinor:monthlyAmountMinor});
+      sent++;
+      return {sent:true,skipped:false};
+    })));
+    assert.equal(sent,1);
     assert.equal(reminders.filter(Boolean).length,1);
-    assert.deepEqual(reminders.find(Boolean)?.renewal,{plan:'starter',currency:'INR',amountMinor:monthlyAmountMinor});
+    assert.equal(await db.emailLog.count({where:{userId:user.id,event:'trial_reminder_claim',status:'sent'}}),1);
+    console.log('PASS returned and thrown mail failures release the claim for one successful concurrent retry');
     assert.equal(await claimTrialReminder(db,user.id,new Date(remindAt+86400000)),null);
     console.log('PASS one 48-hour sandbox trial reminder uses the accepted plan, date and price across workers and days');
     assert.equal((await checked(request('trial-invoice'))).url, invoice.short_url);
@@ -363,8 +375,15 @@ async function main() {
     const publicReminderAt = subscription.start_at * 1000 - 48 * 3600000;
     assert.equal(await claimTrialReminder(db, renewing.id, new Date(publicReminderAt - 1)), null);
     const reminder = await claimTrialReminder(db, renewing.id, new Date(publicReminderAt));
-    assert.deepEqual(reminder?.renewal, {plan:'starter', currency:'INR', amountMinor:monthlyAmountMinor});
-    assert.equal(await claimTrialReminder(db, renewing.id, new Date(publicReminderAt + 1)), null);
+    assert.deepEqual(reminder?.renewal, {mode:'test',quality:'standard',plan:'starter', currency:'INR', amountMinor:monthlyAmountMinor});
+    // A worker died after claiming. Only one replacement can take the expired lease.
+    const recoverAt = publicReminderAt + 10*60_000;
+    assert.equal(await claimTrialReminder(db, renewing.id, new Date(recoverAt-1)), null);
+    const retries = await Promise.all([0,1].map(()=>deliverTrialReminder(db,renewing.id,new Date(recoverAt),
+      async()=>({sent:true,skipped:false}))));
+    assert.equal(retries.filter(Boolean).length,1);
+    assert.equal(await claimTrialReminder(db,renewing.id,new Date(recoverAt+3600_000)),null);
+    console.log('PASS abandoned reminder reclaimed once at lease expiry');
     assert.equal((await checked(originalFetch(origin + '/billing/razorpay/trial-invoice', {headers:renewingHeaders}))).url, invoice.short_url);
     console.log('PASS public-v1 captures the agreed fee and claims exactly one renewal reminder at 48 hours');
 

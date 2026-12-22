@@ -66,6 +66,10 @@ try {
  for (const file of [grants,'apps/api/src/lib/developer-funding.ts','apps/api/src/scripts/developer-funding-database-tests.ts',
    'apps/api/src/scripts/reconcile-sandbox-funding.ts'])report.sourceSha256[file]=hash(fs.readFileSync(path.join(root,file)));
  fixture('developer-funding-database-tests',{...base,FIXTURE_FUNDING_PASSWORD:fundingPassword});
+ for(const file of ['apps/api/src/scripts/founder-database-tests.ts','apps/api/src/lib/founders.ts',
+   'apps/api/src/services/subscription-commerce.ts','apps/api/src/services/trial_notifier.ts','apps/api/src/lib/trial-terms.ts'])
+   report.sourceSha256[file]=hash(fs.readFileSync(path.join(root,file)));
+ fixture('founder-database-tests',base);
  report.passed=true;
 }catch(error){report.failure=clean(error.message);process.exitCode=1;}
 finally {

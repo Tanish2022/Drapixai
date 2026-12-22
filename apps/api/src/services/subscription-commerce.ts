@@ -8,6 +8,7 @@ import { lockAccountUsage } from '../lib/usage';
 import { appendSecurityAuditInTransaction } from '../lib/audit-log';
 import { getPlanAccessContext, releasedQuality } from '../lib/plans';
 import { topUp } from '../lib/launch-offers.json';
+import { renewalOffer } from '../lib/founders';
 import { balances } from '../lib/subscription-credits';
 import { matchesRazorpayAgreement } from '../lib/razorpay-evidence';
 import {
@@ -165,18 +166,21 @@ export async function renewalAgreement(db: Tx, attempt: BillingCheckoutAttempt, 
 
 export async function scheduleSwitch(client: PrismaClient,userId:number,requestHash:string,input:Input) {
   if (!sandboxCommerceEnabled() || !releasedQuality(input.quality)) throw new Conflict('QUALITY_UNAVAILABLE');
-  const offer = getRazorpayOffers().find(o=>o.plan === input.plan && o.quality === input.quality && o.currency === input.currency);
-  if (!offer || offer.monthlyAmountMinor !== input.amountMinor) throw new Conflict('INVALID_RENEWAL_QUOTE');
+  const base = getRazorpayOffers().find(o=>o.plan === input.plan && o.quality === input.quality && o.currency === input.currency);
+  if (!base) throw new Conflict('INVALID_RENEWAL_QUOTE');
   const result = await runDatabaseTransaction(client,async db=>{
     await lockBillingAccount(db,userId);
     const {user,subscriptionId,periodEnd,currency,attempt} = await paidAccount(db,userId);
     const old = await db.subscriptionChange.findUnique({where:{userId_requestHash:{userId,requestHash}}});
     if (old) {
-      if (old.subscriptionId !== subscriptionId || old.providerPlanId !== offer.planId || old.amountMinor !== offer.monthlyAmountMinor
-        || old.currency !== offer.currency || old.plan !== offer.plan || old.quality !== offer.quality
+      if (old.subscriptionId !== subscriptionId || old.amountMinor !== input.amountMinor
+        || old.currency !== base.currency || old.plan !== base.plan || old.quality !== base.quality
         || old.effectiveAt.toISOString() !== input.effectiveAt) throw new Conflict('IDEMPOTENCY_CONFLICT');
       return {row:old,send:false};
     }
+    const award = await db.founderAward.findUnique({where:{userId}});
+    const offer = renewalOffer(base,award,subscriptionId,periodEnd);
+    if (!offer || offer.monthlyAmountMinor !== input.amountMinor) throw new Conflict('INVALID_RENEWAL_QUOTE');
     if (user.subscriptionStatus !== 'active' || offer.currency !== currency || input.effectiveAt !== periodEnd.toISOString()
       || (user.planType === offer.plan && user.subscriptionQuality === offer.quality)
       || await db.subscriptionChange.findFirst({where:{subscriptionId,OR:[{effectiveAt:periodEnd},{status:{in:pending}}]}})) {
@@ -188,13 +192,13 @@ export async function scheduleSwitch(client: PrismaClient,userId:number,requestH
     await appendSecurityAuditInTransaction(db,{actorUserId:userId,actorRole:'brand_admin',action:'billing.razorpay.schedule',
       targetType:'subscription_change',targetId:row.id,metadata:{plan:row.plan,quality:row.quality,currency,amountMinor:row.amountMinor,
         effectiveAt:periodEnd.toISOString()}});
-    return {row,send:true,attempt,customerId:user.subscriptionCustomerId};
+    return {row,send:true,attempt,offer,customerId:user.subscriptionCustomerId};
   });
   if (!result.send || !result.attempt) return result.row;
   const row = result.row;
   let status = 'rejected';
   try {
-    await verifyRazorpayPlan(offer);
+    await verifyRazorpayPlan(result.offer);
     const before = await fetchRazorpaySubscription(row.subscriptionId);
     const {agreement} = await renewalAgreement(client,result.attempt,before);
     if (!matchesRazorpayAgreement(before,agreement) || !result.customerId || before.customer_id !== result.customerId
@@ -222,9 +226,10 @@ const run = (action:(req:MerchantRequest,res:Response,userId:number)=>Promise<un
 
 commerceRouter.get('/credits',run(async (_req,res,userId)=>{
   const {user,subscriptionId,periodEnd,currency}=await paidAccount(prisma,userId);
-  const [lots,history,change]=await Promise.all([
+  const [lots,history,award,change]=await Promise.all([
     balances(prisma,userId,subscriptionId,new Date()),
     prisma.topUpOrder.findMany({where:{userId,subscriptionId},orderBy:{createdAt:'desc'},take:25}),
+    prisma.founderAward.findUnique({where:{userId}}),
     prisma.subscriptionChange.findFirst({where:{userId,subscriptionId,status:{in:pending}},select:{plan:true,quality:true,effectiveAt:true,status:true,amountMinor:true}}),
   ]);
   const packs=await prisma.subscriptionCreditPack.findMany({where:{userId,subscriptionId,paymentRef:{in:history.flatMap(o=>o.paymentRef?[o.paymentRef]:[])}}});
@@ -232,6 +237,7 @@ commerceRouter.get('/credits',run(async (_req,res,userId)=>{
   return res.json({quality:user.subscriptionQuality,plan:user.planType,periodEnd,currency,change,
     available:lots.reduce((n,l)=>n+l.remaining,0),unit:active?sandboxUnit(currency):null,minimum:topUp.minimum,
     offers:active?getRazorpayOffers().filter(o=>o.currency===currency && (o.plan!==user.planType || o.quality!==user.subscriptionQuality))
+      .map(o=>renewalOffer(o,award,subscriptionId,periodEnd)).filter(o=>o!==null)
       .map(({plan,quality,monthlyAmountMinor})=>({plan,quality,amountMinor:monthlyAmountMinor})):[],
     history:history.map(o=>{
       const pack=packs.find(p=>p.paymentRef===o.paymentRef);

@@ -6,7 +6,7 @@ import { requestJson, userError, WebsiteError } from '@/app/lib/user-feedback';
 import { trialAvailability, trialDetailsUrl, upiAvailable } from '@/app/lib/trial-offer';
 import { storefrontScope } from '../lib/product-info';
 import planCatalog, { isPublicPlan, type PublicPlanKey } from '../../../api/src/lib/product-catalog';
-import { matchesTrialTerms, trialTerms, type TrialTerms } from '../../../api/src/lib/trial-terms';
+import { matchesTrialTerms, trialTerms, validStandardQuote, type TrialTerms } from '../../../api/src/lib/trial-terms';
 
 type Offer = TrialTerms & {
   plan: PublicPlanKey;
@@ -14,6 +14,7 @@ type Offer = TrialTerms & {
   currency: 'INR' | 'USD';
   monthlyAmountMinor: number;
   totalCount: number;
+  founderPercent?: number;
 };
 
 const endpoint = '/api/dashboard/proxy/billing/razorpay';
@@ -32,9 +33,11 @@ function isOffer(value: unknown): value is Offer {
     && (offer.currency === 'INR' || offer.currency === 'USD')
     && (offer.trialVersion === 'legacy-v1' || offer.trialVersion === 'public-v1')
     && matchesTrialTerms(offer, trialTerms(offer.currency, offer.trialVersion))
-    && (offer.quality === 'standard' ? offer.monthlyAmountMinor === planCatalog[offer.plan].monthlyAmountMinor[offer.currency]
-      : offer.quality === 'hd' && Number.isSafeInteger(offer.monthlyAmountMinor) && Number(offer.monthlyAmountMinor) > 0)
-    && typeof offer.totalCount === 'number' && Number.isSafeInteger(offer.totalCount) && offer.totalCount > 0;
+    && (offer.quality === 'standard'
+      ? validStandardQuote(planCatalog[offer.plan].monthlyAmountMinor[offer.currency], offer.monthlyAmountMinor,
+          offer.totalCount, offer.founderPercent)
+      : offer.quality === 'hd' && Number.isSafeInteger(offer.monthlyAmountMinor) && Number(offer.monthlyAmountMinor) > 0
+        && typeof offer.totalCount === 'number' && Number.isSafeInteger(offer.totalCount) && offer.totalCount > 0);
 }
 
 function parseCatalog(value: Record<string, unknown>): Offer[] {

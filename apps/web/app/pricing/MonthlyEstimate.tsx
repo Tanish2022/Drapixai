@@ -54,7 +54,7 @@ export default function MonthlyEstimate() {
           </span> : <span className="font-semibold text-[#902827]">Enter a whole number from 0 to 9,999,999 without commas.</span>}
         </output>
       </div>
-      <p id="estimate-note" className="mt-5 text-sm leading-6 text-[#46554c]">Illustrative monthly costs in INR before discounts, top-ups and applicable taxes. A subscription has a fixed monthly fee. API only is billed separately by confirmed usage.</p>
+      <p id="estimate-note" className="mt-5 text-sm leading-6 text-[#46554c]">Estimated monthly costs in INR exclude discounts and top-ups. Subscriptions have a fixed monthly fee. API-only pricing includes applicable taxes and applies to confirmed deliveries.</p>
       {valid && quantity > 0 ? <p className="mt-3 text-sm leading-6 text-[#183f32]">
         {matchingPlan ? <>The smallest storefront plan that covers this volume is <strong>{matchingPlan.name}</strong>.{' '}
           <a href={`/auth/register?plan=${matchingPlan.key}`} className="font-semibold underline underline-offset-4">Set {matchingPlan.name} as my preference</a></>

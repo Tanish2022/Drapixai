@@ -42,6 +42,27 @@ function load(products) {
 }
 
 const base = load(actual);
+{
+  const { validStandardQuote } = api('./src/lib/trial-terms');
+  for (const plan of ['starter','growth']) for (const currency of ['INR','USD']) {
+    const full = actual[plan].monthlyAmountMinor[currency];
+    const standard = {plan,currency,quality:'standard',planId:'plan_Regular',monthlyAmountMinor:full,totalCount:24};
+    assert(validStandardQuote(full,full,24));
+    for (const rate of [20,25]) {
+      const name = ('DRAPIXAI_RAZORPAY_FOUNDER_PLAN_'+plan+'_'+currency+'_STANDARD_'+rate).toUpperCase();
+      process.env[name] = 'plan_Fixture'+rate;
+      const offer = base.razorpay.founderOffer(standard,rate);
+      delete process.env[name];
+      const amount = full - Math.round(full * rate / 100);
+      assert.equal(offer.monthlyAmountMinor,amount);
+      assert(validStandardQuote(full,amount,offer.totalCount,offer.founderPercent));
+      for (const bad of [amount+1,amount-1,full,String(amount),null]) assert(!validStandardQuote(full,bad,12,rate));
+      for (const bad of [undefined,0,15,30,String(rate),null]) assert(!validStandardQuote(full,amount,12,bad));
+      assert(!validStandardQuote(full,amount,13,rate));
+    }
+  }
+  console.log('PASS Standard founder quotes match both cohorts and reject changed prices, discounts and terms');
+}
 const { plans, shared, info, offer, feed, access } = base;
 {
   const launch = web('./app/lib/launch-info');

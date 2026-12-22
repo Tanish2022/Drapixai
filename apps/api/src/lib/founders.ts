@@ -1,4 +1,4 @@
-import type { FounderAward, Prisma, PrismaClient } from '@prisma/client';
+import type { FounderAward, Prisma, PrismaClient, SubscriptionChange } from '@prisma/client';
 import { appendSecurityAuditInTransaction } from './audit-log';
 import { lockBillingAccount } from './billing-lock';
 import { DatabaseLockBusy, runDatabaseTransaction } from './database-transaction';
@@ -59,6 +59,14 @@ export function founderPercent(award: FounderAward, tier: string, quality: 'stan
   return award.cohort === 'original' ? founders.original : founders[quality];
 }
 
+// The current period remains untouched. Price the next one at its boundary,
+// including the original expiry date and cohort, even when quality changes.
+export function renewalOffer(base:RazorpayOffer, award:FounderAward|null, subscriptionId:string, at:Date) {
+  if (!award || award.subscriptionId !== subscriptionId) return base;
+  const rate = founderPercent(award,base.plan,base.quality,at);
+  return rate ? founderOffer(base,rate) : base;
+}
+
 export async function registrationOffers(db:Tx,userId:number,identities?:string[]) {
   const offers = getRazorpayOffers();
   const award = await db.founderAward.findUnique({where:{userId},include:{invitation:true}});
@@ -72,10 +80,26 @@ export async function registrationOffers(db:Tx,userId:number,identities?:string[
 // Caller holds the account lock. Anchor grace to the agreed due date, never
 // webhook arrival. Replays of a paid period cannot move the deadline.
 export async function syncFounder(db: Tx, userId:number, tier:string, subscriptionId:string,
-  start:Date, cancelled:boolean, evidence:RazorpayEvidence) {
+  start:Date, cancelled:boolean, evidence:RazorpayEvidence, change?:SubscriptionChange) {
   const award = await db.founderAward.findUnique({where:{userId}});
   if (!award || (award.subscriptionId && award.subscriptionId !== subscriptionId)) return true;
-  if (award.tier !== tier) return false;
+  // Only a provider-matched, paid plan change can detach a founder award.
+  // The original award stays immutable after forfeiture, including on replay.
+  const matched = change && change.userId === userId && change.subscriptionId === subscriptionId
+    && ['submitting','scheduled','reconcile','applied'].includes(change.status)
+    && change.plan === tier && award.subscriptionId === subscriptionId;
+  if (matched && award.forfeitedAt && await db.subscriptionChange.findFirst({
+    where:{userId,subscriptionId,status:'applied',plan:{not:award.tier},effectiveAt:award.forfeitedAt},
+    select:{id:true},
+  })) return true;
+  if (award.tier !== tier) {
+    if (!matched || award.forfeitedAt || !evidence.renewal ||
+        change.effectiveAt.getTime() !== award.dueAt?.getTime() ||
+        evidence.renewal.start.getTime() !== change.effectiveAt.getTime() ||
+        evidence.renewal.end <= change.effectiveAt || evidence.renewal.paidAt < change.effectiveAt) return false;
+    await db.founderAward.update({where:{userId},data:{forfeitedAt:change.effectiveAt}});
+    return true;
+  }
   if (award.forfeitedAt) {
     // A redelivery can confirm a paid-through period, never extend it.
     return !evidence.renewal || !!(award.dueAt && evidence.renewal.end <= award.dueAt);

@@ -11,6 +11,22 @@ export const PUBLIC_V1 = {
   days: 10, quota: 50, reminderHours: 48, amountMinor: { INR: 1000, USD: 100 },
 } as const;
 
+// Shared integer pricing for browser display checks and provider plan selection.
+// Only the server can determine which cohort the merchant belongs to.
+export function founderPriceMinor(base: number, quality: 'standard'|'hd', percent: number) {
+  const { founders } = offers;
+  if (!Number.isSafeInteger(base) || base <= 0 || ![founders.original, founders[quality]].includes(percent)) return null;
+  const price = base - Math.round(base * percent / 100);
+  return price > 0 ? price : null;
+}
+
+export function validStandardQuote(base: number, amount: unknown, cycles: unknown, percent?: number) {
+  if (typeof cycles !== 'number' || !Number.isSafeInteger(cycles) || cycles < 1 || cycles > 119) return false;
+  if (percent === undefined) return amount === base;
+  const expected = founderPriceMinor(base, 'standard', percent);
+  return expected !== null && cycles === offers.founders.months && amount === expected;
+}
+
 export type TrialVersion = 'legacy-v1' | 'public-v1';
 export function trialTerms(currency: BillingCurrency, version: TrialVersion) {
   const terms = version === 'public-v1' ? PUBLIC_V1 : LEGACY_V1;

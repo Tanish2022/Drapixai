@@ -3,7 +3,8 @@ import { getMonthlyPriceMinor, PUBLIC_PLAN_KEYS, releasedQuality, type PublicPla
 import type { Quality } from './subscription-credits';
 import { currencies, trialLine as RAZORPAY_TRIAL_LINE, trialLineFor } from './product-catalog';
 import { enrollmentAllowed, type BillingMode } from './billing-enrollment';
-import { matchesTrialTerms, resolveTrial, type TrialTerms } from './trial-terms';
+import { founders } from './launch-offers.json';
+import { founderPriceMinor, matchesTrialTerms, resolveTrial, type TrialTerms } from './trial-terms';
 export { RAZORPAY_TRIAL_LINE };
 export type RazorpayCurrency = 'INR' | 'USD';
 export type RazorpayOffer = {
@@ -203,12 +204,12 @@ export type RazorpaySubscription = ReturnType<typeof subscriptionRecord>;
 // A separate provider plan stops after twelve monthly charges. Never silently
 // fall back to the ordinary price when a founder plan has not been provisioned.
 export function founderOffer(base:RazorpayOffer, percent:number): RazorpayOffer | null {
-  if (![25, base.quality === 'standard' ? 20 : 15].includes(percent)) return null;
+  const monthlyAmountMinor = founderPriceMinor(base.monthlyAmountMinor,base.quality,percent);
+  if (base.founderPercent !== undefined || monthlyAmountMinor === null) return null;
   const suffix = [base.plan,base.currency,base.quality,percent].join('_').toUpperCase();
   const id = process.env['DRAPIXAI_RAZORPAY_FOUNDER_PLAN_'+suffix]?.trim();
-  if (!id) return null;
-  return {...base, planId:providerId(id,'plan'), totalCount:12, founderPercent:percent,
-    monthlyAmountMinor:base.monthlyAmountMinor-Math.round(base.monthlyAmountMinor*percent/100)};
+  if (!id || id === base.planId) return null;
+  return {...base, planId:providerId(id,'plan'), totalCount:founders.months, founderPercent:percent, monthlyAmountMinor};
 }
 
 export async function createRazorpaySubscription(input: {
@@ -218,7 +219,7 @@ export async function createRazorpaySubscription(input: {
   if (!/^[A-Za-z0-9-]{1,100}$/.test(attemptId) || !Number.isSafeInteger(startAt) || !Number.isSafeInteger(expireBy)
     || expireBy <= Date.now() / 1000 || startAt <= expireBy) throw new Error('RAZORPAY_SUBSCRIPTION_INPUT_INVALID');
   const base = getRazorpayOffers().find(row => row.plan === offer.plan && row.quality === offer.quality && row.currency === offer.currency);
-  const configured = base && offer.founderPercent ? founderOffer(base,offer.founderPercent) : base;
+  const configured = base && offer.founderPercent !== undefined ? founderOffer(base,offer.founderPercent) : base;
   if (!configured || configured.planId !== offer.planId || configured.quality !== offer.quality || configured.currency !== offer.currency || configured.plan !== offer.plan
     || configured.monthlyAmountMinor !== offer.monthlyAmountMinor || configured.totalCount !== offer.totalCount) {
     throw new Error('RAZORPAY_OFFER_CONFIG_INVALID');

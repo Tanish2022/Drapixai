@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { requireDisposableDatabase } from '../lib/disposable-database';
-import { registerFounder, founderPercent, registrationOffers, syncFounder } from '../lib/founders';
+import { registerFounder, founderPercent, registrationOffers, renewalOffer, syncFounder } from '../lib/founders';
 import { lockBillingAccount } from '../lib/billing-lock';
 import { trialIdentities } from '../lib/store-ownership';
 import { getMonthlyPriceMinor } from '../lib/plans';
@@ -71,6 +71,58 @@ async function main() {
       return syncFounder(tx,userId,'starter','sub_'+userId,due,cancelled,{trial:receipt,
         renewal:paidAt ? {...receipt,paidAt,start:due,end:new Date(+due+30*86400000)} : null});
     });
+    // No HD entitlement or provider call. Exercise pricing and paid reconciliation
+    // against persisted awards at fixed renewal boundaries.
+    const member = await read(2);
+    const uid = member.userId, sub = 'sub_'+uid;
+    const start = new Date('2028-01-01T00:00:00Z');
+    const feb = new Date('2028-02-01T00:00:00Z'), mar = new Date('2028-03-01T00:00:00Z');
+    const apr = new Date('2028-04-01T00:00:00Z');
+    const charge = (from:Date,to:Date) => ({trial:null,renewal:{...receipt,start:from,end:to,paidAt:from}});
+    await db.$transaction(async tx=>{
+      await lockBillingAccount(tx,uid);
+      assert(await syncFounder(tx,uid,'starter',sub,start,false,{...charge(start,feb),trial:receipt}));
+    });
+    const active = await read(2);
+    const hd = {plan:'starter',currency:'INR',quality:'hd',monthlyAmountMinor:20000,totalCount:24,planId:'plan_HD'} as const;
+    assert.equal(renewalOffer(hd,active,sub,feb),null);
+    Object.assign(process.env,{DRAPIXAI_RAZORPAY_FOUNDER_PLAN_STARTER_INR_HD_25:'plan_OriginalHD',
+      DRAPIXAI_RAZORPAY_FOUNDER_PLAN_STARTER_INR_HD_15:'plan_RevisedHD',
+      DRAPIXAI_RAZORPAY_FOUNDER_PLAN_STARTER_INR_STANDARD_20:'plan_RevisedStandard'});
+    const revised = {...active,cohort:'revised'};
+    assert.equal(renewalOffer(hd,revised,sub,feb)?.monthlyAmountMinor,17000);
+    assert.equal(renewalOffer({...hd,quality:'standard'},revised,sub,feb)?.monthlyAmountMinor,16000);
+    const next = renewalOffer(hd,active,sub,feb)!;
+    assert.equal(next.monthlyAmountMinor,15000);
+    assert.equal(next.planId,'plan_OriginalHD');
+    const change = await db.subscriptionChange.create({data:{userId:uid,subscriptionId:sub,effectiveAt:feb,
+      plan:'starter',quality:'hd',providerPlanId:next.planId,currency:'INR',amountMinor:15000,requestHash:randomUUID(),status:'scheduled'}});
+    await db.$transaction(async tx=>{
+      await lockBillingAccount(tx,uid);
+      assert(await syncFounder(tx,uid,'starter',sub,start,false,charge(feb,mar),change));
+      await tx.subscriptionChange.update({where:{id:change.id},data:{status:'applied'}});
+    });
+    const kept = await read(2);
+    assert.deepEqual(kept.endsAt,active.endsAt);
+    assert.deepEqual(kept.dueAt,mar);
+    assert.equal(founderPercent(kept,'starter','hd',mar),25);
+    const full = {...hd,plan:'growth',planId:'plan_GrowthHD'} as const;
+    assert.deepEqual(renewalOffer(full,kept,sub,mar),full);
+    const tierChange = await db.subscriptionChange.create({data:{userId:uid,subscriptionId:sub,effectiveAt:mar,
+      plan:'growth',quality:'hd',providerPlanId:full.planId,currency:'INR',amountMinor:20000,requestHash:randomUUID(),status:'scheduled'}});
+    assert.equal((await read(2)).forfeitedAt,null);
+    await db.$transaction(async tx=>{
+      await lockBillingAccount(tx,uid);
+      assert.equal(await syncFounder(tx,uid,'growth',sub,start,false,charge(mar,apr)),false);
+      assert.equal(await syncFounder(tx,uid,'growth',sub,start,false,charge(mar,apr),{...tierChange,status:'rejected'}),false);
+      assert(await syncFounder(tx,uid,'growth',sub,start,false,charge(mar,apr),tierChange));
+      const applied = await tx.subscriptionChange.update({where:{id:tierChange.id},data:{status:'applied'}});
+      assert(await syncFounder(tx,uid,'growth',sub,start,false,charge(mar,apr),applied));
+    });
+    const lost = await read(2);
+    assert.deepEqual(lost.forfeitedAt,mar);
+    assert.deepEqual(renewalOffer(hd,lost,sub,apr),hd);
+    console.log('PASS quality change preserves cohort and expiry, paid tier switch forfeits once without blocking replay');
     const boundary = new Date(+due+72*3600000);
     await sync(first,null);
     assert.equal(founderPercent(await read(1),'starter','standard',boundary),0);

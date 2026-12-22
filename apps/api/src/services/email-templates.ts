@@ -170,13 +170,21 @@ export const buildGarmentDecisionEmail = (
   return { subject, text, html };
 };
 
-export type TestRenewal = { plan: string; currency: string; amountMinor: number };
-export const buildTrialReminderEmail = (endsAt: Date, renewal?: TestRenewal): EmailContent => {
+export type TrialRenewal = { mode: 'test'|'live'; quality: 'standard'|'hd'; plan: string; currency: string; amountMinor: number };
+export const buildTrialReminderEmail = (endsAt: Date, renewal?: TrialRenewal): EmailContent => {
   const date = endsAt.toUTCString();
-  const subject = renewal ? 'Your DrapixAI test subscription is due to renew' : 'Your DrapixAI trial is ending soon';
-  const details = renewal
-    ? `Test mode only. Scheduled AutoPay for ${renewal.plan} (Standard) is ${renewal.currency} ${(renewal.amountMinor/100).toFixed(2)} per month starting ${date}. No real payment will be taken in test mode.`
-    : 'Review your subscription status and renewal settings in your workspace.';
+  let subject = 'Your DrapixAI trial is ending soon';
+  let details = 'Review your subscription status and renewal settings in your workspace.';
+  if (renewal) {
+    const test = renewal.mode === 'test';
+    subject = test ? 'Your DrapixAI test subscription is due to renew' : 'Your DrapixAI subscription is due to renew';
+    const quality = renewal.quality === 'hd' ? 'HD' : 'Standard';
+    const price = `${renewal.currency} ${(renewal.amountMinor/100).toFixed(2)}`;
+    const terms = `${renewal.plan} (${quality}) is ${price} per month starting ${date}.`;
+    details = test
+      ? `Test mode only. Scheduled AutoPay for ${terms} No real payment will be taken in test mode.`
+      : `Your AutoPay renewal for ${terms} We will charge your payment method automatically unless you cancel before then.`;
+  }
   const url = `${getPublicBaseUrl()}/subscription`;
   const text = `Your DrapixAI trial ends ${date}. ${details}\n\nReview your subscription at ${url}`;
   const html = renderShell({

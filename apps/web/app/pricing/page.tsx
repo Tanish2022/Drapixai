@@ -33,8 +33,8 @@ export default function PricingPage() {
               <p className="text-sm font-bold uppercase text-[#1e5b44]">Planned public trial · {publicTrial.days} days</p>
               <div className="mt-12">
                 <p className="font-serif text-7xl leading-none text-[#102018]">{inr(publicTrial.amountMinor.INR)} <span className="font-sans text-xl font-semibold">in India</span></p>
-                <p className="mt-2 text-base font-semibold">US${publicTrial.amountMinor.USD / 100} equivalent in other supported markets</p>
-                <p className="mt-2 text-sm leading-6">We’ll use your verified billing country. Where local billing is unavailable, we plan to offer USD or EUR where supported.</p>
+                <p className="mt-2 text-base font-semibold">US${publicTrial.amountMinor.USD / 100} in other supported markets</p>
+                <p className="mt-2 text-sm leading-6">Choose from the plans shown at checkout. Each offer lists its billing currency, either INR or USD. Check the currency and renewal amount before you authorize AutoPay.</p>
                 <p className="mt-3 text-xl font-bold">Up to {publicTrial.quota} confirmed Standard try-ons</p>
                 <p className="mt-4 max-w-md leading-7 text-[#385345]">Choose a plan and authorize AutoPay at checkout. We’ll send the amount and billing date {publicTrial.reminderHours} hours before renewal. Cancel before that date to avoid the monthly charge.</p>
               </div>

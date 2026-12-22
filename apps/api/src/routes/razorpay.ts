@@ -256,12 +256,15 @@ async function synchronize(attempt: BillingCheckoutAttempt, sub: RazorpaySubscri
     let renewalAccepted = true;
     if (evidence.trial || user.subscriptionId === sub.id) {
       await lockAccountUsage(db, user.id);
-      renewalAccepted = await syncFounder(db,user.id,agreement.plan,sub.id,attempt.recurringStartAt!,ended,evidence);
+      const matchedChange = change?.providerPlanId === agreement.providerPlanId ? change : undefined;
+      renewalAccepted = await syncFounder(db,user.id,agreement.plan,sub.id,attempt.recurringStartAt!,ended,evidence,matchedChange);
       const state = effectiveState(user, agreement, sub,
         renewalAccepted ? evidence : {...evidence,renewal:null}, consent);
-      if (change && change.status !== 'applied' && state.planType === change.plan && evidence.renewal
-        && agreement.providerPlanId === change.providerPlanId) {
-        const applied = await db.subscriptionChange.updateMany({ where: { id: change.id, status: { in: ['scheduled','submitting','reconcile'] } },
+      if (matchedChange && matchedChange.status !== 'applied') {
+        if (!renewalAccepted || state.planType !== matchedChange.plan || !evidence.renewal) {
+          throw Error('RAZORPAY_SWITCH_PAYMENT_PENDING');
+        }
+        const applied = await db.subscriptionChange.updateMany({ where: { id: matchedChange.id, status: { in: ['scheduled','submitting','reconcile'] } },
           data: { status: 'applied' } });
         if (!applied.count) throw Error('RAZORPAY_STATE_CHANGED');
       }

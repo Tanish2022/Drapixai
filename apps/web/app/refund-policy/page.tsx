@@ -1,5 +1,5 @@
 import { catalog } from '../lib/product-info';
-import { trialSummary } from '../lib/launch-info';
+import { trialSummary, topUp } from '../lib/launch-info';
 import { trialDays, trialPrice } from '../lib/trial-offer';
 import type { Metadata } from 'next';
 import { DISCOVERY_PAGES } from '@/app/lib/discovery-pages';
@@ -12,7 +12,7 @@ export default function RefundPolicyPage() {
     <LegalPage
       eyebrow="Refund and Cancellation"
       title="Refund and Cancellation Policy"
-      updatedLabel="Notice revision: December 8, 2026"
+      updatedLabel="Notice revision: December 22, 2026"
       summary="This policy explains cancellation and refund requests for DrapixAI software subscriptions. It does not govern garment purchases from a merchant. Mandatory legal rights take priority; a signed agreement applies only where lawful."
       sections={[
         {
@@ -35,6 +35,14 @@ export default function RefundPolicyPage() {
           body: [
             trialSummary + ' Public enrollment is closed. The free pilot does not convert automatically.',
             `If your existing agreement lists the earlier ${trialDays}-day offer at ${trialPrice}, its original terms still apply. Check your invoice and cancel before renewal to avoid the next charge.`,
+          ],
+        },
+        {
+          heading: 'Developer Wallet, Top-Ups and Founder Discounts',
+          body: [
+            'Prepaid developer wallet funds do not expire. You may request a refund of eligible unused funds only when permanently closing your account. We review outstanding usage, payments and disputes before determining the refundable amount.',
+            `Purchased subscription top-up credits carry over between renewals and expire ${topUp.days} days after purchase. When cancellation takes effect, you permanently lose any unused top-up credits, even if fewer than ${topUp.days} days have passed.`,
+            'Cancelling permanently ends your founder discount. Resubscribing does not restore it. Moving to another plan tier ends the discount at the switch. Changing only Standard or HD quality on the original tier keeps the remaining discount period at the rate in your founder terms.',
           ],
         },
         {
