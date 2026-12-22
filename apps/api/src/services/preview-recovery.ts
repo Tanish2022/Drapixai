@@ -5,6 +5,8 @@ import { DeletionAlerts } from '../lib/deletion-alerts';
 import { fiveMinutes, halfHour, openPreview, sealPreview } from '../lib/temporary-preview';
 import { deliveryDigest, type QuotaTicket } from '../lib/quota-reservations';
 
+// One public policy identifier for consent, JSON metadata and recovery headers.
+export const PREVIEW_RETENTION_POLICY = 'private-30m-v1';
 const index = 'drapixai:{private-previews}:expiry';
 const failures = 'drapixai:{private-previews}:failures';
 const idFor = (ticket: Pick<QuotaTicket, 'id' | 'userId' | 'apiKeyId'>) =>

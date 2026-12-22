@@ -13,7 +13,7 @@ import { limitShopperBuffers, parseShopperUpload } from '../lib/shopper-upload';
 import { dispatchTryOnWithUsage } from '../lib/tryon-dispatch';
 import { aiRequestSignal } from '../lib/ai-request-signal';
 import { bindTryOn, lookupTryOn, recoveryStatus } from '../lib/tryon-recovery';
-import { previewService } from '../services/preview-recovery';
+import { PREVIEW_RETENTION_POLICY, previewService } from '../services/preview-recovery';
 import { requireTryOnIntake } from '../lib/tryon-intake';
 import { getExpectedCacheVersion, stockFashnReceipt, stockPreparationKey, stockSkuApproved } from '../lib/stock-fashn-receipt';
 import { PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
@@ -588,7 +588,7 @@ router.post('/queue', authMiddleware, requireTryOnIntake, async (req: any, res) 
 
 const previewSession = (req: any) => {
   const session = req.headers['x-drapixai-preview-session'];
-  return req.headers['x-drapixai-preview-consent'] === 'private-30m-v1'
+  return req.headers['x-drapixai-preview-consent'] === PREVIEW_RETENTION_POLICY
     && typeof session === 'string' && /^[a-f0-9]{64}$/.test(session) ? session : undefined;
 };
 
@@ -844,7 +844,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, p
         privacyPolicyVersion,
         eligibility: 'adult_declaration',
         productId: requestedProductId || null,
-        mediaRetention: vault ? 'private-30m-v1' : SHOPPER_MEDIA_RETENTION,
+        mediaRetention: vault ? PREVIEW_RETENTION_POLICY : SHOPPER_MEDIA_RETENTION,
         modelTrainingUse: SHOPPER_TRAINING_USE,
       },
     });
@@ -1019,7 +1019,7 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, p
       const retain = vault && session && resultStatus === 'generated';
       if (retain) {
         await vault.save(usageTicket, session, buffer, nonce, disconnectedAt);
-        res.setHeader('x-drapixai-media-retention', 'private-30m-v1');
+        res.setHeader('x-drapixai-media-retention', PREVIEW_RETENTION_POLICY);
       }
       const tryOnResult = await commitTryOnResultUsage(prisma, usageTicket, {
           userId: user.id,

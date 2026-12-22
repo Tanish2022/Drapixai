@@ -1517,9 +1517,9 @@ assertIncludes(aiRequirements, 'python-multipart==0.0.32', 'Public AI uploads mu
 assertIncludes(aiRequirements, 'requests==2.34.2', 'AI outbound HTTP must use the patched Requests release');
 assertIncludes(aiRequirements, 'pillow==13.0.0', 'Public image decoding must use the patched Pillow release');
 assertIncludes(aiRequirements, 'matplotlib==3.10.8', 'AI runtime must not install the yanked Matplotlib 3.9.1 release');
-assertIncludes(aiRequirements, 'transformers==5.10.0', 'Pin the reviewed transformers runtime');
-assertIncludes(aiRequirements, 'diffusers==0.38.0', 'Pin the reviewed diffusers runtime');
-assertIncludes(aiRequirements, 'huggingface_hub==1.23.0', 'Pin the reviewed huggingface_hub runtime');
+assertIncludes(aiRequirements, 'transformers==5.25.0', 'Pin the reviewed transformers runtime');
+assertIncludes(aiRequirements, 'diffusers==0.43.0', 'Pin the reviewed diffusers runtime');
+assertIncludes(aiRequirements, 'huggingface_hub==2.8.0', 'Pin the reviewed huggingface_hub runtime');
 assertIncludes(aiRequirements, 'safetensors==0.8.0', 'Pin the reviewed safetensors runtime');
 assertIncludes(aiRequirements, 'rembg==2.0.93', 'Image preprocessing must pin the library-only rembg version');
 assertIncludes(aiRequirements, 'fastapi==0.139.0', 'RTX production ingress must resolve a patched Starlette runtime');

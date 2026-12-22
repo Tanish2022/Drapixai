@@ -97,10 +97,10 @@ for module in (PIL, msgpack, urllib3):
         raise SystemExit(f'Runtime dependency escaped the patched venv: {module_path}')
 
 for distribution, expected in {
-    'transformers': '5.10.0',
-    'diffusers': '0.38.0',
+    'transformers': '5.25.0',
+    'diffusers': '0.43.0',
     'rembg': '2.0.93',
-    'huggingface_hub': '1.23.0',
+    'huggingface_hub': '2.8.0',
     'safetensors': '0.8.0',
     'msgpack': '1.2.4',
     'pillow': '13.0.0',

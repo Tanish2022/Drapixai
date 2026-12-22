@@ -27,6 +27,9 @@ export const verifyOperationalSafety = async (prisma: PrismaClient) => {
     } });
     const delivery = await prisma.webhookDelivery.create({ data: {
       endpointId: endpoint.id, eventType: 'tryon.completed', eventId: randomUUID(), payload: { synthetic: true },
+      // The worker compares against the application clock. A database DEFAULT now()
+      // can round up to the next millisecond or run ahead on a separate host.
+      nextAttemptAt: now,
     } });
     let entered!: () => void;
     let release!: () => void;

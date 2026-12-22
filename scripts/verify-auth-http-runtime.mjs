@@ -87,6 +87,7 @@ try {
   const body=JSON.parse(lines.at(-1)); assert.equal(body.passed,true);
   // Require each named HTTP control, including Google subject binding. A duplicate cannot replace a missing check.
   assert.deepEqual(body.checks, [
+    "Independent signup needs no store URL and does not allocate founder inventory",
     "HTTP signup rejects absent, declined and stale terms before OTP consumption and records affirmative acceptance with account creation",
     "HTTP full-input signup/login distinguishes long suffixes and preserves private response headers",
     "HTTP proxy authorization, tenant profile ownership and explicit-field updates prevent privilege mass assignment",
