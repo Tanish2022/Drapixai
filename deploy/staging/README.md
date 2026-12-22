@@ -22,6 +22,41 @@ A first successful check produces `audit.checkpoint` in `rows:sha256` format. Co
 
 With the pinned local PostgreSQL image available, the API dependencies installed and `DRAPIXAI_S3_KMS_KEY_ID` set to the approved Mumbai ARN, run `node scripts/rehearse-rc1-upgrade.mjs` from the repository root. It renders Compose without starting services and runs Prisma against a new loopback-only PostgreSQL container. It checks 28 migrations (the 27 from `93f05573` plus the store-domain migration), a seeded dump, the three RC1 migrations, staging grants and a restore into a separate database. The fixture uses the names required by the staging SQL. No staging connection or off-site evidence is produced.
 
+### Oracle split-host rehearsal
+
+Use only after approval. Keep the [existing continuity procedure](#isolated-oracle-continuity-check), fresh encrypted backup and independent restore, one scheduler and a checked rollback path. Confirm the direct isolated owner connection against the approved TLS endpoint and branch separately. Never override a provider branch setting. Review the 31 migration checksums before provisioning runtime access.
+
+**Grants.** Use [neon-isolated-runtime-grants.sql](neon-isolated-runtime-grants.sql) only after all 31 migrations. The script requires a direct `neondb_owner` session on `drapixai_oci_93f05573`, the expected branch, an existing restricted `drapixai_oci_93f05573_api` role and the exact completed RC1 ledger. It rejects a wrong target before ACL changes. It neither creates credentials nor updates another database. In a separately authorized owner session with the protected connection supplied outside the command line, run from the repository root:
+
+```bash
+psql -X -v ON_ERROR_STOP=1 -f deploy/staging/neon-isolated-runtime-grants.sql
+```
+
+Keep the original provisioning scripts and the original role verifier away from this target. Use the local drill above to test both policies on disposable fixtures. It also checks the private host overlays, including rejection when the KMS identifier or web client ID is missing. Add `--compose-only` to skip the database drill. Local checks cannot establish cloud access or prove the two host certificates.
+
+**Profiles.** From `deploy/staging`, prepare the nonsecret image and integration inputs as in the [integration procedure](#optional-oracle-cpu-integration-rehearsal). Both hosts need the interpolation inputs for all three base layers, including the image pins, staging bucket, Mumbai KMS ARN and disabled intake. Keep service credentials on their intended hosts only. Use reviewed ARM64 API and Redis images and an AMD64 web image from the same release, with HTTPS public origins built into Next.js. Keep every live switch and all unapproved qualities closed.
+
+- Backend `10.83.0.4` uses `../env/api.staging.env`, the isolated mounted API profile, private Redis credential, required internal TLS files and rotating read-only AWS session directory. Check the KMS ARN against the approved Mumbai identifier. The API's isolated startup guard validates the region and ARN format. Redis is internal. Only the API publishes a host port at `127.0.0.1:18000`.
+- Frontend `10.83.0.37` uses `../env/web.staging.env`. Set `DRAPIXAI_STAGING_GOOGLE_CLIENT_ID` in this host's private integration inputs to the approved `drapixai-staging` web client ID. Keep its secret, NextAuth secret and paired auth-sync and dashboard tokens in the protected web profile. Confirm the client ID and callback `https://staging.drapixai.com/api/auth/callback/google` in the approved project. Use an existing linked tester. Confirm restricted outbound HTTPS for Google before sign-in. Web publishes only `127.0.0.1:13000`.
+- The frontend maps `staging-api.drapixai.com` to `10.83.0.4` inside its container. Supply one current public issuer certificate in `private/oracle-backend-ca.pem`. Keep its private key off this VM. Node checks the DNS name and trust chain. The read-only preload fails on invalid CA data or incomplete login configuration. No public DNS change is needed for this internal hop.
+- The [host Nginx include](oracle-backend-https.conf) belongs in the backend's HTTP context. Coordinate with the existing private listener before installation. Never add a competing default listener. Provide a certificate with DNS SAN `staging-api.drapixai.com` and its matching key under `/etc/drapixai/private-https/`. Validate `nginx -t` on that host before any authorized reload. Keep the NSG and proxy restricted to the frontend source address. This private listener does not authorize a public load balancer.
+
+Validate each host independently with the matching final layer. These commands only check configuration.
+
+```bash
+# Backend
+docker compose --env-file .images.env --env-file private/integration.env \
+  -f docker-compose.edge.yml -f docker-compose.neon-cpu.yml \
+  -f docker-compose.neon-integration.yml -f docker-compose.oracle-backend.yml config --quiet
+
+# Frontend
+docker compose --env-file .images.env --env-file private/integration.env \
+  -f docker-compose.edge.yml -f docker-compose.neon-cpu.yml \
+  -f docker-compose.neon-integration.yml -f docker-compose.oracle-frontend.yml config --quiet
+```
+
+Use `config --services` to confirm exactly `redis` and `api` on the backend and only `web` on the frontend. Never print full rendered configuration. For an approved rollout, ensure the existing deployment is handed off before starting either named Compose project. Verify Redis and API readiness first, then the private HTTPS hop from Web using the configured CA and hostname. Require a failed connection with the wrong issuer. Check `/api/health`, Google sign-in, 2FA and the dashboard ID. A failed check stops the rollout. No automatic fallback to HTTP or the original database is permitted.
+
 ### Private network and placement
 
 Follow the [private staging decision](../../docs/architecture.md#private-staging-decision). Run the web app, merchant API and API Redis in Oracle. Do not use the workstation API or a Windows relay for this cutover. Inference, cache and merchant garment photo storage are separate from this account test.

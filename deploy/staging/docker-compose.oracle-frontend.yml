@@ -1,0 +1,43 @@
+# Last layer on 10.83.0.37 only. The public API hostname resolves privately
+# inside web so Node verifies the same DNS SAN and sends the correct SNI.
+name: drapixai-oracle-frontend
+services:
+  api: !reset null
+  redis: !reset null
+  web:
+    platform: linux/amd64
+    depends_on: !reset {}
+    ports: !override
+      - "127.0.0.1:13000:3000"
+    extra_hosts:
+      staging-api.drapixai.com: "10.83.0.4"
+    environment:
+      DRAPIXAI_PRIVATE_AUTH_CLIENTS: "1"
+      DRAPIXAI_PUBLIC_INDEXING: "0"
+      DRAPIXAI_PUBLIC_ENROLLMENT_ENABLED: "0"
+      DRAPIXAI_PUBLIC_REGISTRATION_ENABLED: "0"
+      DRAPIXAI_TRYON_INTAKE_ENABLED: "0"
+      DRAPIXAI_API_URL: https://staging-api.drapixai.com
+      NEXT_PUBLIC_API_BASE_URL: https://staging-api.drapixai.com
+      NEXT_PUBLIC_WEB_BASE_URL: https://staging.drapixai.com
+      NEXTAUTH_URL: https://staging.drapixai.com
+      DRAPIXAI_GOOGLE_AUTH_ENABLED: "1"
+      GOOGLE_CLIENT_ID: ${DRAPIXAI_STAGING_GOOGLE_CLIENT_ID:?set the drapixai-staging Google web client ID}
+      NODE_TLS_REJECT_UNAUTHORIZED: "1"
+      NODE_EXTRA_CA_CERTS: /run/drapixai-tls/backend-ca.pem
+      NODE_OPTIONS: --require=/run/drapixai-tls/web-preflight.cjs
+    volumes:
+      - type: bind
+        source: ./private/oracle-backend-ca.pem
+        target: /run/drapixai-tls/backend-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./oracle-web-preflight.cjs
+        target: /run/drapixai-tls/web-preflight.cjs
+        read_only: true
+        bind:
+          create_host_path: false
+networks:
+  data: !reset null

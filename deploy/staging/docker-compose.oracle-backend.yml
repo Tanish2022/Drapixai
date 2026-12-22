@@ -1,0 +1,31 @@
+# Last layer on 10.83.0.4 only. Host nginx owns private TCP 443.
+name: drapixai-oracle-backend
+services:
+  web: !reset null
+  redis:
+    platform: linux/arm64
+  api:
+    platform: linux/arm64
+    ports: !override
+      - "127.0.0.1:18000:8000"
+    environment:
+      DRAPIXAI_API_ENVIRONMENT: sandbox
+      DRAPIXAI_NEON_INTEGRATION: "1"
+      DRAPIXAI_REQUIRE_NEON_STAGING: "0"
+      DRAPIXAI_PRIVATE_AUTH_CLIENTS: "1"
+      DRAPIXAI_PUBLIC_API_BASE_URL: https://staging-api.drapixai.com
+      DRAPIXAI_WEB_BASE_URL: https://staging.drapixai.com
+      DRAPIXAI_CORS_ORIGINS: https://staging.drapixai.com
+      DRAPIXAI_PUBLIC_ENROLLMENT_ENABLED: "0"
+      DRAPIXAI_PUBLIC_REGISTRATION_ENABLED: "0"
+      DRAPIXAI_TRYON_INTAKE_ENABLED: "0"
+      DRAPIXAI_METERED_API_ENABLED: "0"
+      DRAPIXAI_RAZORPAY_BILLING_ENABLED: "0"
+      DRAPIXAI_STRIPE_BILLING_ENABLED: "0"
+      DRAPIXAI_STRIPE_LIVE_MODE: "0"
+      DRAPIXAI_SHOPIFY_ENABLED: "0"
+      DRAPIXAI_ALLOW_LOCAL_STORAGE_FALLBACK: "0"
+      AWS_REGION: ap-south-1
+      DRAPIXAI_S3_SERVER_SIDE_ENCRYPTION: aws:kms
+      DRAPIXAI_S3_KMS_KEY_ID: ${DRAPIXAI_S3_KMS_KEY_ID:?set the approved staging KMS key ARN}
+      NODE_TLS_REJECT_UNAUTHORIZED: "1"

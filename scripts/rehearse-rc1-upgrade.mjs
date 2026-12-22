@@ -66,6 +66,73 @@ function triggers(database) {
       END $$; ROLLBACK;`, database);
   }
 }
+function settle(database, runtime) {
+  check(sql(`BEGIN;
+    INSERT INTO "BillingWebhookEvent" (id,type,livemode,status,"providerCreatedAt","updatedAt","payloadDigest")
+      VALUES ('receipt','order.paid',false,'processed',now(),now(),repeat('b',64));
+    INSERT INTO "TopUpOrder" (id,"userId","subscriptionId","requestHash",credits,"amountMinor",currency,status)
+      VALUES ('order',1,'fixture','request',80,80000,'INR','created');
+    UPDATE "TopUpOrder" SET status='paid',"settledBy"='receipt',"providerOrderId"='local',"paymentRef"='second' WHERE id='order';
+    SELECT count(*) FROM "SubscriptionCreditPack" WHERE "paymentRef"='second' AND credits=80 AND sequence=2;
+    ROLLBACK;`, database, runtime) === '1', 'settlement failed');
+}
+
+// The fixture has no Neon endpoint. Simulate only the provider's branch
+// setting inside this newly-created local PostgreSQL container.
+function isolatedGrants() {
+  const target = 'drapixai_oci_93f05573';
+  const runtime = target + '_api';
+  const grant = read('neon-isolated-runtime-grants.sql');
+  const branch = "SET neon.branch_id = 'br-wispy-night-a10st2um';";
+  const apply = (database, setup, denial, user = 'neondb_owner') =>
+    run('docker', ['exec','-i',cid,'psql','-XqAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose',
+      '-U',user,'-d',database], {}, setup + '\n' + grant, denial);
+
+  apply(db, branch, 'Isolated database required');
+  sql(`CREATE DATABASE ${target} OWNER neondb_owner TEMPLATE ${db};`, 'postgres', 'postgres');
+  apply(target, branch, 'Isolated runtime role required');
+  sql(`CREATE ROLE ${runtime} NOLOGIN NOINHERIT CREATEDB;`, 'postgres', 'postgres');
+  ledger(31,target);
+  apply(target, branch, 'Direct isolated migration owner required', 'postgres');
+  apply(target, '', 'Isolated branch required');
+  apply(target, "SET neon.branch_id = 'wrong';", 'Isolated branch required');
+  apply(target, branch, 'Unexpected runtime administration', 'neondb_owner');
+  sql(`ALTER ROLE ${runtime} NOCREATEDB;`, 'postgres', 'postgres');
+  // Exercise a wrong checksum without changing any source file or real ledger.
+  const first = folders[0];
+  sql(`UPDATE _prisma_migrations SET checksum='invalid' WHERE migration_name='${first}';`, target);
+  apply(target, branch, 'Expected the 31 verified RC1 migrations');
+  const checksum = hash(fs.readFileSync(path.join(source,'migrations',first,'migration.sql')));
+  sql(`UPDATE _prisma_migrations SET checksum='${checksum}' WHERE migration_name='${first}';`, target);
+  ledger(31,target);
+  check(sql(`SELECT has_table_privilege('${runtime}', 'public."User"', 'SELECT')`,target) === 'f',
+    'rejected grant left permissions behind');
+  apply(target, branch);
+  apply(target, branch);
+  console.log('PASS isolated 31/31 ledger and repeat grants, original DB, wrong operator, missing/wrong branch, missing or privileged role and bad checksum refused');
+
+  // Run the complete existing DML/DDL denial suite with local fixture names.
+  const probe = read('verify-database-role.sql')
+    .replace("current_database() <> 'drapixai_staging'", "current_database() <> '" + target + "'")
+    .replace("current_user <> 'drapixai_staging'", "current_user <> 'neondb_owner'")
+    .replaceAll('drapixai_staging_api', runtime);
+  check(sql(probe,target).includes('PASS:'), 'isolated role denial tests');
+  triggers(target);
+  check(sql(`SELECT current_user = '${runtime}' AND
+    has_column_privilege('"UsageReservation"', 'recoveryKey', 'UPDATE') AND
+    has_column_privilege('"SubscriptionChange"', 'status', 'UPDATE') AND
+    NOT has_column_privilege('"SubscriptionChange"', 'userId', 'UPDATE') AND
+    has_column_privilege('"FounderAward"', 'forfeitedAt', 'UPDATE') AND
+    NOT has_column_privilege('"FounderAward"', 'slot', 'UPDATE') AND
+    NOT has_any_column_privilege('"FounderInvitation"', 'INSERT') AND
+    NOT has_table_privilege('"FounderInvitation"', 'DELETE') AND
+    NOT has_column_privilege('"TopUpOrder"', 'credits', 'UPDATE') AND
+    NOT has_function_privilege('public.settle_test_pack()', 'EXECUTE')`,target,runtime) === 't',
+    'unexpected recovery, top-up or founder privileges');
+  settle(target, runtime);
+  console.log('PASS isolated role DML, denial suite, receipt settlement, founder column limits and append-only audit triggers');
+}
+
 function compose() {
   const key = process.env.DRAPIXAI_S3_KMS_KEY_ID;
   check(/^arn:aws:kms:ap-south-1:\d{12}:key\/[0-9a-f-]{36}$/.test(key), 'Mumbai KMS ARN required');
@@ -92,15 +159,72 @@ function compose() {
     ['ALLOW_LOCAL_STORAGE_FALLBACK','PUBLIC_ENROLLMENT_ENABLED','PUBLIC_REGISTRATION_ENABLED','TRYON_INTAKE_ENABLED',
       'STRIPE_BILLING_ENABLED','RAZORPAY_BILLING_ENABLED'].every(k => config['DRAPIXAI_' + k] === '0'), 'overlay mismatch');
   console.log('PASS Compose sandbox, exact KMS ARN and missing-key rejection');
+
+  const inputs = { ...vars, DRAPIXAI_S3_KMS_KEY_ID: key,
+    DRAPIXAI_STAGING_GOOGLE_CLIENT_ID: '000000000000-local.apps.googleusercontent.com',
+    INTEGRATION_STRIPE: '1', INTEGRATION_RAZORPAY: '1', INTEGRATION_SHOPIFY: '1' };
+  function render(host) {
+    const file = 'docker-compose.oracle-' + host + '.yml';
+    fs.writeFileSync(path.join(dir,file), read(file));
+    const layers = [...args.slice(0,-3), '-f', path.join(dir,file), 'config'];
+    // No host may depend on its peer's private env file.
+    const peer = path.join(temp,'env', (host === 'backend' ? 'web' : 'api') + '.staging.env');
+    fs.unlinkSync(peer);
+    run('docker', [...layers,'--quiet'], inputs);
+    const missing = { ...inputs };
+    delete missing[host === 'backend' ? 'DRAPIXAI_S3_KMS_KEY_ID' : 'DRAPIXAI_STAGING_GOOGLE_CLIENT_ID'];
+    run('docker', [...layers,'--quiet'], missing, undefined,
+      host === 'backend' ? 'set the approved staging KMS key ARN' : 'set the drapixai-staging Google web client ID');
+    const profile = JSON.parse(run('docker', [...layers,'--format','json'], inputs)).services;
+    check(Object.keys(profile).sort().join(',') === (host === 'backend' ? 'api,redis' : 'web'), 'unexpected services');
+    const app = profile.api || profile.web;
+    const port = app.ports[0];
+    check(app.read_only && app.cap_drop.includes('ALL') && app.ports.length === 1 &&
+      port.host_ip === '127.0.0.1' && port.published === (profile.api ? '18000' : '13000') &&
+      port.target === (profile.api ? 8000 : 3000), 'unexpected host binding');
+    check(['PUBLIC_ENROLLMENT_ENABLED','PUBLIC_REGISTRATION_ENABLED','TRYON_INTAKE_ENABLED']
+      .every(k => app.environment['DRAPIXAI_' + k] === '0'), 'unexpected open switch');
+    fs.writeFileSync(peer, '');
+    return profile;
+  }
+  const { api, redis } = render('backend');
+  const a = api.environment;
+  check(api.platform === 'linux/arm64' && redis.platform === api.platform && !redis.ports?.length &&
+    Object.keys(api.depends_on).join() === 'redis' && api.depends_on.redis.condition === 'service_healthy' &&
+    a.DRAPIXAI_API_ENVIRONMENT === 'sandbox' && a.DRAPIXAI_NEON_INTEGRATION === '1' &&
+    a.DRAPIXAI_REQUIRE_NEON_STAGING === '0' && a.DRAPIXAI_PRIVATE_AUTH_CLIENTS === '1' &&
+    a.AWS_REGION === 'ap-south-1' && a.DRAPIXAI_S3_SERVER_SIDE_ENCRYPTION === 'aws:kms' &&
+    a.DRAPIXAI_S3_KMS_KEY_ID === key && a.DRAPIXAI_ALLOW_LOCAL_STORAGE_FALLBACK === '0' &&
+    api.volumes.some(m => m.target === '/run/drapixai-aws' && m.read_only) &&
+    api.volumes.some(m => m.target === '/run/secrets/drapixai-api' && m.read_only &&
+      m.source.endsWith('isolated-integration-api.json')) &&
+    ['STRIPE_BILLING_ENABLED','STRIPE_LIVE_MODE','RAZORPAY_BILLING_ENABLED','SHOPIFY_ENABLED','METERED_API_ENABLED']
+      .every(k => a['DRAPIXAI_' + k] === '0'), 'split backend settings');
+  console.log('PASS backend config --quiet, ARM64, loopback, private Redis, closed integration switches and missing KMS denial');
+  const { web } = render('frontend');
+  const w = web.environment;
+  check(web.platform === 'linux/amd64' && !Object.keys(web.depends_on || {}).length &&
+    web.extra_hosts.includes('staging-api.drapixai.com=10.83.0.4') &&
+    w.DRAPIXAI_API_URL === 'https://staging-api.drapixai.com' && w.DRAPIXAI_API_URL === a.DRAPIXAI_PUBLIC_API_BASE_URL &&
+    w.NEXT_PUBLIC_API_BASE_URL === w.DRAPIXAI_API_URL && w.NEXTAUTH_URL === 'https://staging.drapixai.com' &&
+    w.NEXTAUTH_URL === a.DRAPIXAI_CORS_ORIGINS && w.NEXT_PUBLIC_WEB_BASE_URL === w.NEXTAUTH_URL &&
+    w.DRAPIXAI_GOOGLE_AUTH_ENABLED === '1' && w.GOOGLE_CLIENT_ID === inputs.DRAPIXAI_STAGING_GOOGLE_CLIENT_ID &&
+    w.DRAPIXAI_PRIVATE_AUTH_CLIENTS === '1' && w.NODE_TLS_REJECT_UNAUTHORIZED === '1' &&
+    w.NODE_EXTRA_CA_CERTS === '/run/drapixai-tls/backend-ca.pem' &&
+    web.volumes.some(m => m.read_only && m.target === w.NODE_EXTRA_CA_CERTS && m.bind.create_host_path !== true) &&
+    web.volumes.some(m => m.read_only && w.NODE_OPTIONS === '--require=' + m.target) &&
+    web.volumes.length === 2, 'split frontend settings');
+  console.log('PASS frontend config --quiet, AMD64, private HTTPS, read-only trust mount and missing Google client denial');
 }
 
-try {
+async function rehearse() {
   step = 'local preflight';
   check(/^(npipe:\/\/|unix:\/\/\/)/.test(docker('context', 'inspect', '--format', '{{.Endpoints.docker.Host}}')), 'local Docker required');
   check(folders.length === 31 && folders.slice(27).join(',') === [
     '20261221000000_merchant_store_domain','20261222000000_tryon_recovery',
     '20261223000000_subscription_quality_orders','20261224000000_founder_developer_terms'].join(','), 'unexpected RC1 migration set');
   compose();
+  if (process.argv[2] === '--compose-only') return;
   step = 'provision local PostgreSQL';
   const password = randomBytes(32).toString('hex');
   const id = run('docker', ['run','--pull=never','--rm','-d','--label','drapixai.purpose=rc1-local-upgrade',
@@ -157,19 +281,14 @@ try {
     AND d.currency='INR' AND d."unitMinor"=800 AND w.currency=d.currency AND w."amountMinor"=100000 AND p.sequence=1 AND p.credits=80`) === '1', 'backfill mismatch');
   triggers(db);
   console.log('PASS 31 checksums, backfills and audit triggers');
+  step = 'isolated grants';
+  isolatedGrants();
   step = 'runtime role';
   sql(read('neon-runtime-grants.sql'));
   sql('GRANT CREATE, USAGE ON SCHEMA public TO drapixai_staging;');
   check(sql(read('verify-database-role.sql'), db, 'drapixai_staging').includes('PASS:'), 'role checks incomplete');
   step = 'test receipt';
-  check(sql(`BEGIN;
-    INSERT INTO "BillingWebhookEvent" (id,type,livemode,status,"providerCreatedAt","updatedAt","payloadDigest")
-      VALUES ('receipt','order.paid',false,'processed',now(),now(),repeat('b',64));
-    INSERT INTO "TopUpOrder" (id,"userId","subscriptionId","requestHash",credits,"amountMinor",currency,status)
-      VALUES ('order',1,'fixture','request',80,80000,'INR','created');
-    UPDATE "TopUpOrder" SET status='paid',"settledBy"='receipt',"providerOrderId"='local',"paymentRef"='second' WHERE id='order';
-    SELECT count(*) FROM "SubscriptionCreditPack" WHERE "paymentRef"='second' AND credits=80 AND sequence=2;
-    ROLLBACK;`, db, 'drapixai_staging_api') === '1', 'settlement failed');
+  settle(db, 'drapixai_staging_api');
   console.log('PASS runtime grants, forbidden operations and test receipt settlement');
   step = 'rollback restore';
   exec('pg_restore','--exit-on-error','-U','postgres','-d','rollback_test','/tmp/before.dump');
@@ -178,6 +297,10 @@ try {
   check(after.digest === before.digest && after.tables === before.tables && after.sequences === before.sequences, 'restore mismatch');
   triggers('rollback_test');
   console.log(`PASS rollback to 28, ${after.tables} tables and ${after.sequences} sequences identical, audit triggers intact`);
+}
+
+try {
+  await rehearse();
 } catch (error) {
   console.error('FAIL', step, /^[a-zA-Z0-9 ,/.:-]+$/.test(error.message) ? error.message : 'local check failed');
   process.exitCode = 1;
