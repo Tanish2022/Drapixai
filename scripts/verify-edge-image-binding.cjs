@@ -77,12 +77,13 @@ if (require.main !== module) {
     const nativeReport = path.resolve(output, evidence);
     assert.ok(nativeReport.startsWith(path.join(root, 'runtime/launch-evidence')+path.sep));
     const native = JSON.parse(fs.readFileSync(nativeReport, 'utf8'));
-    assert.equal(native.passed, true); assert.equal(native.checks.length, 5);
+    assert.equal(native.passed, true); assert.equal(native.checks.length, 7);
     assert.equal(native.authHttpFixture.imageId,report.images.api.imageId);
-    assert.equal(native.authHttpFixture.checks.length,6);
+    assert.equal(native.authHttpFixture.checks.length,12);
     assert.equal(crypto.createHash('sha256').update(native.authHttpFixture.reportJson).digest('hex'),native.authHttpFixture.sha256);
     const nested=JSON.parse(native.authHttpFixture.reportJson);
     assert.equal(nested.passed,true);
+    assert.deepEqual(native.authHttpFixture.checks,nested.checks);
     assert.equal(nested.images.api.id,report.images.api.imageId);
     for (const role of ['api', 'web']) assert.equal(native.images[role].imageId, report.images[role].imageId);
     report.nativeReport = nativeReport;
