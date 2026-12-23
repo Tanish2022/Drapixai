@@ -178,6 +178,11 @@ function compose() {
     const profile = JSON.parse(run('docker', [...layers,'--format','json'], inputs)).services;
     check(Object.keys(profile).sort().join(',') === (host === 'backend' ? 'api,redis' : 'web'), 'unexpected services');
     const app = profile.api || profile.web;
+    const health = app.healthcheck?.test;
+    const probe = profile.api ? '8000/health' : '3000/api/health';
+    check(health?.[0] === 'CMD' && health[1] === '/nodejs/bin/node' &&
+      health[3].includes("fetch('http://127.0.0.1:" + probe + "'") &&
+      health[3].includes("redirect:'error'") && !app.healthcheck.disable, 'unexpected loopback health check');
     const port = app.ports[0];
     check(app.read_only && app.cap_drop.includes('ALL') && app.ports.length === 1 &&
       port.host_ip === '127.0.0.1' && port.published === (profile.api ? '18000' : '13000') &&
@@ -191,7 +196,7 @@ function compose() {
   const a = api.environment;
   check(api.platform === 'linux/arm64' && redis.platform === api.platform && !redis.ports?.length &&
     Object.keys(api.depends_on).join() === 'redis' && api.depends_on.redis.condition === 'service_healthy' &&
-    a.DRAPIXAI_API_ENVIRONMENT === 'sandbox' && a.DRAPIXAI_NEON_INTEGRATION === '1' &&
+    a.DRAPIXAI_API_ENVIRONMENT === 'sandbox' && a.DRAPIXAI_NEON_INTEGRATION === '1' && a.DRAPIXAI_TRUST_PROXY === '1' &&
     a.DRAPIXAI_REQUIRE_NEON_STAGING === '0' && a.DRAPIXAI_PRIVATE_AUTH_CLIENTS === '1' &&
     a.AWS_REGION === 'ap-south-1' && a.DRAPIXAI_S3_SERVER_SIDE_ENCRYPTION === 'aws:kms' &&
     a.DRAPIXAI_S3_KMS_KEY_ID === key && a.DRAPIXAI_ALLOW_LOCAL_STORAGE_FALLBACK === '0' &&
@@ -205,6 +210,7 @@ function compose() {
   const w = web.environment;
   check(web.platform === 'linux/amd64' && !Object.keys(web.depends_on || {}).length &&
     web.extra_hosts.includes('staging-api.drapixai.com=10.83.0.4') &&
+    web.extra_hosts.includes('drapixai-api.staging.internal=10.83.0.4') &&
     w.DRAPIXAI_API_URL === 'https://staging-api.drapixai.com' && w.DRAPIXAI_API_URL === a.DRAPIXAI_PUBLIC_API_BASE_URL &&
     w.NEXT_PUBLIC_API_BASE_URL === w.DRAPIXAI_API_URL && w.NEXTAUTH_URL === 'https://staging.drapixai.com' &&
     w.NEXTAUTH_URL === a.DRAPIXAI_CORS_ORIGINS && w.NEXT_PUBLIC_WEB_BASE_URL === w.NEXTAUTH_URL &&

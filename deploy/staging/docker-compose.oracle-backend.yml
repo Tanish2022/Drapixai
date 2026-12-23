@@ -8,7 +8,15 @@ services:
     platform: linux/arm64
     ports: !override
       - "127.0.0.1:18000:8000"
+    healthcheck:
+      test: ["CMD", "/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:8000/health',{redirect:'error',signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     environment:
+      # The loopback host proxy replaces the entire forwarded client chain.
+      DRAPIXAI_TRUST_PROXY: "1"
       DRAPIXAI_API_ENVIRONMENT: sandbox
       DRAPIXAI_NEON_INTEGRATION: "1"
       DRAPIXAI_REQUIRE_NEON_STAGING: "0"
