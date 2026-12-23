@@ -17,21 +17,32 @@ The legacy writer on `antpc` was `drapixai-oracle-merchant-api-1`, image `drapix
 | Windows DPAPI archive | `retirement-2762f32988a34a2d.dump.dpapi` |
 | Local encrypted archive SHA-256 | `5185880fe50546aeb721b41fe760b027ec7f7bcc9bde36040a584fd1d852e000` |
 | Local isolated PostgreSQL restore | Passed across 40 tables and 18 sequences |
-| Mumbai archive destination | `drapixai-audit-archive-323965931786-ap-south-1` |
+| Mumbai archive destination | `s3://drapixai-audit-archive-323965931786-ap-south-1/` |
 | Bucket configuration at provisioning | Object Lock Governance, 365 days, Block Public Access 4/4, versioning on |
 | SSE-KMS identifier | `arn:aws:kms:ap-south-1:323965931786:key/039d5643-a1ae-4aa9-8345-a168bf27f00b` |
 | Promoted staging lineage | `drapixai_oci_93f05573` via Bastion, 242/242 signatures verified, 8/8 MFA relationships matched |
 
-Provisioning alone gives no proof of object retention or recoverability. The isolated lineage has its own history. Recheck every signature and factor with the candidate runtime before cutover. These observations cannot clear the original incident.
+## Verified off-site recovery
+
+The operator supplied the following version-specific upload and independent restore results. The S3 dump uses SSE-KMS with the exact key above. Versioning is enabled and Object Lock Governance retention is 365 days, through **2027-12-23 03:11:50 IST**.
+
+| S3 object | Version ID | Verification |
+| --- | --- | --- |
+| `retirement-2762f32988a34a2d.dump` | `0QoLMSAxgN1yr4gqnAvvh0Nd4A42rdcw` | 211,470 bytes. Raw SHA-256 `3174f63dcab3efe7d511f275cb922433f71f6acb9b2a2bf009aea77195f3cb2d` |
+| `retirement-2762f32988a34a2d.dump.dpapi.json` | `6KYPuIz.6GrCZ3NfU8loPNPCgyBrEizg` | Companion manifest |
+
+AWS KMS recovery required no Windows DPAPI access. The retrieved dump matched the raw dump bit for bit by SHA-256. The separate local checksum above covers the DPAPI-encrypted file. The network-isolated PostgreSQL restore recovered 40 tables, 18 sequences and 887 audit rows. The latest audit ID was 926 and the fingerprint of row 463 was identical. The operator removed the temporary files and container after the drill.
+
+The fingerprint confirms preservation. The missing historical signing key still prevents authentication of row 463. Recheck the isolated lineage independently with the candidate runtime before cutover.
 
 ## Required closure record
 
-| Requirement | Status | Evidence required |
+| Requirement | Status | Evidence or remaining action |
 | --- | --- | --- |
-| Off-site S3 upload SHA-256 | **PENDING** | Record the object version, timestamp, checksum matching the local encrypted archive, KMS identifier, retention mode and retain-until date. Review who can bypass Governance retention. |
-| Off-site S3 restore drill | **PENDING** | Retrieve that exact version, verify its digest, demonstrate authorized DPAPI recovery and restore into an isolated database. Reconcile all tables, sequences, row 463 and the terminal audit record. Record the result and independent reviewer. |
-| Neon branch revocation timestamp | **PENDING** | Record the authorized scope, UTC time, executor and denied-access check. Both databases currently share a branch. Protect the isolated service and any shared roles before revoking legacy access. Defer branch-wide revocation until the isolated service is independent. |
+| Off-site S3 upload SHA-256 | **VERIFIED** | See the pinned dump and manifest versions and raw digest above. |
+| Off-site S3 restore drill | **PASSED** | Independent KMS recovery and isolated restore matched the inventory and row 463 fingerprint. |
+| Legacy access revocation | **PENDING** | Record the authorized scope, Neon revocation timestamp in UTC, executor and denied-access check. Both databases currently share a branch. Protect the isolated service and any shared roles before revoking legacy access. Defer branch-wide revocation until the isolated service is independent. |
 | Founder sign-off | **PENDING** | Name, date, decision and reference to reviewed evidence |
 | Technical Lead sign-off | **PENDING** | Name, date, independent verification and approved access change |
 
-Keep `audit-chain-staging` blocking. Require the verified off-site recovery, both sign-offs and a separately reviewed gate decision before accepting a successor lineage. No historical release approval transfers. Preserve existing records even after revocation.
+Keep `audit-chain-staging` blocking. Review Governance bypass permissions, obtain both sign-offs and require a separately reviewed gate decision before accepting a successor lineage. No historical release approval transfers. Preserve existing records even after revocation.

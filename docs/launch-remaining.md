@@ -58,7 +58,7 @@ The Arm archive matched its recorded SHA-256. The Neon fixture passed its read-o
 
 The original startup floor is 755 entries and two factors. Release evidence requires at least 796 and two factors, with every signature valid. The isolated minimum is now 242 entries and eight factors. Preserve a trusted checkpoint outside the database and compare the full signed prefix on the next check. See the [candidate procedure](../deploy/staging/README.md#isolated-oracle-continuity-check).
 
-**Retirement pending.** The [original Neon disposition draft](compliance/2026-12-22-original-neon-retirement-disposition.md) records the legacy writer shutdown, local restore and subsequent isolated verification. The archive upload, off-site recovery, revocation and approvals remain open. Keep both sites under the audit gate.
+**Retirement pending.** The [original Neon disposition draft](compliance/2026-12-22-original-neon-retirement-disposition.md) records the verified S3 upload and independent KMS restore. The restored fingerprint of row 463 matches, but its signature remains unverified. Legacy access revocation and Founder and Technical Lead sign-offs remain pending. Keep both sites under the audit gate.
 
 **Local rehearsal on 93f05573 with working changes.** On an isolated restore of the protected pre-migration backup, SQL migrations 21 through 28 preserved the protected identity fields, both authenticator records and the audit history after each step. This offline SQL replay did not change the live ledger. Separate synthetic runs passed the following checks under `runtime/launch-evidence/`.
 
