@@ -317,7 +317,7 @@ const read = (relative: string) => fs.readFileSync(path.join(repositoryRoot, rel
 check('webhook raw body is mounted before global JSON parsing', () => {
   const server = read('apps/api/src/server.ts');
   const rawMount = server.indexOf("app.use('/billing/webhooks/stripe', express.raw");
-  const jsonMount = server.indexOf("app.use(express.json({ limit: '10mb' }))");
+  const jsonMount = server.indexOf("app.use(express.json({ limit: '512kb' }))");
   assert(rawMount >= 0 && jsonMount > rawMount);
 });
 

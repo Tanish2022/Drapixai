@@ -250,7 +250,9 @@ export async function confirmDelivery(db: PrismaClient, userId: number, apiKeyId
         !timingSafeEqual(Buffer.from(proof, 'hex'), Buffer.from(hold.deliveryProof, 'hex'))) return false;
     const result = await tx.tryOnResult.findFirst({ where: { id: resultId, userId, apiKeyId, requestId: hold.requestId } });
     if (!result || !permits(result.productId)) return false;
-    const confirmedAt = new Date();
+    const [clockRow] = await tx.$queryRaw<{ now: Date }[]>`
+      SELECT (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) AS "now"`;
+    const confirmedAt = clockRow.now;
     if (hold.deliveryDue <= confirmedAt) return false;
     if (hold.status === 'committed') return true;
     if (hold.status !== 'reserved' || result.status !== 'generated') return false;

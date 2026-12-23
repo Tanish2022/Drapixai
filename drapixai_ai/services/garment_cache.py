@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +13,10 @@ from drapixai_ai.queue.redis_queue import get_redis
 from drapixai_ai.services.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+class LegacyCacheReviewRequired(RuntimeError):
+    """The old filename format cannot prove which key owns an object."""
 
 
 @dataclass(frozen=True)
@@ -67,15 +72,71 @@ class GarmentCache:
         parts.append(image_hash)
         return ":".join(parts)
 
+    @staticmethod
+    def _validate_cache_key(key: str) -> str:
+        if not isinstance(key, str) or not key or len(key) > 256:
+            raise ValueError("INVALID_GARMENT_CACHE_KEY")
+        if (
+            key != key.strip()
+            or ".." in key
+            or "\\" in key
+            or "\x00" in key
+            or key.startswith(("/", "."))
+            or not re.fullmatch(r"[A-Za-z0-9._:/-]+", key)
+        ):
+            raise ValueError("INVALID_GARMENT_CACHE_KEY")
+        return key
+
+    @classmethod
+    def _storage_digest(cls, key: str) -> str:
+        valid_key = cls._validate_cache_key(key)
+        return hashlib.sha256(valid_key.encode("utf-8")).hexdigest()
+
     def _path_for_key(self, key: str) -> Path:
-        safe_key = key.replace(":", "_").replace("/", "_")
-        subdir = safe_key[:2]
-        return self.base_dir / subdir / f"{safe_key}.png"
+        digest = self._storage_digest(key)
+        subdir = digest[:2]
+        base = self.base_dir.resolve()
+        raw = base / subdir / f"{digest}.png"
+        if raw.is_symlink() or raw.parent.is_symlink():
+            raise ValueError("INVALID_GARMENT_CACHE_KEY")
+        candidate = raw.resolve(strict=False)
+        if candidate != raw or not candidate.is_relative_to(base):
+            raise ValueError("INVALID_GARMENT_CACHE_KEY")
+        return candidate
 
     def _s3_key_for_cache(self, key: str) -> str:
-        safe_key = key.replace(":", "_").replace("/", "_")
-        subdir = safe_key[:2]
-        return f"garments/{subdir}/{safe_key}.png"
+        digest = self._storage_digest(key)
+        subdir = digest[:2]
+        return f"garments/{subdir}/{digest}.png"
+
+    def _resolve_safe_local_pointer(self, path_str: str) -> Optional[Path]:
+        if not path_str or "\x00" in path_str:
+            return None
+        try:
+            raw_path = Path(path_str)
+            if raw_path.is_symlink():
+                return None
+            base = self.base_dir.resolve()
+            candidate = raw_path.resolve(strict=False)
+            if candidate.suffix != ".png" or not candidate.is_relative_to(base):
+                return None
+            return candidate
+        except Exception:
+            return None
+
+    @staticmethod
+    def _is_safe_s3_pointer(bucket: str, obj_key: str) -> bool:
+        if not bucket or bucket != settings.s3_bucket:
+            return False
+        if (
+            not obj_key.startswith("garments/")
+            or not obj_key.endswith(".png")
+            or "\\" in obj_key
+            or "\x00" in obj_key
+            or ".." in obj_key.split("/")
+        ):
+            return False
+        return True
 
     @staticmethod
     def _redis_key(key: str) -> str:
@@ -136,8 +197,17 @@ class GarmentCache:
             return None
 
     def get(self, key: str) -> Optional[GarmentCacheHit]:
+        key = self._validate_cache_key(key)
         redis = get_redis()
         path = redis.get(self._redis_key(key))
+        if path:
+            # Redis is a hint. A different garment can be inside the same
+            # approved directory or bucket, so bind the entire pointer.
+            expected = (f"s3://{settings.s3_bucket}/{self._s3_key_for_cache(key)}"
+                        if self.backend == "s3" else str(self._path_for_key(key)))
+            if path != expected.encode("utf-8"):
+                logger.warning("garment_cache_invalid_redis_pointer", extra={"backend": self.backend})
+                path = None
         if path:
             path_str = path.decode("utf-8")
             if path_str.startswith("s3://"):
@@ -145,13 +215,20 @@ class GarmentCache:
                     return None
                 _, _, rest = path_str.partition("s3://")
                 bucket, _, obj_key = rest.partition("/")
-                hit = self._read_s3_if_fresh(key, bucket, obj_key)
-                if hit:
-                    return hit
+                if self._is_safe_s3_pointer(bucket, obj_key):
+                    hit = self._read_s3_if_fresh(key, bucket, obj_key)
+                    if hit:
+                        return hit
+                else:
+                    logger.warning("garment_cache_invalid_redis_pointer", extra={"backend": "s3", "key": key})
             else:
-                hit = self._read_local_if_fresh(key, Path(path_str))
-                if hit:
-                    return hit
+                safe_path = self._resolve_safe_local_pointer(path_str)
+                if safe_path is not None:
+                    hit = self._read_local_if_fresh(key, safe_path)
+                    if hit:
+                        return hit
+                else:
+                    logger.warning("garment_cache_invalid_redis_pointer", extra={"backend": "local", "key": key})
 
         if self.backend == "s3" and self.s3_client is not None:
             obj_key = self._s3_key_for_cache(key)
@@ -183,7 +260,37 @@ class GarmentCache:
         redis.setex(self._redis_key(key), self._ttl_seconds(), str(file_path))
         return str(file_path)
 
+    def _check_legacy_delete(self, key: str) -> None:
+        # Pre-digest storage collapsed ':', '/' and '_' into the same name.
+        # Never silently orphan or blindly delete an ambiguous legacy object.
+        if ":" not in key:
+            return  # Generated legacy cache keys always had a version prefix.
+        old = key.replace(":", "_").replace("/", "_")
+        if self.backend == "s3":
+            try:
+                self.s3_client.head_object(
+                    Bucket=settings.s3_bucket, Key=f"garments/{old[:2]}/{old}.png"
+                )
+            except Exception as exc:
+                code = getattr(exc, "response", {}).get("Error", {}).get("Code")
+                if code in ("404", "NoSuchKey"):
+                    return
+                raise RuntimeError("GARMENT_CACHE_LEGACY_CHECK_FAILED") from None
+        else:
+            if len(old) + 4 > 255:
+                return
+            base = self.base_dir.resolve()
+            legacy = base / old[:2] / f"{old}.png"
+            if legacy.parent.is_symlink() or legacy.parent.resolve() != legacy.parent:
+                raise LegacyCacheReviewRequired()
+            try:
+                legacy.lstat()
+            except FileNotFoundError:
+                return
+        raise LegacyCacheReviewRequired()
+
     def delete(self, key: str) -> bool:
+        key = self._validate_cache_key(key)
         removed = False
         redis = get_redis()
 
@@ -197,13 +304,14 @@ class GarmentCache:
             except Exception as exc:
                 logger.warning("s3_cache_delete_failed", extra={"error": str(exc), "key": key})
                 raise
-
-        file_path = self._path_for_key(key)
-        if file_path.exists():
-            file_path.unlink()
-            removed = True
+        else:
+            file_path = self._path_for_key(key)
+            if file_path.exists():
+                file_path.unlink()
+                removed = True
 
         redis.delete(self._redis_key(key))
+        self._check_legacy_delete(key)
         return removed
 
     def purge_expired(self, limit: int = 1_000) -> dict[str, int | str]:

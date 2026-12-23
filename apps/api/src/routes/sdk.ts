@@ -451,7 +451,10 @@ const getRequestDomain = (req: any): string | null => {
   if (process.env.NODE_ENV === 'production') return null;
   const host = req.headers['x-forwarded-host'] || req.headers.host;
   if (host && typeof host === 'string') {
-    return host.split(':')[0].toLowerCase();
+    const candidate = host.split(',')[0].trim().split(':')[0].toLowerCase();
+    if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/.test(candidate)) {
+      return candidate;
+    }
   }
   return null;
 };

@@ -62,10 +62,13 @@ async def noop(*args):
     return None
 
 
-def actual_routes(mode, service_token="", received=None):
+def actual_routes(mode, service_token="", received=None, *, env=None):
     source = ast.parse((ROOT / "drapixai_ai/api/ai_server.py").read_text(encoding="utf-8"))
+    deployed = next(node for node in source.body if isinstance(node, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == "_DEPLOYED_ENVS" for t in node.targets))
     functions = [copy.deepcopy(node) for node in source.body if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef))
-                 and node.name in {"request_logger", "tryon", "tryon_base64", "_stock_result_headers"}]
+                 and node.name in {"request_logger", "tryon", "tryon_base64", "_stock_result_headers",
+                                   "_is_deployed_env", "_require_production_config", "garment_cache_delete"}]
     for node in functions:
         node.decorator_list = []
     def enqueue(**kwargs):
@@ -98,12 +101,48 @@ def actual_routes(mode, service_token="", received=None):
                      _decode_base64_image=lambda *a: b"image", _validate_image_bytes=lambda *a: None,
                      service=SimpleNamespace(enqueue_tryon=enqueue, wait_for_result=wait),
                      logger=SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None))
-    module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), *functions], type_ignores=[])
+    namespace["os"] = SimpleNamespace(getenv=(env or {}).get)
+    module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0),
+                              deployed, *functions], type_ignores=[])
     exec(compile(ast.fix_missing_locations(module), "actual-ai-route-functions", "exec"), namespace)
     return namespace
 
 
 class AdmissionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cache_delete_never_acknowledges_unresolved_legacy_files(self):
+        routes = actual_routes("success")
+        class LegacyCacheReviewRequired(RuntimeError):
+            pass
+        routes["LegacyCacheReviewRequired"] = LegacyCacheReviewRequired
+        for error, status, detail in (
+            (ValueError, 400, "INVALID_GARMENT_CACHE_KEY"),
+            (LegacyCacheReviewRequired, 409, "GARMENT_CACHE_LEGACY_REVIEW_REQUIRED"),
+        ):
+            def refuse(key):
+                raise error()
+            routes["garment_cache"] = SimpleNamespace(delete=refuse)
+            with self.assertRaises(HttpError) as failure:
+                await routes["garment_cache_delete"](SimpleNamespace(cache_key="fixture"))
+            self.assertEqual((failure.exception.status_code, failure.exception.detail), (status, detail))
+
+    async def test_deployed_ingress_fails_closed_before_dispatch(self):
+        for name in ("production", "staging", "private-staging"):
+            for var in ("DRAPIXAI_ENV", "NODE_ENV"):
+                with self.subTest(environment=name, source=var):
+                    routes = actual_routes("success", env={var: name})
+                    settings = routes["settings"]
+                    for field in ("admin_token", "redis_password", "ai_service_token"):
+                        settings.admin_token = settings.redis_password = settings.ai_service_token = "fixture"
+                        routes["_require_production_config"]()
+                        setattr(settings, field, "")
+                        with self.assertRaisesRegex(RuntimeError, "PRODUCTION_CONFIG_INVALID"):
+                            routes["_require_production_config"]()
+                    request = SimpleNamespace(url=SimpleNamespace(path="/ai/tryon"), headers={},
+                                              method="POST", state=SimpleNamespace())
+                    response = await routes["request_logger"](request, self.fail)
+                    self.assertEqual(response.status_code, 503)
+                    self.assertEqual(response.content["detail"], "AI_SERVICE_TOKEN_UNCONFIGURED")
+
     async def receipt(self, path, route=None, state=None, forged=False):
         scope = {"type": "http", "path": path, "state": state or {}}
         emitted = []

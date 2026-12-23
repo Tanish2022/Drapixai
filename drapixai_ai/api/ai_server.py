@@ -23,7 +23,7 @@ from rq import Worker
 from drapixai_ai.api.monitoring import router as monitoring_router
 from drapixai_ai.configs.settings import settings
 from drapixai_ai.queue.redis_queue import get_redis
-from drapixai_ai.services.garment_cache import GarmentCache, GarmentCacheHit
+from drapixai_ai.services.garment_cache import GarmentCache, GarmentCacheHit, LegacyCacheReviewRequired
 from drapixai_ai.services.garment_preprocessor import (
     GarmentPreprocessOptions,
     GarmentValidationError,
@@ -48,6 +48,8 @@ from drapixai_ai.services.admission_protocol import (
 )
 from drapixai_ai.services.transient_spool import run_transient_cleanup_loop
 from drapixai_ai.services.upper_body_validator import is_upper_body
+
+Image.MAX_IMAGE_PIXELS = settings.request_max_pixels
 
 app = FastAPI(title="DrapixAI", version="1.0.0")
 app.include_router(monitoring_router)
@@ -208,9 +210,16 @@ def _ready_payload(model_ready: bool, worker_ready: bool, include_details: bool)
     }
 
 
-def _require_production_config() -> None:
+_DEPLOYED_ENVS = frozenset({"production", "staging", "private-staging"})
+
+
+def _is_deployed_env() -> bool:
     env = (os.getenv("DRAPIXAI_ENV") or os.getenv("NODE_ENV") or "").strip().lower()
-    if env != "production":
+    return env in _DEPLOYED_ENVS
+
+
+def _require_production_config() -> None:
+    if not _is_deployed_env():
         return
 
     missing = []
@@ -471,22 +480,29 @@ async def request_logger(request, call_next):
                     content={"detail": "INVALID_CONTENT_LENGTH"},
                     headers={"x-request-id": request_id},
                 )
-    if request.url.path.startswith("/ai/") and settings.ai_service_token:
-        token = request.headers.get("x-drapixai-service-token", "")
-        if not hmac.compare_digest(token, settings.ai_service_token):
-            logger.warning(
-                "ai_service_token_rejected",
-                extra={
-                    "path": request.url.path,
-                    "method": request.method,
-                    "request_id": request_id,
-                },
-            )
+    if request.url.path.startswith("/ai/"):
+        if not settings.ai_service_token and _is_deployed_env():
             return JSONResponse(
-                status_code=401,
-                content={"detail": "AI_SERVICE_TOKEN_REQUIRED"},
+                status_code=503,
+                content={"detail": "AI_SERVICE_TOKEN_UNCONFIGURED"},
                 headers={"x-request-id": request_id},
             )
+        if settings.ai_service_token:
+            token = request.headers.get("x-drapixai-service-token", "")
+            if not hmac.compare_digest(token, settings.ai_service_token):
+                logger.warning(
+                    "ai_service_token_rejected",
+                    extra={
+                        "path": request.url.path,
+                        "method": request.method,
+                        "request_id": request_id,
+                    },
+                )
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "AI_SERVICE_TOKEN_REQUIRED"},
+                    headers={"x-request-id": request_id},
+                )
     if request.url.path in TRYON_PATHS:
         reservation_id = request.headers.get("x-drapixai-quota-reservation")
         if reservation_id is not None:
@@ -960,7 +976,10 @@ async def garment_preprocess(
 
 @app.get("/ai/garment/cache")
 async def garment_cache_get(cache_key: str):
-    hit = garment_cache.get(cache_key)
+    try:
+        hit = garment_cache.get(cache_key)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="INVALID_GARMENT_CACHE_KEY")
     if not hit:
         raise HTTPException(status_code=404, detail="GARMENT_CACHE_MISS")
     width, height = _image_size(hit.image_bytes)
@@ -982,7 +1001,12 @@ async def garment_cache_health(x_admin_token: Optional[str] = Header(default=Non
 
 @app.post("/ai/garment/cache/delete")
 async def garment_cache_delete(payload: GarmentCacheDeleteRequest):
-    return {"deleted": garment_cache.delete(payload.cache_key)}
+    try:
+        return {"deleted": garment_cache.delete(payload.cache_key)}
+    except LegacyCacheReviewRequired:
+        raise HTTPException(status_code=409, detail="GARMENT_CACHE_LEGACY_REVIEW_REQUIRED") from None
+    except ValueError:
+        raise HTTPException(status_code=400, detail="INVALID_GARMENT_CACHE_KEY")
 
 
 @app.post("/ai/garment/preprocess/base64")
