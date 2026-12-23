@@ -51,3 +51,7 @@ deploy/private/
 # Founder outreach notes may include private prospect contact details.
 /marketing/16-seven-day-acquisition-plan-2026-12-16.md
 /marketing/private/
+
+# Local fine-tuned model packages are provisioned separately.
+/DRAP-VTON-STANDARD/
+/DRAP-VTON-HD/

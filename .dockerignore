@@ -62,3 +62,7 @@ tmp_*
 # The stock serving and edge images never use third-party training checkouts.
 drapixai_ai/third_party
 **/*[Cc][Aa][Tt][Vv][Tt][Oo][Nn]*
+
+# Local fine-tuned model packages are provisioned separately.
+/DRAP-VTON-STANDARD/
+/DRAP-VTON-HD/
