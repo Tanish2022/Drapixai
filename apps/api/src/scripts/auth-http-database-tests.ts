@@ -31,6 +31,44 @@ export const validateAuthHttpFixtureEnv = (env: NodeJS.ProcessEnv) => {
   return redisUrl;
 };
 
+// Hold both issuers at the database boundary so the test cannot pass just
+// because bcrypt happened to finish sequentially. No previous signup row exists.
+async function verifyConcurrentIssue(prisma: PrismaClient, email: string) {
+  const barrier = new PrismaClient();
+  const identity = { email, purpose: 'signup', userId: null };
+  const other = { ...identity, purpose: 'password_reset' };
+  await issueVerificationCode(prisma, other);
+  let issuers = Promise.allSettled<unknown>([]);
+  try {
+    await barrier.$transaction(async tx => {
+      await tx.$executeRaw`LOCK TABLE "VerificationCode" IN SHARE MODE`;
+      issuers = Promise.allSettled([
+        issueVerificationCode(prisma, { email: ` ${email.toUpperCase()} `, purpose: 'signup' }),
+        issueVerificationCode(prisma, identity),
+      ]);
+      const deadline = Date.now() + 3500;
+      for (;;) {
+        const [locks] = await tx.$queryRaw<{ waiting: number }[]>`
+          SELECT count(DISTINCT pid)::int AS waiting FROM pg_locks
+          WHERE NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+            AND (relation = '"VerificationCode"'::regclass OR locktype = 'advisory')`;
+        if (locks.waiting === 2) break;
+        assert.ok(Date.now() < deadline, 'Both concurrent OTP issuers must reach the database');
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+    });
+    for (const result of await issuers) {
+      if (result.status === 'rejected') throw result.reason;
+    }
+    assert.equal(await prisma.verificationCode.count({ where: identity }), 2);
+    assert.equal(await prisma.verificationCode.count({ where: { ...identity, consumedAt: null } }), 1);
+    assert.equal(await prisma.verificationCode.count({ where: { ...other, consumedAt: null } }), 1);
+  } finally {
+    await issuers;
+    await barrier.$disconnect();
+  }
+}
+
 const main = async () => {
   const redisUrl = validateAuthHttpFixtureEnv(process.env);
   process.env.DRAPIXAI_PUBLIC_REGISTRATION_ENABLED = '1';
@@ -48,6 +86,8 @@ const main = async () => {
     assert.equal(await prisma.user.count(), 0, 'Only a new empty disposable database is allowed');
     await redis.connect();
     assert.equal(await redis.dbSize(), 0, 'Only an empty disposable Redis DB is allowed');
+    await verifyConcurrentIssue(prisma, `${marker}-race@example.invalid`);
+    pass('Concurrent first OTP issuance leaves one active code and preserves unrelated purposes');
     // Import actual compiled routes after fixture guards, before any requests.
     process.env.DRAPIXAI_AUTH_SYNC_TOKEN = crypto.randomBytes(48).toString('hex');
     const auth = (await import('../routes/auth')).default;

@@ -106,17 +106,31 @@ export const verifyEmailFailureRoutes = async () => {
   assert.equal((await call('/email/request-change',{newEmail:'new@example.invalid'})).status,503);
   deliveries=[{sent:true,skipped:false},{sent:true,skipped:false}];
   assert.equal((await call('/email/request-change',{newEmail:'new@example.invalid'})).status,200);
-  existing=true; deliveries=[{sent:false,skipped:false,error:'EAUTH'}];
-  const known=await call('/password-reset/request-otp',{email:user.email});
-  existing=false;
-  const unknown=await call('/password-reset/request-otp',{email:'unknown@example.invalid'});
-  assert.equal(known.status,unknown.status);
-  assert.equal(JSON.stringify(known.body),JSON.stringify(unknown.body));
+  const reset = () => call('/password-reset/request-otp', {email:user.email});
+  const deferredReset = async () => {
+    const before = {lookups, issued, deliveries: deliveries.length};
+    assert.deepEqual(await reset(), generic);
+    assert.deepEqual({lookups, issued, deliveries: deliveries.length}, before);
+    assert.equal(pending.length, 1);
+    await pending.shift()!();
+    assert.equal(lookups, before.lookups + 1);
+  };
+  for (const host of ['smtp.example.invalid', '']) {
+    env.SMTP_HOST = host;
+    for (const registered of [true, false]) {
+      existing = registered;
+      deliveries = [{sent:false,skipped:false,error:'EAUTH'}];
+      const before = issued;
+      await deferredReset();
+      assert.equal(issued, before + Number(registered));
+      assert.equal(deliveries.length, Number(!registered));
+    }
+  }
+  console.log('PASS recovery responds before lookup, hashing or mail for known and unknown accounts');
   env.NODE_ENV='development';delete env.SMTP_HOST;
   deliveries=[{sent:false,skipped:true}];
   const local=await call('/register/request-otp',{email:'new@example.invalid'});
   assert.equal(local.status,200);assert.equal(local.body.debugOtp,'synthetic-code');
-  const reset = () => call('/password-reset/request-otp', {email:user.email});
   existing = true;
   assert.equal((await call('/register/request-otp',{email:user.email})).body.debugOtp, '654321');
   deliveries = [{sent:false,skipped:true}];
@@ -130,17 +144,17 @@ export const verifyEmailFailureRoutes = async () => {
   delete env.DRAPIXAI_ADMIN_EMAIL;
   env.DRAPIXAI_ADMIN_USER_ID = String(user.id);
   env.SMTP_HOST = 'smtp.example.invalid';
-  assert.deepEqual(await reset(), generic, 'Incomplete SMTP configuration cannot replace a pending operator code');
+  await deferredReset(); // Incomplete SMTP must preserve a pending operator code.
   env.SMTP_USER = 'test';
   env.SMTP_PASS = 'fixture-only';
   env.DRAPIXAI_DISABLE_STAGING_MAIL = '1';
-  assert.deepEqual(await reset(), generic, 'Disabled mail cannot replace a pending operator code');
+  await deferredReset(); // Disabled mail must also preserve that code.
   assert.equal(issued, issuedBeforeOperatorRequests);
   delete env.DRAPIXAI_DISABLE_STAGING_MAIL;
   for (const mode of ['development','production']) {
     env.NODE_ENV = mode;
     deliveries = [{sent:true,skipped:false}];
-    assert.deepEqual(await reset(), generic, 'Configured operator recovery sends the code only by mail');
+    await deferredReset();
     assert.equal(deliveries.length, 0);
   }
   assert.equal(issued, issuedBeforeOperatorRequests + 2);

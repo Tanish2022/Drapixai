@@ -9,6 +9,7 @@ export const accountTermsHeaders = (apiKey: string) => {
 
 export const readAccountTermsState = async (apiKey: string) => {
   const response = await fetch(`${SERVER_API_BASE_URL}/auth/terms`, {
+    redirect: 'error',
     headers: accountTermsHeaders(apiKey), cache: 'no-store', signal: AbortSignal.timeout(5000),
   }).catch(() => null);
   if (!response?.ok) return { status: response?.status === 401 ? 401 : 503, state: null };

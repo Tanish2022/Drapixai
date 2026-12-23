@@ -804,6 +804,25 @@ for (const purpose of ['admin', 'dashboard']) {
   });
 }
 
+test('Authenticated dashboard identity and terms requests refuse upstream redirects', async () => {
+  const f = browserSessionFixture('dashboard');
+  const { NextRequest } = createRequire(path.join(root, 'apps/web/package.json'))('next/server');
+  const post = (route, body) => new NextRequest('https://app.example.test/api/dashboard/' + route, {
+    method: 'POST', headers: { origin: 'https://app.example.test', 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const session = f.load('apps/web/app/api/dashboard/session/route.ts');
+  const terms = f.load('apps/web/app/api/dashboard/terms/route.ts');
+  assert.equal((await session.POST(post('session', { apiKey: 'synthetic-browser-key' }))).status, 200);
+  assert.equal((await terms.GET(new NextRequest('https://app.example.test/api/dashboard/terms', {
+    headers: { origin: 'https://app.example.test' },
+  }))).status, 200);
+  assert.equal((await terms.POST(post('terms', { accepted: true }))).status, 200);
+  assert.deepEqual(f.calls.map(({ url, init }) => [new URL(url).pathname, init.method || 'GET', init.redirect]), [
+    ['/analytics/identity', 'GET', 'error'], ['/auth/terms', 'GET', 'error'], ['/auth/terms', 'POST', 'error'],
+  ]);
+});
+
 test('Google dashboard bridge uses the same protected cookie and legacy retirement policy', async () => {
   const f = browserSessionFixture('dashboard');
   const result = await f.load('apps/web/app/api/dashboard/oauth-session/route.ts').POST(new Request('https://app.example.test/api/session', { method: 'POST', headers: { origin: 'https://app.example.test' } }));

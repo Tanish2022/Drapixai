@@ -25,7 +25,7 @@ const authIdentityRateLimit = createRateLimitMiddleware(5, 15 * 60 * 1000, (req)
 });
 const AUTH_SYNC_TOKEN = process.env.DRAPIXAI_AUTH_SYNC_TOKEN || '';
 
-const isProduction = () => process.env.NODE_ENV === 'production';
+const localOtpFixture = () => !process.env.SMTP_HOST && ['development', 'test'].includes(process.env.NODE_ENV || '');
 const registrationClosed = () => process.env.DRAPIXAI_PUBLIC_REGISTRATION_ENABLED !== '1';
 
 const hasValidAuthSyncToken = (provided: unknown) => {
@@ -79,7 +79,7 @@ router.post('/register/request-otp', authIdentityRateLimit, async (req, res) => 
   if (registrationClosed()) return res.json({ ok: true });
 
   // The local no-mail fixture needs a usable code before it submits /register.
-  if (!process.env.SMTP_HOST && ['development', 'test'].includes(process.env.NODE_ENV || '')) {
+  if (localOtpFixture()) {
     const code = await deliverSignupCode(normalizedEmail);
     return res.json({ ok: true, debugOtp: code ?? await generateDecoyOtp() });
   }
@@ -91,48 +91,41 @@ router.post('/register/request-otp', authIdentityRateLimit, async (req, res) => 
   }));
 });
 
-router.post('/password-reset/request-otp', authIdentityRateLimit, async (req, res) => {
-  try {
-    const { email } = req.body || {};
-    if (!email) {
-      return res.status(400).json({ error: 'EMAIL_REQUIRED' });
+const deliverPasswordResetCode = async (email: string) => {
+  const user = await prisma.user.findUnique({
+    where: { email }, select: { id: true, email: true, role: true },
+  });
+  if (!user) return;
+
+  const operator = requiresAdminMfa(user.email, user.role)
+    || user.id === Number(process.env.DRAPIXAI_ADMIN_USER_ID || 0);
+  if (operator) {
+    // Keep an outstanding operator code usable when this API cannot mail a replacement.
+    if (process.env.DRAPIXAI_DISABLE_STAGING_MAIL === '1') return;
+    try {
+      assertSmtpConfiguration();
+    } catch {
+      return;
     }
-
-    const normalizedEmail = normalizeEmail(String(email));
-    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-
-    if (!user) {
-      return res.json({ ok: true });
-    }
-
-    const operator = requiresAdminMfa(user.email, user.role)
-      || user.id === Number(process.env.DRAPIXAI_ADMIN_USER_ID || 0);
-    if (operator) {
-      // Keep an outstanding operator code usable when this API cannot mail a replacement.
-      if (process.env.DRAPIXAI_DISABLE_STAGING_MAIL === '1') return res.json({ ok: true });
-      try {
-        assertSmtpConfiguration();
-      } catch {
-        return res.json({ ok: true });
-      }
-    }
-
-    const { code } = await issueVerificationCode(prisma, {
-      email: normalizedEmail,
-      purpose: 'password_reset',
-      userId: user.id,
-    });
-
-    // Keep the public recovery response the same for unknown accounts and SMTP
-    // failures. The sender records a sanitized operational failure separately.
-    await sendOtpEmail(normalizedEmail, code, 'password_reset', user.id);
-    return res.json({
-      ok: true,
-      debugOtp: !operator && !process.env.SMTP_HOST && !isProduction() ? code : undefined,
-    });
-  } catch (err: unknown) {
-    return writeAuthFailure(res, err, 'PASSWORD_RESET_OTP_REQUEST_FAILED');
   }
+
+  const { code } = await issueVerificationCode(prisma, { email, purpose: 'password_reset', userId: user.id });
+  await sendOtpEmail(email, code, 'password_reset', user.id);
+  return operator ? undefined : code;
+};
+
+router.post('/password-reset/request-otp', authIdentityRateLimit, async (req, res) => {
+  const { email } = req.body || {};
+  if (!email) return res.status(400).json({ error: 'EMAIL_REQUIRED' });
+  const normalizedEmail = normalizeEmail(email);
+  if (localOtpFixture()) {
+    return res.json({ ok: true, debugOtp: await deliverPasswordResetCode(normalizedEmail) });
+  }
+
+  res.json({ ok: true });
+  setImmediate(() => deliverPasswordResetCode(normalizedEmail).catch(() => {
+    console.warn('PASSWORD_RESET_OTP_REQUEST_FAILED');
+  }));
 });
 
 router.post('/password-reset/confirm', authIdentityRateLimit, async (req, res) => {

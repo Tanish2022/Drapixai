@@ -30,29 +30,22 @@ export const issueVerificationCode = async (
   const email = normalizeEmail(params.email);
   const code = generateOtpCode();
   const codeHash = await bcrypt.hash(code, OTP_HASH_COST);
-  const expiresAt = new Date(Date.now() + OTP_TTL_MINUTES * 60 * 1000);
-
-  await prisma.verificationCode.updateMany({
-    where: {
-      email,
-      purpose: params.purpose,
-      userId: params.userId ?? null,
-      consumedAt: null,
-    },
-    data: {
-      consumedAt: new Date(),
-    },
-  });
-
-  await prisma.verificationCode.create({
-    data: {
-      userId: params.userId ?? null,
-      email,
-      purpose: params.purpose,
-      codeHash,
-      expiresAt,
-    },
-  });
+  const identity = { email, purpose: params.purpose, userId: params.userId ?? null };
+  // The first issue has no row to lock. Serialize across API replicas even then,
+  // and take a fresh snapshot for invalidation after the previous issuer commits.
+  const lockId = crypto.createHash('sha256')
+    .update(JSON.stringify(['verification-code', identity])).digest().readBigInt64BE();
+  const expiresAt = await prisma.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockId})`;
+    const now = new Date();
+    const expiry = new Date(now.getTime() + OTP_TTL_MINUTES * 60 * 1000);
+    await tx.verificationCode.updateMany({
+      where: { ...identity, consumedAt: null },
+      data: { consumedAt: now },
+    });
+    await tx.verificationCode.create({ data: { ...identity, codeHash, expiresAt: expiry } });
+    return expiry;
+  }, { isolationLevel: 'ReadCommitted' });
 
   return { code, expiresAt };
 };

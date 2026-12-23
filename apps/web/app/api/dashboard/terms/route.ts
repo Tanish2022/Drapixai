@@ -38,6 +38,7 @@ export async function POST(request: NextRequest) {
   const headers = accountTermsHeaders(apiKey);
   headers.set('Content-Type', 'application/json');
   const response = await fetch(`${SERVER_API_BASE_URL}/auth/terms`, {
+    redirect: 'error',
     method: 'POST', headers, body: limited.body, cache: 'no-store', signal: AbortSignal.timeout(10000),
   }).catch(() => null);
   if (!response) return noStoreJson({ error: 'TERMS_ACCEPTANCE_UNAVAILABLE' }, { status: 503 });

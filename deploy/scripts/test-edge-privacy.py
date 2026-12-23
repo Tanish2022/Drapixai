@@ -18,7 +18,10 @@ def run(*args):
 
 def main():
     deploy = pathlib.Path(__file__).resolve().parents[1]
-    image = re.search(r'image: (nginxinc/\S+@sha256:[a-f0-9]{64})', (deploy / 'docker-compose.edge.yml').read_text()).group(1)
+    compose = (deploy / 'docker-compose.edge.yml').read_text()
+    edge = re.split(r'^  \S', compose.split('\n  nginx:', 1)[1], maxsplit=1, flags=re.M)[0]
+    image = re.search(r'image: (nginxinc/\S+@sha256:[a-f0-9]{64})', edge).group(1)
+    assert '/tmp:size=32m,mode=1777' in edge
     openssl = shutil.which('openssl')
     if not openssl:
         openssl = pathlib.Path(shutil.which('git')).resolve().parents[1] / 'usr/bin/openssl.exe'
@@ -46,12 +49,19 @@ def main():
             peers.callback(run, 'docker', 'rm', '-f', peer)
         cid = run('docker', 'run', '-d', '--pull=never',
                   '--network', network,
+                  '--read-only', '--tmpfs', '/tmp:size=32m,mode=1777',
+                  '--tmpfs', '/var/cache/nginx:size=64m,mode=0755',
                   '-v', f'{deploy / "nginx/drapixai.conf"}:/etc/nginx/conf.d/default.conf:ro',
                   '-v', f'{root}:/etc/letsencrypt/live/drapixai.com:ro',
                   '-v', f'{root / "www"}:/var/www/certbot:ro',
                   '-p', '127.0.0.1::8080', '-p', '127.0.0.1::8443', image)
         try:
             run('docker', 'exec', cid, 'nginx', '-t')
+            config = run('docker', 'exec', cid, 'nginx', '-T')
+            for target in ('drapixai_web', 'drapixai_api'):
+                server = next(block for block in config.split('server {') if f'proxy_pass http://{target};' in block)
+                assert 'client_body_temp_path /tmp/drapixai-client-body;' in server
+                assert 'proxy_request_buffering off;' in server
             port = int(run('docker', 'port', cid, '8080/tcp').split(':')[-1])
             tls_port = int(run('docker', 'port', cid, '8443/tcp').split(':')[-1])
             sentinel = 'synthetic-query-must-stay-private'
