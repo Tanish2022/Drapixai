@@ -158,40 +158,14 @@ def _verify_checkpoint(root: Path, relative: str, files: dict[str, object]) -> P
     return path
 
 
-class DWPoseLowerBodyEstimator:
-    """Use upstream all-person detection and raw COCO keypoints, before best-person selection."""
+class SessionPoseEstimator:
+    """All-person validation from a loader's verified detection and pose sessions."""
 
-    def __init__(self, weights_dir: Path) -> None:
-        root = weights_dir.resolve()
-        manifest_path = root / "model-manifest.json"
-        try:
-            if manifest_path.stat().st_size > 1024 * 1024:
-                raise ValueError("manifest too large")
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if manifest["dwpose"]["revision"] != DWPOSE_REVISION:
-                raise ValueError("unexpected DWPose revision")
-            paths = [
-                _verify_checkpoint(root, relative, manifest["files"])
-                for relative in ("dwpose/yolox_l.onnx", "dwpose/dw-ll_ucoco_384.onnx")
-            ]
-            import onnxruntime as ort
-            from fashn_vton.dwpose.onnxdet import inference_detector
-            from fashn_vton.dwpose.onnxpose import inference_pose
-
-            options = ort.SessionOptions()
-            options.intra_op_num_threads = 2
-            options.inter_op_num_threads = 1
-            self._sessions = [
-                ort.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
-                for path in paths
-            ]
-            self._detect = inference_detector
-            self._pose = inference_pose
-            self._lock = threading.Lock()
-        except LowerBodyPoseUnavailable:
-            raise
-        except Exception as exc:
-            raise LowerBodyPoseUnavailable("LOWER_BODY_POSE_BACKEND_UNAVAILABLE") from exc
+    def __init__(self, sessions, detect, pose, lock) -> None:
+        self._sessions = sessions
+        self._detect = detect
+        self._pose = pose
+        self._lock = lock
 
     def __call__(self, image: Image.Image) -> LowerBodyPose:
         bounded = image.convert("RGB")
@@ -220,6 +194,40 @@ class DWPoseLowerBodyEstimator:
             for name, index in COCO_WHOLEBODY_LANDMARKS.items()
         }
         return LowerBodyPose(1, landmarks)
+
+
+class DWPoseLowerBodyEstimator(SessionPoseEstimator):
+    """Stock only. Verify its manifest before importing the upstream implementation."""
+
+    def __init__(self, weights_dir: Path) -> None:
+        root = weights_dir.resolve()
+        manifest_path = root / "model-manifest.json"
+        try:
+            if manifest_path.stat().st_size > 1024 * 1024:
+                raise ValueError("manifest too large")
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if manifest["dwpose"]["revision"] != DWPOSE_REVISION:
+                raise ValueError("unexpected DWPose revision")
+            paths = [
+                _verify_checkpoint(root, relative, manifest["files"])
+                for relative in ("dwpose/yolox_l.onnx", "dwpose/dw-ll_ucoco_384.onnx")
+            ]
+            import onnxruntime as ort
+            from fashn_vton.dwpose.onnxdet import inference_detector
+            from fashn_vton.dwpose.onnxpose import inference_pose
+
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = 2
+            options.inter_op_num_threads = 1
+            sessions = [
+                ort.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
+                for path in paths
+            ]
+            super().__init__(sessions, inference_detector, inference_pose, threading.Lock())
+        except LowerBodyPoseUnavailable:
+            raise
+        except Exception as exc:
+            raise LowerBodyPoseUnavailable("LOWER_BODY_POSE_BACKEND_UNAVAILABLE") from exc
 
 
 _ESTIMATOR_INIT_LOCK = threading.Lock()

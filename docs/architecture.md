@@ -91,6 +91,19 @@ The [sandbox funding worker](../apps/api/src/scripts/reconcile-sandbox-funding.t
 
 ## 4. Where it runs
 
+### Offline DRAP-VTON evaluation
+
+Standard and HD use separate fresh Linux processes with the [offline dependencies](../drapixai_ai/requirements.drap-vton.txt) and their reviewed local wheels. The [V3 package identity](../drapixai_ai/services/fashn_package.py) includes the quality-specific wheel version, export inventory, both DWPose files and the version 1 `drap_vton` support manifest. V2 receipts and caches cannot be reused.
+
+Provide a separate read-only support directory containing exactly these files.
+
+- `garment-preprocessing/u2net.onnx`
+- `output-safety/feature_extractor/preprocessor_config.json`
+- `output-safety/safety_checker/config.json`
+- `output-safety/safety_checker/model.fp16.safetensors`
+
+Keep the stock six-file support directory separate. Extra files, including a parser directory, fail verification. For lower-body validation use `OfflineDrapEngine.lower_body_pose_estimator()` to share the verified wheel's CPU sessions. The stock service still requires its own parser and model checks. The offline adapter issues non-billable receipts only. Commercial approval and the public quality gates remain pending.
+
 ### Private staging decision
 
 The target is to host the website and merchant API on separate Oracle VMs. Keep account, billing and dashboard access independent of the GPU workstation and the deployment laptop. A tester may use Bastion to reach private staging.

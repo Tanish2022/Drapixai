@@ -6,7 +6,7 @@ at runtime, import from a weights directory or use these receipts for billing.
 
 Run Python with -I -B in a fresh worker, DRAPIXAI_ENV=offline-evaluation.
 Pass the original export root and a separate read-only directory with only
-human_parser/, garment-preprocessing/ and output-safety/. The private scratch
+garment-preprocessing/ and output-safety/. The private scratch
 volume needs space for the verified weights and support files during loading.
 """
 from __future__ import annotations
@@ -185,7 +185,7 @@ class OfflineDrapEngine:
     def __init__(self, root: Path, assets: Path, quality: str):
         _offline_only()
         manifest = drap_manifest(quality)
-        check_runtime()
+        check_runtime(drap_quality=quality)
         import torch
         from safetensors import safe_open
 
@@ -208,6 +208,18 @@ class OfflineDrapEngine:
             _check_loaded(torch, pipe, self.profile("tops", "flat-lay").stages, module)
             self._safety = OutputSafetyChecker(data, "cuda")
         self._lock = Lock()
+
+    def lower_body_pose_estimator(self):
+        """Reuse verified CPU sessions and the same lock as inference, never the stock loader."""
+        _offline_only()
+        from drapixai_ai.services.lower_body_pose import SessionPoseEstimator
+
+        pose = self._pipe.pose.pose_estimation
+        sessions = (pose.session_det, pose.session_pose)
+        if any(session.get_providers() != ["CPUExecutionProvider"] for session in sessions):
+            raise RuntimeError("MODEL_POSE_PROVIDER_INVALID")
+        wholebody = sys.modules[f"drap_vton_{self._quality}.pose.wholebody"]
+        return SessionPoseEstimator(sessions, wholebody.inference_detector, wholebody.inference_pose, self._lock)
 
     def profile(self, category: str, photo: str, seed: int = 42) -> OfflineDrapProfile:
         return offline_drap_profile(self._digest, self._quality, category, photo, seed=seed)

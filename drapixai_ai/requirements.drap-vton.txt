@@ -1,0 +1,20 @@
+# Offline evaluation only, Linux x86_64, Python 3.12. No stock service includes.
+# Resolve torch and torchvision only from the PyTorch cu128 index. Install the
+# matching private drap_vton_{standard,hd} 1.0.0 wheel separately from a reviewed
+# local path, never by name from an index. Run with -I -B, no compiled bytecode.
+torch==2.11.0+cu128
+torchvision==0.26.0+cu128
+diffusers==0.43.0
+transformers==5.25.0
+huggingface-hub==2.8.0
+safetensors==0.8.0
+einops==0.7.0
+pillow==13.0.0
+matplotlib==3.10.8
+numpy==2.3.5
+opencv-python==4.13.0.92
+onnxruntime-gpu==1.23.2
+scipy==1.16.3
+setuptools==81.0.0
+wheel==0.48.0
+tqdm==4.67.1

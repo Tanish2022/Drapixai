@@ -111,7 +111,7 @@ def worker_profile(config) -> str:
 class OfflineDrapProfile(RenderProfile):
     stages: tuple[DrapStage, ...]
     transition_seed: int | None
-    model_adapter: str = "drap-v2-offline"
+    model_adapter: str = "drap-v3-offline"
 
     def metadata(self) -> dict:
         # JSON-native lists survive transport without tuple/list mismatches.
@@ -143,6 +143,6 @@ def offline_drap_profile(package_digest: str, quality: str, category: str, garme
     identity = canonical_sha256([package_digest, quality, category, garment_photo_type, seed])
     return OfflineDrapProfile(
         package_digest, category, quality, garment_photo_type, *NATIVE_SIZE[quality], seed, total,
-        manifest["schedule"]["guidance"], True, False, f"drap-v2-{identity}", "png:native",
+        manifest["schedule"]["guidance"], True, False, f"drap-v3-{identity}", "png:native",
         stages, seed + 1 if quality == "hd" else None,
     )

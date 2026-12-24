@@ -1,4 +1,4 @@
-"""Read-only FASHN v1.5 full-checkpoint contract. Never import code from a package."""
+"""Read-only stock and offline DRAP contracts. Never import code from an export."""
 from __future__ import annotations
 
 import hashlib
@@ -22,10 +22,16 @@ CATEGORIES = ("tops", "bottoms", "one-piece")
 CELLS = {f"{family}:{quality}" for family in CATEGORIES for quality in NATIVE_SIZE}
 CHECKPOINT = "model.safetensors"
 MANIFEST = "model-manifest.json"
-AUXILIARY = {
-    **{name: digest for name, (_, digest) in STOCK_FILES.items() if name != CHECKPOINT},
+DRAP_SUPPORT_FILES = {
     **{f"output-safety/{name}": digest for name, digest in SAFETY_FILES.items()},
     "garment-preprocessing/u2net.onnx": "8d10d2f3bb75ae3b6d527c77944fc5e7dcd94b29809d47a739a7a728a912b491",
+}
+DRAP_POSE = {name: STOCK_FILES[name][1] for name in ("dwpose/yolox_l.onnx", "dwpose/dw-ll_ucoco_384.onnx")}
+DRAP_RUNTIME = {"torch": "2.11.0", "cuda": "12.8", "patch_size": 12, "precision": "bf16"}
+DRAP_VERSION = "1.0.0"
+AUXILIARY = {
+    **{name: digest for name, (_, digest) in STOCK_FILES.items() if name != CHECKPOINT},
+    **DRAP_SUPPORT_FILES,
 }
 RUNTIME = {"fashn_vton": "1.5.0", "torch": "2.11.0", "cuda": "12.8", "patch_size": 12,
            "positions": "fashn-v1.5-native", "precision": "bf16"}
@@ -162,16 +168,22 @@ def verify_package(root: Path, config) -> dict:
             "cells": sorted(enabled)}
 
 
-def check_runtime() -> None:
+def check_runtime(*, drap_quality: str | None = None) -> None:
     from importlib.metadata import version
     import torch
 
-    if (version("fashn-vton") != RUNTIME["fashn_vton"] or torch.__version__.split("+")[0] != RUNTIME["torch"]
-            or torch.version.cuda != RUNTIME["cuda"]):
+    if drap_quality is None:
+        runtime, distribution, expected = RUNTIME, "fashn-vton", RUNTIME["fashn_vton"]
+    elif drap_quality in DRAP_STAGES:
+        runtime, distribution, expected = DRAP_RUNTIME, f"drap-vton-{drap_quality}", DRAP_VERSION
+    else:
+        raise ValueError("INVALID_QUALITY")
+    if (version(distribution) != expected or torch.__version__.split("+")[0] != runtime["torch"]
+            or torch.version.cuda != runtime["cuda"]):
         raise RuntimeError("MODEL_RUNTIME_INCOMPATIBLE")
 
 
-# V2 is a detached, code-reviewed manifest. The shipped SHA256.json is an
+# V3 is a detached, code-reviewed manifest. The shipped SHA256.json is an
 # inventory, never an authority for which checkpoint may serve a given stage.
 # V1 and the network worker deliberately cannot select this offline loader.
 @dataclass(frozen=True)
@@ -202,20 +214,26 @@ DRAP_INVENTORIES = {
 }
 
 
+def drap_support_manifest() -> dict:
+    """External assets only. DWPose travels inside each verified export."""
+    return {"schema_version": 1, "scope": "drap_vton", "files": dict(DRAP_SUPPORT_FILES)}
+
+
 def drap_manifest(quality: str) -> dict:
-    """Canonical V2 schema. No field, including rights, is trusted from the export."""
+    """Canonical V3 schema. No field, including rights, is trusted from the export."""
     if not isinstance(quality, str) or quality not in DRAP_STAGES:
         raise ValueError("INVALID_QUALITY")
     stages = DRAP_STAGES[quality]
     source = Path(__file__).resolve().parents[1]
     return {
-        "schema_version": 2, "package_id": f"drap-vton-{quality}-1.0.0",
+        "schema_version": 3, "package_id": f"drap-vton-{quality}-{DRAP_VERSION}",
         "architecture": "drap-vton", "quality": quality,
         "base_revision": EXPECTED_MODEL_REVISIONS["model"][1],
         "dwpose_revision": EXPECTED_MODEL_REVISIONS["dwpose"][1],
         "inventory_sha256": DRAP_INVENTORIES[quality],
         "stages": [asdict(stage) for stage in stages],
-        "runtime": {**RUNTIME, "positions": "xy-divide-1.5-stage2" if quality == "hd" else "native",
+        "runtime": {**DRAP_RUNTIME, "distribution": f"drap-vton-{quality}", "version": DRAP_VERSION,
+                    "positions": "xy-divide-1.5-stage2" if quality == "hd" else "native",
                     "attention": "length-gain-7776-15552" if quality == "hd" else "native",
                     "pose_device": "cpu", "compile": False},
         "schedule": {"type": "rectified-flow", "mu": 1.5, "guidance": 1.5, "cfg_steps": 29,
@@ -223,7 +241,8 @@ def drap_manifest(quality: str) -> dict:
         "commercial_rights": "pending", "purpose": "offline-evaluation",
         "cells": sorted(f"{category}:{quality}" for category in CATEGORIES),
         "adapter_sha256": sha256_file(source / "engines/drap_vton.py"),
-        "auxiliary": dict(AUXILIARY), **code_digests(),
+        "pose_adapter_sha256": sha256_file(source / "services/lower_body_pose.py"),
+        "dwpose": dict(DRAP_POSE), "support": drap_support_manifest(), **code_digests(),
     }
 
 
@@ -314,7 +333,7 @@ def _drap_inventory(root: Path, quality: str) -> dict:
                 or not SHA.fullmatch(entry["sha256"])):
             raise ValueError("MODEL_MANIFEST_INCOMPATIBLE")
     pinned = {"weights/" + stage.filename: stage.sha256 for stage in DRAP_STAGES[quality]}
-    pinned.update({"weights/" + k: v for k, v in AUXILIARY.items() if k.startswith("dwpose/")})
+    pinned.update({"weights/" + k: v for k, v in DRAP_POSE.items()})
     if (set(k for k in files if k.startswith("weights/")) != pinned.keys()
             or any(files[k]["sha256"] != v for k, v in pinned.items())):
         raise ValueError("MODEL_STAGE_MISMATCH")
@@ -362,7 +381,7 @@ def _verify_drap(root, assets, manifest, destination=None):
     if manifest != trusted or canonical_sha256(manifest) != canonical_sha256(trusted):
         raise ValueError("MODEL_MANIFEST_INCOMPATIBLE")
     root, assets = root.absolute(), assets.absolute()
-    extra = {k: v for k, v in AUXILIARY.items() if not k.startswith("dwpose/")}
+    extra = trusted["support"]["files"]
     support = _tree(assets, set(extra))
     for name, sha in extra.items():
         _copy_checked(assets / name, destination, name, sha, support)

@@ -5,6 +5,7 @@ import os
 import stat
 import tempfile
 import unittest
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from threading import Lock
@@ -57,7 +58,7 @@ class ExportTests(unittest.TestCase):
             add("weights/" + stage.filename, data)
             stages.append(replace(stage, sha256=digest(data)))
         auxiliary = {}
-        for name in package.AUXILIARY:
+        for name in (*package.DRAP_POSE, *package.DRAP_SUPPORT_FILES):
             data = name.encode()
             auxiliary[name] = digest(data)
             if name.startswith("dwpose/"):
@@ -67,7 +68,8 @@ class ExportTests(unittest.TestCase):
         add("config.json", b"{}")
         add("infer.py", b"raise AssertionError('never execute exports')")
         self.inventory.write_bytes(json.dumps(self.files).encode())
-        for change in (patch.object(package, "AUXILIARY", auxiliary),
+        for change in (patch.dict(package.DRAP_POSE, {n: auxiliary[n] for n in package.DRAP_POSE}),
+                       patch.dict(package.DRAP_SUPPORT_FILES, {n: auxiliary[n] for n in package.DRAP_SUPPORT_FILES}),
                        patch.dict(package.DRAP_STAGES, {self.quality: tuple(stages)}),
                        patch.dict(package.DRAP_INVENTORIES, {self.quality: digest(self.inventory.read_bytes())})):
             change.start()
@@ -77,6 +79,91 @@ class ExportTests(unittest.TestCase):
 
     def verify(self):
         return package.verify_drap_package(self.root, self.assets, self.manifest)
+
+    def load(self):
+        # Real manifest, snapshot, runtime selection and profile. Fake GPU and wheel only.
+        checkpoint = Mock()
+        checkpoint.keys.return_value = range(366)
+        checkpoint.get_slice.return_value.get_dtype.return_value = "BF16"
+        safe = SimpleNamespace(safe_open=lambda *a, **kw: nullcontext(checkpoint))
+        with (patch.dict(os.environ, DRAPIXAI_ENV="offline-evaluation", NODE_ENV="test",
+                         DRAPIXAI_TRYON_INTAKE_ENABLED="0", DRAPIXAI_OFFLINE_SCRATCH=str(self.base)),
+              patch.dict(engine.sys.modules, {"safetensors": safe, "fashn_vton": None, "fashn_human_parser": None}),
+              patch.object(engine.sys, "platform", "linux"),
+              patch("importlib.metadata.version", return_value="1.0.0") as version,
+              patch.object(torch, "__version__", "2.11.0+cu128"), patch.object(torch.version, "cuda", "12.8"),
+              patch.object(torch.cuda, "is_initialized", return_value=False),
+              patch.object(torch.cuda, "is_available", return_value=True),
+              patch.object(torch.cuda, "is_bf16_supported", return_value=True),
+              patch.object(engine, "_wheel"), patch.object(engine, "_check_loaded"),
+              patch.object(engine, "OutputSafetyChecker") as checker):
+            instance = engine.OfflineDrapEngine(self.root, self.assets, self.quality)
+            version.assert_called_once_with(f"drap-vton-{self.quality}")
+            checker.assert_called_once()
+            return instance
+
+    def test_parser_free_verification_and_load(self):
+        required = {"garment-preprocessing/u2net.onnx", "output-safety/feature_extractor/preprocessor_config.json",
+                    "output-safety/safety_checker/config.json", "output-safety/safety_checker/model.fp16.safetensors"}
+        for quality in ("hd", "standard"):
+            if quality != self.quality:
+                self.fixture(quality)
+            support = self.manifest["support"]
+            self.assertEqual((self.manifest["schema_version"], support["schema_version"], support["scope"]),
+                             (3, 1, "drap_vton"))
+            self.assertEqual(set(support["files"]), required)
+            self.assertFalse((self.assets / "human_parser").exists())
+            self.assertNotIn("fashn_vton", self.manifest["runtime"])
+            verified = self.verify()
+            self.assertEqual(self.load().profile("tops", "flat-lay").package_digest, verified["identity_sha256"])
+            for name in sorted(required):
+                with self.subTest(quality=quality, file=name):
+                    path = self.assets / name
+                    original = path.read_bytes()
+                    path.unlink()
+                    for check in (self.verify, self.load):
+                        with self.assertRaisesRegex(ValueError, "FILE_SET"):
+                            check()
+                    path.write_bytes(original[::-1])
+                    for check in (self.verify, self.load):
+                        with self.assertRaisesRegex(ValueError, "INTEGRITY"):
+                            check()
+                    path.write_bytes(original)
+
+    def test_reject_legacy_assets_and_changed_manifest(self):
+        for key, value in (("scope", "stock"), ("schema_version", 2), ("files", {})):
+            with patch.dict(self.manifest["support"], {key: value}), self.assertRaisesRegex(ValueError, "MANIFEST"):
+                self.verify()
+        (self.assets / "human_parser").mkdir()
+        for check in (self.verify, self.load):
+            with self.assertRaisesRegex(ValueError, "FILE_SET"):
+                check()
+
+    def test_runtime_isolation_and_version_pin(self):
+        with patch("importlib.metadata.version", return_value="0.0.1") as version:
+            for q in ("standard", "hd", None):
+                with self.assertRaisesRegex(RuntimeError, "RUNTIME_INCOMPATIBLE"):
+                    package.check_runtime(drap_quality=q)
+                version.assert_called_with(f"drap-vton-{q}" if q else "fashn-vton")
+        self.assertIn("human_parser/config.json", package.AUXILIARY)
+        self.assertIn("human_parser/model.safetensors", package.AUXILIARY)
+
+    def test_pose_validation_reuses_verified_sessions_without_stock(self):
+        instance = self.load()
+        pose = instance._pipe.pose.pose_estimation
+        for session in (pose.session_det, pose.session_pose):
+            session.get_providers.return_value = ["CPUExecutionProvider"]
+        wheel = Mock()
+        wheel.inference_detector.return_value = []
+        with (patch.object(engine, "_offline_only"),
+              patch.dict(engine.sys.modules, {"drap_vton_hd.pose.wholebody": wheel, "fashn_vton": None})):
+            estimator = instance.lower_body_pose_estimator()
+            self.assertEqual(estimator(Image.new("RGB", (20, 30))).person_count, 0)
+            self.assertIs(wheel.inference_detector.call_args.args[0], pose.session_det)
+            wheel.inference_pose.assert_not_called()
+            pose.session_pose.get_providers.return_value = ["CUDAExecutionProvider"]
+            with self.assertRaisesRegex(RuntimeError, "POSE_PROVIDER_INVALID"):
+                instance.lower_body_pose_estimator()
 
     def test_standard(self):
         self.fixture("standard")
@@ -137,7 +224,7 @@ class ExportTests(unittest.TestCase):
                 package.verify_drap_package(self.root, self.assets, package.drap_manifest("hd"))
 
     def test_missing_or_corrupt_support(self):
-        for name in package.AUXILIARY:
+        for name in (*package.DRAP_POSE, *package.DRAP_SUPPORT_FILES):
             path = self.root / "weights" / name if name.startswith("dwpose/") else self.assets / name
             with self.subTest(name=name):
                 data = path.read_bytes()
@@ -151,7 +238,7 @@ class ExportTests(unittest.TestCase):
 
     def test_reparse_symlink_and_hardlink(self):
         original = Path.lstat
-        for target in [self.base, self.inventory, self.paths[0], self.assets / "human_parser"]:
+        for target in [self.base, self.inventory, self.paths[0], self.assets / "output-safety"]:
             for mode, flags in [(stat.S_IFLNK, 0), (stat.S_IFREG, 0x400)]:
                 def changed(path):
                     return SimpleNamespace(st_mode=mode, st_file_attributes=flags) if path == target else original(path)
