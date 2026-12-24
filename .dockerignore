@@ -66,3 +66,4 @@ drapixai_ai/third_party
 # Local fine-tuned model packages are provisioned separately.
 /DRAP-VTON-STANDARD/
 /DRAP-VTON-HD/
+/Models/

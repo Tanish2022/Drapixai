@@ -55,3 +55,4 @@ deploy/private/
 # Local fine-tuned model packages are provisioned separately.
 /DRAP-VTON-STANDARD/
 /DRAP-VTON-HD/
+/Models/

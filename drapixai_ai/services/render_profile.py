@@ -5,7 +5,9 @@ from dataclasses import asdict, dataclass, replace
 from math import isfinite
 from pathlib import Path
 
-from drapixai_ai.services.fashn_package import NATIVE_SIZE, fine_tuned, release_cells, verify_package
+from drapixai_ai.services.fashn_package import (
+    CATEGORIES, DRAP_STAGES, NATIVE_SIZE, DrapStage, drap_manifest, fine_tuned, release_cells, verify_package,
+)
 from drapixai_ai.services.lower_body_artifacts import canonical_sha256, stock_identity, stock_upper_profile_digest
 
 BOTTOMS = {"jeans", "pants", "trousers", "shorts", "skirt", "leggings", "joggers"}
@@ -103,3 +105,44 @@ def worker_profile(config) -> str:
     return canonical_sha256([
         render_profile(config, *cell.split(":")).metadata() for cell in sorted(release_cells(config))
     ])
+
+
+@dataclass(frozen=True)
+class OfflineDrapProfile(RenderProfile):
+    stages: tuple[DrapStage, ...]
+    transition_seed: int | None
+    model_adapter: str = "drap-v2-offline"
+
+    def metadata(self) -> dict:
+        # JSON-native lists survive transport without tuple/list mismatches.
+        fields = {**asdict(self), "stages": [asdict(s) for s in self.stages]}
+        return {**fields, "render_profile_sha256": canonical_sha256(fields)}
+
+    def delivery_receipt(self, output_sha256: str) -> dict:
+        """Offline provenance only. Never issue a merchant acknowledgement or debit."""
+        from drapixai_ai.services.fashn_package import SHA
+
+        if not SHA.fullmatch(output_sha256):
+            raise ValueError("INVALID_OUTPUT_DIGEST")
+        return {**self.metadata(), "output_sha256": output_sha256, "billable": False}
+
+
+def offline_drap_profile(package_digest: str, quality: str, category: str, garment_photo_type: str,
+                         *, seed: int = 42, inference_steps: int | None = None) -> OfflineDrapProfile:
+    """Separate from dispatch_profile. Never inherit the stock 50-step default."""
+    manifest = drap_manifest(quality)
+    if canonical_sha256(manifest) != package_digest:
+        raise ValueError("MODEL_PACKAGE_CHANGED")
+    if category not in CATEGORIES or garment_photo_type not in ("model", "flat-lay"):
+        raise ValueError("INVALID_DRAP_CONDITIONING")
+    stages = DRAP_STAGES[quality]
+    total = sum(s.steps for s in stages)
+    if (type(seed) is not int or not 0 <= seed < 2**32
+            or (inference_steps is not None and (type(inference_steps) is not int or inference_steps != total))):
+        raise ValueError("INVALID_RENDER_PARAMETERS")
+    identity = canonical_sha256([package_digest, quality, category, garment_photo_type, seed])
+    return OfflineDrapProfile(
+        package_digest, category, quality, garment_photo_type, *NATIVE_SIZE[quality], seed, total,
+        manifest["schedule"]["guidance"], True, False, f"drap-v2-{identity}", "png:native",
+        stages, seed + 1 if quality == "hd" else None,
+    )
