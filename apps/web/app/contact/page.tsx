@@ -1,4 +1,5 @@
 import SupportTargets from './SupportTargets';
+import GrievanceContact from '@/app/components/GrievanceContact';
 import type { Metadata } from 'next';
 import { DISCOVERY_PAGES } from '@/app/lib/discovery-pages';
 import LegalPage from '@/app/components/LegalPage';
@@ -11,9 +12,14 @@ export default function ContactPage() {
     <LegalPage
       eyebrow="Contact"
       title="Contact DrapixAI"
+      updatedLabel="Contact details updated December 25, 2026"
       summary="Contact us about support, sales, billing or privacy. Describe your request briefly and include an account reference only when needed. Do not send passwords, API keys, payment-card details or shopper photos."
       sections={[
         ...businessIdentitySections(),
+        {
+          heading: 'Grievance Officer',
+          body: [<GrievanceContact key="grievance" />],
+        },
         {
           heading: 'General Support',
           body: [

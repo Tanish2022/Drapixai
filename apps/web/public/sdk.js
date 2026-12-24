@@ -54,7 +54,105 @@
     }
   }
 
-  function createWatermarkedBlob(imageUrl) {
+  // Only encode a fresh canvas copy. The preview blob and delivery proof always
+  // refer to the original response, never the marked file.
+  var disclosure = 'AI-Generated Virtual Try-On';
+  var software = 'DrapixAI';
+
+  function exportXmp() {
+    var id = Array.from(crypto.getRandomValues(new Uint8Array(16)), function (n) {
+      return n.toString(16).padStart(2, '0');
+    }).join('');
+    return '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
+      '<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/"' +
+      ' xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" xmp:CreatorTool="' + software + '"' +
+      ' Iptc4xmpExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia">' +
+      '<dc:identifier>urn:drapixai:virtual-try-on:sdk:' + id + '</dc:identifier>' +
+      '<dc:description><rdf:Alt><rdf:li xml:lang="x-default">' + disclosure + '</rdf:li></rdf:Alt></dc:description>' +
+      '</rdf:Description></rdf:RDF></x:xmpmeta>';
+  }
+
+  function pngText(type, value) {
+    var payload = new TextEncoder().encode(type + value);
+    var chunk = new Uint8Array(payload.length + 8);
+    var view = new DataView(chunk.buffer);
+    view.setUint32(0, payload.length - 4);
+    chunk.set(payload, 4);
+    var crc = 0xffffffff;
+    for (var byte of payload) {
+      crc ^= byte;
+      for (var bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+    view.setUint32(chunk.length - 4, ~crc);
+    return chunk;
+  }
+
+  function webpChunk(type, data) {
+    var chunk = new Uint8Array(8 + data.length + (data.length & 1));
+    chunk.set(new TextEncoder().encode(type));
+    new DataView(chunk.buffer).setUint32(4, data.length, true);
+    chunk.set(data, 8);
+    return chunk;
+  }
+
+  function exportExif() {
+    // Little-endian TIFF with just ImageDescription and Software. Never
+    // propagate the source photo's location, device or user metadata.
+    var description = new TextEncoder().encode(disclosure + '\0');
+    var tool = new TextEncoder().encode(software + '\0');
+    var second = 38 + description.length + (description.length & 1);
+    var bytes = new Uint8Array(second + tool.length);
+    var view = new DataView(bytes.buffer);
+    bytes.set([73, 73, 42, 0, 8, 0, 0, 0, 2, 0]);
+    function ascii(entry, tag, offset, value) {
+      view.setUint16(entry, tag, true);
+      view.setUint16(entry + 2, 2, true);
+      view.setUint32(entry + 4, value.length, true);
+      view.setUint32(entry + 8, offset, true);
+      bytes.set(value, offset);
+    }
+    ascii(10, 0x010e, 38, description);
+    ascii(22, 0x0131, second, tool);
+    return bytes;
+  }
+
+  async function markCanvasBlob(blob, width, height) {
+    var header = new Uint8Array(await blob.slice(0, 33).arrayBuffer());
+    var view = new DataView(header.buffer);
+    if (blob.type === 'image/png' && view.getUint32(0) === 0x89504e47 &&
+        view.getUint32(4) === 0x0d0a1a0a && view.getUint32(8) === 13 &&
+        view.getUint32(12) === 0x49484452 && view.getUint32(16) === width && view.getUint32(20) === height) {
+      return new Blob([header, pngText('tEXt', 'Software\0' + software),
+        pngText('tEXt', 'Description\0' + disclosure),
+        pngText('iTXt', 'XML:com.adobe.xmp\0\0\0\0\0' + exportXmp()), blob.slice(33)], { type: blob.type });
+    }
+    if (blob.type !== 'image/webp' || view.getUint32(0) !== 0x52494646 ||
+        view.getUint32(8) !== 0x57454250 || view.getUint32(4, true) !== blob.size - 8) {
+      throw new Error('EXPORT_FORMAT_INVALID');
+    }
+    // Only consume browser canvas encodings. Upgrade simple VP8/VP8L to
+    // extended WebP, preserving any existing alpha and colour-profile flags.
+    var kind = String.fromCharCode.apply(null, header.slice(12, 16));
+    var extended = kind === 'VP8X';
+    var flags = 0;
+    if (extended) {
+      if (view.getUint32(16, true) !== 10 || (header[20] & ~0x30)) throw new Error('EXPORT_FORMAT_INVALID');
+      flags = header[20];
+    } else if (kind === 'VP8L') {
+      if (header[24] & 0x10) flags = 0x10;
+    } else if (kind !== 'VP8 ') throw new Error('EXPORT_FORMAT_INVALID');
+    var vp8x = new Uint8Array(10);
+    var dimensions = new DataView(vp8x.buffer);
+    vp8x[0] = flags | 0x0c;
+    dimensions.setUint32(4, width - 1, true);
+    for (var i = 0; i < 3; i++) vp8x[7 + i] = (height - 1) >>> (8 * i);
+    var body = new Blob([webpChunk('VP8X', vp8x), blob.slice(extended ? 30 : 12),
+      webpChunk('EXIF', exportExif()), webpChunk('XMP ', new TextEncoder().encode(exportXmp()))]);
+    view.setUint32(4, body.size + 4, true);
+    return new Blob([header.slice(0, 12), body], { type: blob.type });
+  }
+
+  function createWatermarkedBlob(imageUrl, format) {
     return new Promise(function (resolve, reject) {
       var image = new Image();
       image.crossOrigin = 'anonymous';
@@ -66,39 +164,32 @@
           var context = canvas.getContext('2d');
           context.drawImage(image, 0, 0, canvas.width, canvas.height);
 
-          var watermarkText = 'DrapixAI';
-          var fontSize = Math.max(18, Math.round(canvas.width * 0.026));
-          var padding = Math.max(18, Math.round(canvas.width * 0.028));
+          var watermarkText = disclosure + ' · ' + software;
+          var fontSize = Math.max(14, Math.round(canvas.width * 0.032));
+          var padding = Math.ceil(fontSize * 0.65);
           context.font = '700 ' + fontSize + 'px Arial, sans-serif';
-          context.textAlign = 'right';
-          context.textBaseline = 'bottom';
-
-          var metrics = context.measureText(watermarkText);
-          var textWidth = metrics.width;
-          var boxWidth = textWidth + 24;
-          var boxHeight = fontSize + 18;
-          var x = canvas.width - padding;
-          var y = canvas.height - padding;
-
-          context.fillStyle = 'rgba(5, 8, 22, 0.62)';
-          context.beginPath();
-          if (typeof context.roundRect === 'function') {
-            context.roundRect(x - boxWidth, y - boxHeight, boxWidth, boxHeight, 12);
-          } else {
-            context.rect(x - boxWidth, y - boxHeight, boxWidth, boxHeight);
-          }
-          context.fill();
-
-          context.fillStyle = 'rgba(255,255,255,0.94)';
-          context.fillText(watermarkText, x - 12, y - 10);
+          context.textAlign = 'center';
+          context.textBaseline = 'middle';
+          var wrap = context.measureText(watermarkText).width + padding * 2 > canvas.width;
+          var lines = wrap ? [disclosure, software] : [watermarkText];
+          var lineHeight = Math.ceil(fontSize * 1.3);
+          var boxHeight = lines.length * lineHeight + padding * 2;
+          if (canvas.width < 200 || canvas.height < boxHeight) throw new Error('EXPORT_TOO_SMALL');
+          var top = canvas.height - boxHeight;
+          context.fillStyle = '#101712';
+          context.fillRect(0, top, canvas.width, boxHeight);
+          context.fillStyle = '#ffffff';
+          lines.forEach(function (line, index) {
+            context.fillText(line, canvas.width / 2, top + padding + (index + 0.5) * lineHeight, canvas.width - 2 * padding);
+          });
 
           canvas.toBlob(function (blob) {
             if (!blob) {
               reject(new Error('EXPORT_FAILED'));
               return;
             }
-            resolve(blob);
-          }, 'image/png');
+            markCanvasBlob(blob, canvas.width, canvas.height).then(resolve, reject);
+          }, format === 'webp' ? 'image/webp' : 'image/png', 0.95);
         } catch (error) {
           reject(error);
         }
@@ -361,6 +452,7 @@
         privacyUrl: sanitizeNavigationUrl(options.privacyUrl || 'https://drapixai.com/privacy') || 'https://drapixai.com/privacy',
         timeoutMs: Number(options.timeoutMs || 20000),
         enableDownload: options.enableDownload !== false,
+        exportFormat: options.exportFormat === 'webp' ? 'webp' : 'png',
         adaptBrandTheme: options.adaptBrandTheme !== false,
         primaryGradient: options.primaryGradient || null,
         buyButtonText: options.buyButtonText || 'Buy this item',
@@ -568,7 +660,7 @@
           '        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;margin-bottom:14px;">',
           '          <div>',
           '            <div style="font-size:18px;font-weight:700;">Your try-on preview is ready</div>',
-          '            <div id="drapix-result-meta" style="font-size:12px;color:', escapeHtml(theme.mutedText), ';margin-top:4px;">', config.enableDownload ? 'Download and Share exports include a small DrapixAI watermark in the bottom-right corner.' : 'Share exports include a small DrapixAI watermark in the bottom-right corner.', '</div>',
+          '            <div id="drapix-result-meta" style="font-size:12px;color:', escapeHtml(theme.mutedText), ';margin-top:4px;">Exports include an AI disclosure and embedded source information.</div>',
           '          </div>',
           '          <div style="display:flex;gap:10px;flex-wrap:wrap;">',
           '            <button id="drapix-buy" type="button" style="display:inline-flex;align-items:center;justify-content:center;padding:10px 16px;border-radius:', escapeHtml(theme.buttonRadius), ';border:none;background:', escapeHtml(theme.primaryGradient), ';color:#fff;font-weight:700;cursor:pointer;font-family:', escapeHtml(theme.fontFamily), ';">', escapeHtml(config.buyButtonText), '</button>',
@@ -823,14 +915,14 @@
           if (!activeResultUrl) {
             throw new Error('RESULT_NOT_READY');
           }
-          return createWatermarkedBlob(activeResultUrl);
+          return createWatermarkedBlob(activeResultUrl, config.exportFormat);
         }
 
         async function handleDownload() {
           try {
             status.textContent = 'Preparing watermarked download...';
             var blob = await exportWatermarkedBlob();
-            downloadBlob(blob, 'drapixai-tryon.png');
+            downloadBlob(blob, 'drapixai-tryon.' + (blob.type === 'image/webp' ? 'webp' : 'png'));
             status.textContent = 'Downloaded your watermarked DrapixAI result.';
           } catch (error) {
             status.textContent = 'Unable to prepare the download right now.';
@@ -841,7 +933,8 @@
           try {
             status.textContent = 'Preparing shareable result...';
             var blob = await exportWatermarkedBlob();
-            var file = new File([blob], 'drapixai-tryon.png', { type: 'image/png' });
+            var extension = blob.type === 'image/webp' ? 'webp' : 'png';
+            var file = new File([blob], 'drapixai-tryon.' + extension, { type: blob.type });
 
             if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
               await navigator.share({
@@ -853,7 +946,7 @@
               return;
             }
 
-            downloadBlob(blob, 'drapixai-tryon-share.png');
+            downloadBlob(blob, 'drapixai-tryon-share.' + extension);
             status.textContent = 'Your browser does not support direct file sharing here, so we downloaded the watermarked result instead.';
           } catch (error) {
             status.textContent = 'Unable to share the result right now.';
@@ -1039,7 +1132,7 @@
             if (resultMeta) {
               var latencyText = metadata.latencyMs ? ' - ' + (metadata.latencyMs / 1000).toFixed(1) + 's' : '';
               var scoreText = typeof metadata.qualityScore === 'number' ? ' - score ' + metadata.qualityScore.toFixed(2) : '';
-              resultMeta.textContent = (metadata.confidenceBadge || 'Review') + scoreText + latencyText + (config.enableDownload ? '. Download and Share exports include a small DrapixAI watermark.' : '. Share exports include a small DrapixAI watermark.');
+              resultMeta.textContent = (metadata.confidenceBadge || 'Review') + scoreText + latencyText + '. Exports include an AI disclosure and embedded source information.';
             }
             resultShell.style.display = 'block';
             progressBar.style.width = '100%';

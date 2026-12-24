@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { DISCOVERY_PAGES } from '@/app/lib/discovery-pages';
 import { BUSINESS_DETAILS } from '@/app/lib/business-details';
 import LegalPage from '@/app/components/LegalPage';
+import GrievanceContact from '@/app/components/GrievanceContact';
 
 export const metadata: Metadata = DISCOVERY_PAGES['/privacy'];
 
@@ -10,14 +11,14 @@ export default function PrivacyPage() {
     <LegalPage
       eyebrow="Privacy Policy"
       title="Privacy Policy"
-      updatedLabel="Notice updated December 17, 2026 · Shopper photo consent version 2026-10-18"
+      updatedLabel="Notice updated December 25, 2026 · Shopper photo consent version 2026-10-18"
       summary="This policy explains what information DrapixAI collects when merchants and shoppers use virtual try-on, how we use it, and how we protect it."
       sections={[
         {
           heading: 'Who Operates DrapixAI',
           body: [
-            `DrapixAI is operated by ${BUSINESS_DETAILS.legalName}, registered in India with limited liability (LLPIN ${BUSINESS_DETAILS.llpin}). Our registered office is ${BUSINESS_DETAILS.address}.`,
-            'Email support@drapixai.com or call +91 63510 79022 for enquiries, privacy requests or grievances. See /contact for the business contact details.',
+            `DrapixAI is operated by ${BUSINESS_DETAILS.legalName}, registered in India with limited liability (LLPIN ${BUSINESS_DETAILS.llpin}).`,
+            <GrievanceContact key="grievance" />,
           ],
         },
         {
@@ -28,6 +29,7 @@ export default function PrivacyPage() {
             'For security and account terms we record events such as sign-in and key changes, agreement version and acceptance time. Some security records contain a hashed IP address. The on-page support assistant matches questions in your browser. If you email support, we receive the information you include in that email.',
             'The current preview requires an adult shopper and an adult photo. We record the adult declaration with the permission decision. Under-18 access is closed while guardian verification is pending.',
             'When shoppers use try-on features, DrapixAI transiently processes the submitted person photo and generated preview only to complete that requested try-on. We also process the selected product, the permission decision, result status, timing and any feedback you submit about the preview. Merchants supply garment images and product mappings for their catalogs.',
+            'When you download or share a try-on through our storefront widget, your browser adds a visible AI disclosure and file metadata naming DrapixAI, the generation method and an export identifier. This metadata does not include your name, store account or original photo details. The recipient or sharing service may keep or change your exported copy.',
           ],
         },
         {
@@ -64,10 +66,17 @@ export default function PrivacyPage() {
           ],
         },
         {
-          heading: 'Third-Party Services',
+          heading: 'Subprocessor Register and Other Providers',
           body: [
-            'Service delivery may involve hosting, database, storage, email, authentication and payment providers. If you choose Google sign-in, Google processes that sign-in. If a merchant enables Shopify or hosted billing, those services process the relevant store or payment information. A software integration alone does not mean a provider receives every category of your data.',
-            'The production provider list, processing countries and any required contractual transfer safeguards must be confirmed for a commercial deployment. Request the applicable processing terms and recipient details before sharing production customer data; this page does not claim a completed vendor or international-transfer review.',
+            'These providers support private staging or the features described below. A region identifies a configured service location. Support, backups and onward processing may involve other countries. Some providers may act independently for their own purposes.',
+            <><strong>Oracle Cloud Infrastructure</strong> — Mumbai, India. Hosts the staging website and API and handles network traffic and service logs.</>,
+            <><strong>Amazon Web Services S3 and KMS</strong> — Mumbai, India (ap-south-1). Stores encrypted archives and manages encryption keys. Merchant asset storage is planned in this region.</>,
+            <><strong>Neon PostgreSQL</strong> — Singapore (AWS ap-southeast-1) for staging. Stores account, store, consent, usage, billing and audit records. This involves processing outside India.</>,
+            <><strong>Google OAuth</strong> — optional sign-in. Google handles authentication and returns permitted account information, including your email. Processing may occur internationally. Specific locations are under review.</>,
+            <><strong>Razorpay</strong> — India. Hosted checkout and payment processing, including transaction and subscription references. Staging uses test mode.</>,
+            <><strong>Shopify</strong> — optional merchant integration for the catalog and storefront data described above. Processing may occur internationally depending on the merchant’s Shopify services.</>,
+            <><strong>Resend and Zoho Mail</strong> — Resend delivers transactional messages and reports delivery events. Zoho Mail handles support correspondence. Email processing locations remain under review.</>,
+            'Before commercial deployment, legal counsel must confirm the final production regions, provider roles, data processing agreements (DPAs) and international transfer safeguards. Sign-off is pending. Contact us for the current arrangements before sharing production customer data.',
           ],
         },
         {

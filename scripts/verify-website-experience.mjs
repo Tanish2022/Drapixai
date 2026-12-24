@@ -85,7 +85,7 @@ const run = async () => {
   Object.assign(env,{DRAPIXAI_GOOGLE_AUTH_ENABLED:'1', GOOGLE_CLIENT_ID:'fixture.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET:'synthetic-runtime-only-secret'});
   next=spawn(process.execPath,['node_modules/next/dist/bin/next','start','-H','127.0.0.1','-p',String(port)],{cwd:web,env,windowsHide:true,stdio:['ignore','pipe','pipe']});next.stdout.on('data',d=>serverLog=(serverLog+d).slice(-32768));next.stderr.on('data',d=>serverLog=(serverLog+d).slice(-32768));
   let live=false;for(let i=0;i<80;i++){assert.equal(next.exitCode,null);if((await fetch(origin+'/auth/login').catch(()=>null))?.ok){live=true;break;}await delay(250);}assert.ok(live);
-  browser=await chromium.launch({channel:'chrome',headless:true});const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
+  browser=await chromium.launch({channel:'chrome',headless:true,args:process.env.DRAPIXAI_CPU_ONLY==='1'?['--disable-gpu']:[]});const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
   await context.route('**/*',route=>{const url=new URL(route.request().url());if([origin,apiOrigin].includes(url.origin)||['data:','blob:'].includes(url.protocol))return route.continue();report.externalRequestsBlocked.push(url.origin);return route.abort();});
   const embedRequests = [];
   await context.route(env.NEXT_PUBLIC_DEMO_VIDEO_URL, async route => {
@@ -258,7 +258,24 @@ const run = async () => {
     }
     throw error;
   } finally { await mobile.close(); }
-  for(const route of publicRoutes){await go(route);await scan(route);}
+  for(const route of publicRoutes){
+    await go(route);
+    await scan(route);
+    if (route === '/privacy' || route === '/contact') {
+      const officer = page.locator('article p').filter({hasText:'Tanish Patel — Designated Partner & Grievance Officer'});
+      assert.equal(await officer.count(), 1);
+      assert.match(await officer.innerText(), /Ahmedabad, Gujarat 380060, India/);
+      assert.equal(await officer.getByRole('link',{name:'support@drapixai.com'}).getAttribute('href'),'mailto:support@drapixai.com');
+      assert.equal(await officer.getByRole('link',{name:'+91 63510 79022'}).getAttribute('href'),'tel:+916351079022');
+      if (route === '/privacy') {
+        const register = await page.locator('article section').filter({hasText:'Subprocessor Register'}).innerText();
+        for (const term of ['Oracle Cloud Infrastructure','Mumbai, India','S3 and KMS','ap-south-1','Neon PostgreSQL',
+          'Singapore','ap-southeast-1','Google OAuth','Razorpay','Shopify','Resend','Zoho Mail','DPAs','Sign-off is pending']) {
+          assert.ok(register.includes(term), 'Missing register disclosure: ' + term);
+        }
+      }
+    }
+  }
   pass('All public pages, archived/current terms, account forms and 404 states scanned');
   await go('/changelog');
   assert.ok((await page.locator('main').innerText()).includes('Merchant preview and billing guide'));

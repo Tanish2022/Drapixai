@@ -163,7 +163,8 @@ async function main() {
   const base = `http://127.0.0.1:${server.address().port}`;
   let browser;
   try {
-    browser = await chromium.launch({ channel: 'chrome', headless: true });
+    browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-gpu'] });
+    await require('./test-sdk-export.cjs')(browser);
     await checkTheme(browser);
     const page = await browser.newPage();
     const pageErrors = [];

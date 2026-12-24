@@ -73,8 +73,38 @@ not increase candidate count, inference steps, or GPU concurrency during recover
 5. Determine affected tenants, shopper images, fields, time window, and exfiltration likelihood.
 6. Eradicate the entry point, patch, rebuild from trusted images, and restore only verified data.
 7. Run tenant-isolation, replay, upload, authorization, dependency, image, and external penetration retests.
-8. Notify customers and regulators according to counsel-approved timelines. Do not claim no data loss without evidence.
+8. Run the reporting clocks below in parallel from discovery or receipt. Never wait for remediation or a final root cause. Coordinate further customer and regulator notices with counsel.
 9. Publish an internal root-cause report with corrective owners and deadlines.
+
+## India complaints and urgent orders
+
+Apply these response targets around the clock while counsel confirms which intermediary duties apply to each feature. Public support hours do not stop an escalation clock. The [IT Rules as amended in 2026](https://www.meity.gov.in/static/uploads/2026/03/0b576f2071694b52e4cd6bb1b6dfab1e.pdf) and [MeitY FAQ](https://www.meity.gov.in/static/uploads/2026/02/49d4c4b42fc2d3dce00e0fdcf7ed1389.pdf) govern the classifications below.
+
+1. On receipt by any channel, record the earliest receipt in UTC and IST, case ID, affected service, minimal locator, owner and deadlines. Immediately page Tanish Patel (Designated Partner & Grievance Officer) and the on-call technical lead. Escalate an unacknowledged page to the backup responder within 10 minutes. Maintain monitored cover outside business hours and test the rota before launch.
+2. Acknowledge complaints within 24 hours and urgent complaints immediately. Acknowledge official notices on receipt. Apply the shortest relevant deadline and run concurrent safety and cyber reporting duties independently.
+
+| Trigger | Deadline from receipt | Required action |
+| --- | --- | --- |
+| Individual or representative reports prima facie intimate exposure, nudity, sexual content, non-consensual intimate imagery (NCII) or electronic impersonation including morphed images, Rule 3(2)(b) | 2 hours | Take all reasonable and practicable measures to remove or disable access. Restrict retrieval and sharing, check cached copies and urgently coordinate with the merchant. Do not require the victim to resend images. |
+| Competent court order or qualifying reasoned notice from an authorised government officer, Rule 3(1)(d) | 3 hours | Counsel validates authority, scope and specific locators immediately. Remove or disable the identified unlawful content and record the action and response. Escalate doubts immediately without restarting the clock. |
+| Individual removal or disabling complaint under Rule 3(1)(b), excluding (i), (iv) and (xi), Rule 3(2)(a)(i) proviso | 36 hours | Review and resolve expeditiously, disable where warranted and communicate the decision. Apply the two-hour rule first when relevant. |
+| Other grievances under Rule 3(2)(a)(i) | 7 calendar days | Resolve, explain the outcome and available appeal route, and record delivery. |
+
+3. Preserve required removed material and associated records separately under restricted legal hold where Rule 3(1)(g) applies for 180 days or longer if lawfully directed. Do not copy images into tickets or ordinary logs. Escalate child safety and mandatory criminal reporting immediately to counsel and the appropriate authority. Verify restrictions, retain timestamps and evidence of notifications, then close with officer review.
+4. At least once every three months, the officer sends or displays a plain-language policy reminder under Rule 3(1)(c). Cover the rules, privacy policy, agreement, disabling content or access, potential legal consequences and mandatory reporting. Record version, audience, delivery failures and next due date.
+
+For synthetically generated information (SGI), check visible labels and machine-readable provenance on downloaded and shared files. Verify the tool identifier without including shopper data. Escalate stripped or missing disclosure. The SDK export check alone cannot demonstrate compliance for previews, third-party redistribution or direct APIs. Require counsel review of applicability and provenance durability before public release.
+
+Run `npm run test:sdk-deadline` with Playwright and Chrome. The SDK defaults to PNG. Set `exportFormat: 'webp'` on initialisation to request WebP. Browsers without WebP encoding can return a labelled PNG. Both formats must show “AI-Generated Virtual Try-On”, identify DrapixAI and carry the [IPTC trainedAlgorithmicMedia identifier](https://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia) in XMP. Check that the preview hash and single delivery proof remain unchanged. Embedded fields are descriptive, not a tamper-proof signature. A third-party platform may strip them during re-encoding.
+
+## CERT-In incident response
+
+Follow the [28 April 2022 Directions, clauses (i)–(iv) and Annexures I–II](https://www.cert-in.org.in/PDF/CERT-In_Directions_70B_28.04.2022.pdf). Treat these as operational requirements, not evidence of completed registration or deployed controls.
+
+- **Designated point of contact (POC).** The security owner must designate a primary and deputy with 24-hour coverage, submit the Annexure II particulars to info@cert-in.org.in and keep them current. Store the filing receipt and tested contacts privately. Confirm designation before launch. The public grievance role alone does not establish a CERT-In filing.
+- **Within 6 hours** of noticing or being informed of an Annexure I incident, the POC or backup reports it to CERT-In via incident@cert-in.org.in. Include attacks and malicious or suspicious activity affecting AI/ML systems, servers or applications, data breaches, leaks and unauthorised access. Page immediately, classify against the full annexure and record the earliest trigger. Submit available facts, times, affected systems, impact, containment and contact details first. Provide required logs securely, retain the receipt, follow up with missing details and meet any shorter direction. Do not wait for a vendor or final investigation.
+- **Clock integrity.** Operations synchronises ICT clocks to NIC or NPL NTP servers or a time source traceable to them. Check synchronisation and offset daily and after boot. Alert on drift or loss of sync, record corrections and preserve the original event times.
+- **ICT logs.** Enable logging across ICT systems and maintain a secure rolling 180-day copy in Mumbai, India, including relevant application, identity, infrastructure, storage and AI security events. Restrict and audit access, encrypt in transit and at rest, monitor ingestion gaps and test retrieval monthly. Exclude credentials, tokens, request bodies and shopper images. Verify India retention separately from the Singapore database, preserve legal holds and supply logs when required.
 
 ## Backup and restore
 
