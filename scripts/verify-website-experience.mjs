@@ -316,7 +316,9 @@ const run = async () => {
   }
   assert.ok((await page.locator('#pay-as-you-go-api:visible').innerText()).includes('₹' + price(apiMetered.unitAmountMinor, 'en-IN') + ' per successful'));
   const paidTrial = await page.locator('#paid-trial:visible').innerText();
-  assert.ok(paidTrial.includes(regionalFee) && paidTrial.includes(abroad) && paidTrial.includes(publicTrial.quota + ' confirmed Standard'));
+  const supportedMarketFee = 'US$' + price(publicTrial.amountMinor.USD,'en-US') + ' in other supported markets';
+  assert.ok(paidTrial.includes(regionalFee) && paidTrial.includes(supportedMarketFee) && paidTrial.includes(publicTrial.quota + ' confirmed Standard'));
+  assert.ok(paidTrial.includes('either INR or USD') && !paidTrial.includes('EUR'));
   assert.ok(paidTrial.includes(publicTrial.reminderHours+' hours') && !paidTrial.includes(pair(trial.amountMinor)));
   assert.ok((await monthly.innerText()).includes('confirms delivery of an approved preview'));
   for (const [selector,expected] of [['#top-ups',topUp.minimum+' credits'],['#founder-offer',founders.slots+' places'],['#pay-as-you-go-api details','Active AutoPay is required']]) {
