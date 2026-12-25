@@ -13,7 +13,10 @@ function getSafeNextPath() {
   if (typeof window === 'undefined') return '/onboarding';
   const requested = new URLSearchParams(window.location.search).get('next');
   if (requested?.startsWith('/') && !requested.startsWith('//') && !/[\\\u0000-\u001f\u007f]/.test(requested)) {
-    return requested;
+    // A browser retains the section after a sign-in redirect, but the server
+    // never receives it. Keep simple workspace anchors on the validated path.
+    const hash = window.location.hash;
+    return !requested.includes('#') && /^#[a-z][a-z0-9-]{0,64}$/.test(hash) ? requested + hash : requested;
   }
   return '/onboarding';
 }
@@ -70,7 +73,7 @@ export default function LoginPage() {
   };
 
   return (
-    <main className="min-h-screen bg-[#fbfcf9] text-[#172019]">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#fbfcf9] text-[#172019]">
       <header className="border-b border-black/10">
         <div className="mx-auto flex min-h-20 max-w-[1440px] items-center justify-between px-5 sm:px-8 lg:px-12">
           <Link href="/" className="flex items-center" aria-label="DrapixAI home">

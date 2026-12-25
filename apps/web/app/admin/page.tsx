@@ -267,7 +267,7 @@ export default function AdminDashboard() {
   if (loadError) return <LoadFailure title="Administration data is unavailable" message={loadError} />;
   if (!overview || !website || !ops) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f4f6f2] text-[#172019]">
+      <main id="main-content" tabIndex={-1} className="flex min-h-screen items-center justify-center bg-[#f4f6f2] text-[#172019]">
         <h1 role="status" className="text-[#68736b]">Loading administration data...</h1>
       </main>
     );
@@ -298,7 +298,7 @@ export default function AdminDashboard() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1440px] px-5 py-10 sm:px-8 lg:px-12">
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1440px] px-5 py-10 sm:px-8 lg:px-12">
         <FeedbackMessage feedback={feedback} onDismiss={dismiss} />
         <div className="mb-10 border-b border-black/10 pb-8"><p className="text-xs font-bold uppercase text-[#31725b]">Internal operations</p><h1 className="mt-4 font-serif text-4xl leading-tight">Quality and launch control.</h1><p className="mt-3 max-w-3xl text-sm leading-6 text-[#68736b]">Review platform health, generated results, garment certification, latency, warnings, and customer-facing approval decisions.</p></div>
 

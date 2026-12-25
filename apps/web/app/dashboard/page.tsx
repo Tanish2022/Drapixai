@@ -1,6 +1,6 @@
 'use client';
 
-import { bottomsBeta, uploadCategories, readyTops } from '../lib/product-info';
+import { catalogOnlyMessage, garmentFamilies, garmentSummary, uploadCategories, unsupportedGarmentNotice, readyTops, type GarmentFamily } from '../lib/product-info';
 import { getMerchantSetup } from '../lib/merchant-onboarding';
 import CatalogProductSelect from './CatalogProductSelect';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -163,13 +163,14 @@ export default function Dashboard() {
   const [otherPreview, setOtherPreview] = useState('');
   const [garmentUploadId, setGarmentUploadId] = useState('');
   const [garmentUploadCategory, setGarmentUploadCategory] = useState('');
-  const [garmentUploadType, setGarmentUploadType] = useState<'upper' | 'lower'>('upper');
+  const [garmentUploadType, setGarmentUploadType] = useState<GarmentFamily>('upper');
   const [garmentFile, setGarmentFile] = useState<File | null>(null);
   const [garmentStatus, setGarmentStatus] = useState('');
   const [catalogCsvFile, setCatalogCsvFile] = useState<File | null>(null);
   const [catalogSyncStatus, setCatalogSyncStatus] = useState('');
   const [bulkGarmentFiles, setBulkGarmentFiles] = useState<File[]>([]);
-  const [bulkGarmentType, setBulkGarmentType] = useState<'upper' | 'lower'>('upper');
+  const [bulkCategory, setBulkCategory] = useState('');
+  const [bulkGarmentType, setBulkGarmentType] = useState<GarmentFamily>('upper');
   const [bulkGarmentStatus, setBulkGarmentStatus] = useState('');
   const [selectedProducts, setSelectedProducts] = useState<Record<string, string>>({});
   const [matchStatusMessage, setMatchStatusMessage] = useState('');
@@ -410,14 +411,14 @@ export default function Dashboard() {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           const message = getApiErrorMessage(data, 'Check the latest product status before retrying.', res.status);
-          setCatalogSyncStatus(`${syncedCount} products confirmed before the current batch. ${message}`);
+          setCatalogSyncStatus(`${syncedCount} products saved before the current batch. ${message}`);
           setToast(message, 'error');
           return;
         }
         syncedCount += data.items.length;
         skippedCount += data.skipped.length;
       }
-      setCatalogSyncStatus(`Synced ${syncedCount} products.${skippedCount ? ` Rows skipped: ${skippedCount}.` : ''}`);
+      setCatalogSyncStatus(`Synced ${syncedCount} products.${skippedCount ? ` Rows skipped: ${skippedCount}. Check the garment family and product type. ${unsupportedGarmentNotice}` : ''}`);
       setToast(`Catalog discovery complete. ${syncedCount} products are now available for matching.`);
       setCatalogCsvFile(null);
       await Promise.all([refreshUsage(), refreshGarments(), refreshCatalog()]);
@@ -433,10 +434,11 @@ export default function Dashboard() {
       return;
     }
 
-    setBulkGarmentStatus(`Uploading ${bulkGarmentType === 'lower' ? 'bottoms' : 'tops'}...`);
+    setBulkGarmentStatus(`Uploading ${garmentFamilies[bulkGarmentType]}...`);
 
     const form = new FormData();
     form.append('garment_type', bulkGarmentType);
+    if (bulkCategory) form.append('category', bulkCategory);
     bulkGarmentFiles.forEach((file) => {
       form.append('cloth_images', file);
     });
@@ -456,16 +458,14 @@ export default function Dashboard() {
 
     if (!Array.isArray(data?.items)) throw new WebsiteError('The upload response was incomplete. Refresh garment status before retrying.');
     const items = data.items;
-    const successCount = items.filter((item: { cacheKey?: string }) => Boolean(item.cacheKey)).length;
-    const failedCount = items.length - successCount;
-    const firstFailure = items.find((item: { message?: string; error?: string }) => item.message || item.error);
-    const betaCount = items.filter((item: { supportLevel?: string }) => item.supportLevel === 'beta' || item.supportLevel === 'future_lower_beta').length;
-    setBulkGarmentStatus(
-      failedCount && firstFailure
-        ? `Uploaded ${successCount} garments. ${failedCount} file(s) failed. ${getApiErrorMessage(firstFailure, 'Review the rejected uploads and use isolated garment-only images.')}`
-        : `Uploaded ${successCount} garments.${betaCount ? ` ${betaCount} beta-category item(s) still need closer preview review.` : ''}${failedCount ? ` ${failedCount} files still need cleaner garment assets.` : ''}`
-    );
-    setToast(`${successCount} garment(s) prepared. ${failedCount} failed or need attention. Review each status before continuing.`, failedCount ? 'error' : 'success');
+    const saved = items.filter((item: GarmentItem) => item.status === 'catalog_only').length;
+    const prepared = items.filter((item: GarmentItem) => !!item.cacheKey).length;
+    const failedCount = items.length - prepared - saved;
+    const firstFailure = items.find((item: {error?: string}) => item.error);
+    const result = `${prepared} sent for review. ${saved} saved to the catalog only. ${failedCount} failed.`;
+    setBulkGarmentStatus(result + (saved ? ' ' + catalogOnlyMessage : '') +
+      (firstFailure ? ' ' + getApiErrorMessage(firstFailure, 'Check each photo and selected product type.') : ''));
+    setToast(result, failedCount ? 'error' : 'success');
     setBulkGarmentFiles([]);
     await Promise.all([refreshUsage(), refreshGarments(), refreshCatalog()]);
   };
@@ -544,9 +544,11 @@ export default function Dashboard() {
   const hasDomain = Boolean(usage.domain && usage.domain !== '*');
   const hasVerifiedStore = Boolean(usage.storeVerified);
   const hasCatalogSynced = (usage.discoveredProductCount || 0) > 0;
-  const enabledBottoms = bottomsBeta && Array.isArray(usage.enabledBottoms) ? usage.enabledBottoms : [];
-  const canUploadBottoms = uploadCategories('lower', enabledBottoms).length > 1;
-  const garmentCategoryOptions = uploadCategories(garmentUploadType, enabledBottoms);
+  const familyOptions = Object.entries(garmentFamilies).map(([key, name]) => <option key={key} value={key}>{name}</option>);
+  const categoryOptions = (type: GarmentFamily) => <>
+    {type === 'upper' && <option value="">Auto-detect from file name</option>}
+    {uploadCategories(type).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+  </>;
   const hasGarments = (usage.uploadedGarmentCount || garments.length) > 0;
   const hasCacheReady = (usage.cacheReadyGarmentCount || 0) > 0 || garments.some((g) => Boolean(g.cacheKey) && g.status === 'ready');
   const hasSuggestedMatches = (usage.suggestedMatchCount || 0) > 0;
@@ -562,14 +564,18 @@ export default function Dashboard() {
   const nextBestAction = isQuotaExhausted
     ? 'Your plan has reached its try-on limit. Upgrade volume or contact sales before continuing previews or storefront rollout.'
     : !hasGarments
-    ? 'Upload a few clean garment-only assets first. That gives DrapixAI something real to validate before any storefront work.'
-    : !hasCatalogSynced
-      ? 'Connect product discovery next, so DrapixAI can understand which storefront products these garments might belong to.'
-      : !hasSuggestedMatches
-        ? 'Review the first suggested matches and make sure the right garments are linked to the right products.'
-        : !hasVerifiedStore
-          ? 'Save and verify your store when you are happy with the preview path. Live verification can wait until after internal testing.'
-          : 'Install the SDK only after the confirmed mappings and preview experience look right.';
+      ? 'Start with a clear photo of one garment. Use guided setup for a single product.'
+      : !hasCatalogSynced
+        ? 'Import your product list so each photo can be matched to a store ID.'
+        : !hasCacheReady
+          ? 'Check the status beside each photo. Catalog-only items cannot be previewed. Use an approved top for your first preview.'
+          : !hasConfirmedMappings
+            ? 'Check the product ID for each prepared photo. Confirm a bulk match or check your guided setup.'
+            : !hasSdkPreviewResult
+              ? 'Try a confirmed top privately and check the result.'
+              : !hasVerifiedStore
+                ? 'Save and verify your store before installation.'
+                : 'Install only after reviewing your preview and confirming the product matches.';
 
   const onboardingSteps = [
     {
@@ -581,31 +587,31 @@ export default function Dashboard() {
     },
     {
       title: '2. Catalog discovery',
-      summary: 'Bring in a small product list so DrapixAI can discover what exists on the brand side before any live install.',
+      summary: 'Import a CSV with your store product IDs or use guided setup for a single SKU.',
       done: hasCatalogSynced,
-      actionLabel: 'Discover Products',
-      actionHref: '#garment-onboarding',
+      actionLabel: 'Import products',
+      actionHref: '#catalog-import',
     },
     {
       title: '3. Suggested matches',
-      summary: 'Use discovery plus garment context to propose likely product links instead of forcing brands to manage exact IDs up front.',
+      summary: 'Check the suggested SKU, color and style for each approved bulk photo.',
       done: hasSuggestedMatches,
       actionLabel: 'Review Flow',
-      actionHref: '#garment-onboarding',
+      actionHref: '#product-matches',
     },
     {
-      title: '4. Manual confirmation',
-      summary: 'A human still approves the final garment-to-product pairings. That keeps the workflow safe for non-technical teams.',
+      title: '4. Check matches',
+      summary: 'Confirm bulk matches here. Guided setup can match the one SKU you chose after its photo is approved.',
       done: hasConfirmedMappings,
       actionLabel: 'See Confirmation Path',
-      actionHref: '#mapping-flow',
+      actionHref: '#product-matches',
     },
     {
       title: '5. SDK uses confirmed mappings',
-      summary: 'Only after the matches feel right should the storefront install use those confirmed links for live shoppers.',
+      summary: 'Check a private preview and wait for approval before showing the button to shoppers.',
       done: readyForGoLive,
-      actionLabel: readyForPreview ? 'Open SDK Install' : 'Preview First',
-      actionHref: readyForPreview ? '/sdk-install' : '#plugin-demo',
+      actionLabel: readyForGoLive ? 'Open SDK Install' : 'Preview First',
+      actionHref: readyForGoLive ? '/sdk-install' : '#plugin-demo',
     },
   ];
   const completedOnboardingSteps = onboardingSteps.filter((step) => step.done).length;
@@ -628,13 +634,13 @@ export default function Dashboard() {
       label: 'Sync product catalog',
       done: hasCatalogSynced,
       detail: `${usage.discoveredProductCount || 0} product(s) discovered`,
-      href: '#garment-onboarding',
+      href: '#catalog-import',
     },
     {
       label: 'Confirm mappings',
       done: hasConfirmedMappings,
       detail: `${usage.confirmedMatchCount || 0} confirmed product mapping(s)`,
-      href: '#mapping-flow',
+      href: '#product-matches',
     },
     {
       label: 'Test SDK preview',
@@ -661,7 +667,7 @@ export default function Dashboard() {
     <div className={pageClass}>
       <WorkspaceHeader active="dashboard" onLogout={handleLogout} />
 
-      <main className="mx-auto max-w-[1440px] px-5 py-10 sm:px-8 lg:px-12">
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1440px] px-5 py-10 sm:px-8 lg:px-12">
         <FeedbackMessage feedback={feedback} onDismiss={dismiss} />
         <div className="mb-8">
           <p className={`mb-3 text-xs font-bold uppercase ${themePreference === 'light' ? 'text-[#31725b]' : 'text-[#7fb29a]'}`}>Onboarding workspace</p>
@@ -1052,7 +1058,7 @@ export default function Dashboard() {
             ) : null}
           </div>
           <p className={`mb-4 ${mutedTextClass}`}>
-            Use approved tops for storefront previews.{canUploadBottoms && ' You can also upload eligible bottoms for private testing and review.'}
+            {garmentSummary} For one SKU, <Link href="/onboarding" className="font-semibold underline">use guided setup</Link> to match the photo automatically after approval.
           </p>
           <div id="mapping-flow" className={`mb-6 ${panelClass}`}>
             <p className={`text-sm font-medium mb-3 ${strongTextClass}`}>From product photo to storefront</p>
@@ -1096,12 +1102,13 @@ export default function Dashboard() {
                   <li>Plain, white, or transparent background</li>
                   <li>One centered garment per file, with every edge visible</li>
                   <li>Sharp image, at least 512x512</li>
-                  <li>A front view that shows the neckline and sleeves of a top, or the waistband and hem of a bottom</li>
+                  <li>A full front view, from the neckline or waistband to the hem, with sleeves and legs in frame</li>
                 </ul>
               </div>
               <div>
                 <p className={`mb-2 font-medium ${strongTextClass}`}>Do not upload these</p>
                 <ul className={`space-y-2 ${mutedTextClass}`}>
+                  <li className="font-semibold">{unsupportedGarmentNotice}</li>
                   <li>Photos with a person wearing the garment</li>
                   <li>Visible face, arms, hands, legs, or torso in the garment file</li>
                   <li>Images with a cropped hem or another garment in the frame</li>
@@ -1115,7 +1122,7 @@ export default function Dashboard() {
             <div className={panelClass}>
               <p className={`text-sm font-medium mb-2 ${strongTextClass}`}>1. Garment upload and validation</p>
               <p className={`text-sm mb-3 ${mutedTextClass}`}>
-                Upload multiple garment files at once. DrapixAI validates the assets first, then uses catalog discovery to move toward suggested matches and later manual confirmation.
+                Choose one family and product type per batch. Upload up to 20 photos. After review, check and confirm each match yourself.
               </p>
               <input aria-label="Garment photos for bulk upload"
                 type="file"
@@ -1126,11 +1133,17 @@ export default function Dashboard() {
               />
               <select
                 aria-label="Bulk garment type" value={bulkGarmentType}
-                onChange={(e) => setBulkGarmentType(e.target.value === 'lower' ? 'lower' : 'upper')}
+                onChange={e => {
+                  const family = e.target.value as GarmentFamily;
+                  setBulkGarmentType(family);
+                  setBulkCategory(family === 'upper' ? '' : uploadCategories(family)[0].value);
+                }}
                 className={`${inputClass} mt-3 w-full`}
               >
-                <option value="upper">Tops</option>
-                {canUploadBottoms && <option value="lower">Bottoms (private beta)</option>}
+                {familyOptions}
+              </select>
+              <select aria-label="Bulk garment category" className={`${inputClass} mt-3 w-full`} value={bulkCategory} onChange={e => setBulkCategory(e.target.value)}>
+                {categoryOptions(bulkGarmentType)}
               </select>
               {bulkGarmentFiles.length ? (
                 <p className={`text-xs mt-2 ${mutedTextClass}`}>
@@ -1147,9 +1160,9 @@ export default function Dashboard() {
             </div>
 
             <div className={panelClass}>
-              <p className={`text-sm font-medium mb-2 ${strongTextClass}`}>2. Catalog discovery input</p>
+              <p className={`text-sm font-medium mb-2 ${strongTextClass}`} id="catalog-import">2. Import your catalog</p>
               <p className={`text-sm mb-3 ${mutedTextClass}`}>
-                Upload a CSV with <span className="font-mono">productId</span> and optional <span className="font-mono">productName</span>, <span className="font-mono">category</span>, or <span className="font-mono">garmentType</span>. This is the discovery layer that helps DrapixAI understand which products exist before matching garments.
+                Upload a CSV with <span className="font-mono">productId</span> and optional <span className="font-mono">productName</span>, <span className="font-mono">category</span>, or <span className="font-mono">garmentType</span>. Use upper, lower or one-piece for garmentType. Match each photo to a product in the same family.
               </p>
               <input aria-label="Catalog CSV file"
                 type="file"
@@ -1167,6 +1180,8 @@ export default function Dashboard() {
                       'productId,productName,category,garmentType',
                       'shirt-001,Blue Oxford Shirt,Shirts,upper',
                       'hoodie-017,Black Hoodie,Hoodies,upper',
+                      'jeans-002,Blue Jeans,jeans,lower',
+                      'dress-003,Green Dress,dress,one-piece',
                     ].join('\n');
                     const blob = new Blob([sample], { type: 'text/csv' });
                     const url = URL.createObjectURL(blob);
@@ -1186,11 +1201,11 @@ export default function Dashboard() {
           </div>
           <div className={`mb-6 ${panelClass}`}>
             <p className={`text-sm mb-3 ${mutedTextClass}`}>
-              Optional operator upload. Use this only when you need to add or replace one asset manually behind the scenes. Brands should still experience the simpler flow: upload, discover, suggest, confirm, then preview.
+              Choose the garment family, then the product type. Use one clear photo. You can match this photo to a product after approval.
             </p>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4 text-sm">
               <div className={`rounded-md border p-4 ${themePreference === 'light' ? 'border-emerald-100 bg-emerald-50/70' : 'border-emerald-500/20 bg-emerald-500/10'}`}>
-                <p className={`font-medium mb-2 ${strongTextClass}`}>Launch-ready</p>
+                <p className={`font-medium mb-2 ${strongTextClass}`}>Tops for review</p>
                 <p className={mutedTextClass}>Recommended product types include {readyTops.join(', ')}.</p>
               </div>
               <div className={`rounded-md border p-4 ${themePreference === 'light' ? 'border-amber-100 bg-amber-50/70' : 'border-amber-500/20 bg-amber-500/10'}`}>
@@ -1199,7 +1214,7 @@ export default function Dashboard() {
               </div>
               <div className={`rounded-md border p-4 ${themePreference === 'light' ? 'border-rose-100 bg-rose-50/70' : 'border-rose-500/20 bg-rose-500/10'}`}>
                 <p className={`font-medium mb-2 ${strongTextClass}`}>Blocked</p>
-                <p className={mutedTextClass}>Long kurtas, jackets, blazers, coats, cardigans, and layered outerwear are rejected for now because they still hurt realism.</p>
+                <p className={mutedTextClass}>{unsupportedGarmentNotice} Long kurtas are also excluded.</p>
               </div>
             </div>
             <div className="flex flex-col md:flex-row md:flex-wrap gap-3 [&>*]:max-w-full">
@@ -1210,27 +1225,17 @@ export default function Dashboard() {
                 placeholder="asset label (optional)"
                 className={inputClass}
               />
-              <select
-                aria-label="Garment category" value={garmentUploadCategory}
-                onChange={(e) => setGarmentUploadCategory(e.target.value)}
-                className={inputClass}
-              >
-                {garmentCategoryOptions.map((option) => (
-                  <option key={option.label} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
+              <select aria-label="Garment type" value={garmentUploadType} className={inputClass}
+                onChange={e => {
+                  const family = e.target.value as GarmentFamily;
+                  setGarmentUploadType(family);
+                  setGarmentUploadCategory(family === 'upper' ? '' : uploadCategories(family)[0].value);
+                }}>
+                {familyOptions}
               </select>
-              <select
-                aria-label="Garment type" value={garmentUploadType}
-                onChange={(e) => {
-                  setGarmentUploadCategory('');
-                  setGarmentUploadType(e.target.value === 'lower' && canUploadBottoms ? 'lower' : 'upper');
-                }}
-                className={inputClass}
-              >
-                <option value="upper">Tops</option>
-                {canUploadBottoms && <option value="lower">Bottoms (private beta)</option>}
+              <select aria-label="Garment category" value={garmentUploadCategory}
+                onChange={e => setGarmentUploadCategory(e.target.value)} className={inputClass}>
+                {categoryOptions(garmentUploadType)}
               </select>
               <input aria-label="Garment photo"
                 type="file"
@@ -1271,7 +1276,7 @@ export default function Dashboard() {
                       ? ' Review the preparation warnings before using this garment in a preview.'
                       : '';
                   setGarmentStatus(
-                    `Uploaded ${data?.displayName || data?.garmentId || 'garment'} as ${data?.category || garmentUploadCategory || (garmentUploadType === 'lower' ? 'a bottom' : 'a top')} and refreshed suggestions.${warningSuffix}`
+                    data?.status === 'catalog_only' ? catalogOnlyMessage : `Uploaded ${data?.displayName || data?.garmentId || 'garment'} as ${data?.category || garmentUploadCategory || garmentFamilies[garmentUploadType]} and refreshed suggestions.${warningSuffix}`
                   );
                   setToast('Garment uploaded successfully.');
                   setGarmentUploadId('');
@@ -1288,12 +1293,12 @@ export default function Dashboard() {
             {garmentStatus ? <p className={`text-xs mt-2 ${mutedTextClass}`}>{garmentStatus}</p> : null}
           </div>
           {garments.length === 0 ? (
-            <p className={`text-sm ${mutedTextClass}`}>No garments uploaded yet.</p>
+            <p className={`text-sm ${mutedTextClass}`} id="product-matches">No garments uploaded yet.</p>
           ) : (
             <>
               <div className={`mb-6 ${panelClass}`}>
                 <div className="flex items-center justify-between gap-3 mb-3">
-                  <p className={`text-sm font-medium ${strongTextClass}`}>3. Suggested matches and 4. Manual confirmation</p>
+                  <p className={`text-sm font-medium ${strongTextClass}`} id="product-matches">3. Check suggestions and 4. Confirm bulk matches</p>
                   <span className={`text-xs px-2 py-1 rounded-full ${themePreference === 'light' ? 'bg-sky-50 text-slate-900 border border-sky-100' : 'bg-white/10 text-gray-200 border border-white/10'}`}>
                     {catalogProducts.length
                       ? `${catalogProducts.length} discovered products loaded`
@@ -1301,7 +1306,7 @@ export default function Dashboard() {
                   </span>
                 </div>
                 <p className={`text-sm ${mutedTextClass}`}>
-                  DrapixAI is now using real product discovery and real confirmation state. Each garment can carry a suggested product, and the storefront should only depend on the rows you explicitly confirm here.
+                  Check each suggested SKU and color. Confirm bulk photos after approval. Catalog-only photos cannot be matched or previewed.
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4 text-sm">
                   <div className={`rounded-md border p-4 ${themePreference === 'light' ? 'border-sky-100 bg-white/80' : 'border-white/10 bg-black/20'}`}>
@@ -1369,10 +1374,10 @@ export default function Dashboard() {
                         Preprocessing {g.status !== 'missing' ? 'complete' : 'pending'}
                       </span>
                       <span className={`text-xs px-2 py-1 rounded-full border ${g.cacheKey && g.status === 'ready' ? (themePreference === 'light' ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200') : (themePreference === 'light' ? 'border-amber-100 bg-amber-50 text-amber-800' : 'border-amber-500/20 bg-amber-500/10 text-amber-200')}`}>
-                        Try-on cache {g.cacheKey && g.status === 'ready' ? 'ready' : 'needs review'}
+                        {g.status === 'catalog_only' ? 'Preview unavailable' : g.cacheKey && g.status === 'ready' ? 'Preview ready' : 'Needs review'}
                       </span>
                       <span className={`text-xs px-2 py-1 rounded-full border ${g.status === 'rejected' ? (themePreference === 'light' ? 'border-rose-100 bg-rose-50 text-rose-800' : 'border-rose-500/20 bg-rose-500/10 text-rose-200') : g.status === 'ready' ? (themePreference === 'light' ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200') : (themePreference === 'light' ? 'border-amber-100 bg-amber-50 text-amber-800' : 'border-amber-500/20 bg-amber-500/10 text-amber-200')}`}>
-                        {g.status === 'rejected' ? 'Rejected' : g.status === 'ready' ? 'Approved' : 'Awaiting review'}
+                        {g.status === 'catalog_only' ? 'Catalog only' : g.status === 'rejected' ? 'Rejected' : g.status === 'ready' ? 'Approved' : 'Awaiting review'}
                       </span>
                     </div>
                     <p className={`text-xs mt-2 ${mutedTextClass}`}>Raw status: {g.status}</p>
@@ -1384,13 +1389,13 @@ export default function Dashboard() {
                     ) : null}
                     {g.matchReason ? <p className={`text-xs mt-2 ${mutedTextClass}`}>{g.matchReason}</p> : null}
                     <div className="mt-4 flex flex-col gap-3">
-                      <CatalogProductSelect products={catalogProducts} value={selectedProducts[g.garmentId] || ''}
+                      <CatalogProductSelect products={catalogProducts.filter(p => (p.garmentType ?? 'upper') === (g.garmentType ?? 'upper'))} value={selectedProducts[g.garmentId] || ''}
                         className={inputClass} onChange={productId =>
                           setSelectedProducts(current => ({ ...current, [g.garmentId]: productId }))} />
                       <div className="flex flex-wrap gap-3">
                         <button
                           onClick={() => handleConfirmMatch(g.garmentId)}
-                          disabled={!catalogProducts.length || activeMatchGarmentId === g.garmentId}
+                          disabled={g.status !== 'ready' || !g.cacheKey || !catalogProducts.some(p => (p.garmentType ?? 'upper') === (g.garmentType ?? 'upper') && p.productId === selectedProducts[g.garmentId]) || activeMatchGarmentId === g.garmentId}
                           className={actionClass}
                         >
                           {activeMatchGarmentId === g.garmentId ? 'Saving...' : 'Confirm Mapping'}

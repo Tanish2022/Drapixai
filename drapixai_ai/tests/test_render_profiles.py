@@ -71,12 +71,22 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(len({key(self.config), key(self.config, seed=43), key(self.config, inference_steps=10),
                               key(self.config, guidance_scale=2.5), key(replace(self.config, fashn_package_sha256="b"*64))}), 5)
 
+    def test_one_piece_types_preserve_stock_gate(self):
+        for subtype in ("dress", "jumpsuit", "one_piece", "one-piece"):
+            self.assertEqual(ai_server._tryon_profile_type("one-piece", subtype), "one-piece")
+            with self.assertRaises(HTTPException):
+                ai_server._request_profile(None, "one-piece", subtype, "standard", None)
+        for subtype in ("jeans", "dupatta", "saree", "shirt", "multi_wrap"):
+            with self.assertRaises(HTTPException):
+                ai_server._tryon_profile_type("one-piece", subtype)
+
     def test_stock_photo_default_cannot_reuse_flat_lay_cache_for_model(self):
         with patch.object(ai_server, "settings", replace(settings, fashn_garment_photo_type="model")):
             self.assertNotEqual(ai_server._cache_version_for_garment_type("upper"), settings.garment_cache_version)
             self.assertEqual(ai_server._cache_version_for_garment_type("upper", photo="flat-lay"),
                              settings.garment_cache_version)
-            for hint in ("silk_saree", "Sari", "multi-layer"):
+            for hint in ("silk_saree", "Sari", "multi-layer", "shawl", "dupatta", "multi_wrap", "multi-wrap",
+                         "draped blouse", "outerwear", "complex_layers", "blue jacket"):
                 with self.assertRaises(HTTPException):
                     ai_server._preprocess_profile("upper", None, hint, None, None, None, None)
 

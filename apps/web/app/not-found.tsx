@@ -7,7 +7,7 @@ export default function NotFound() {
   return (
     <div className="min-h-screen bg-[#fbfcf9] text-[#172019]">
       <MarketingNav />
-      <main className="border-b border-black/10">
+      <main id="main-content" tabIndex={-1} className="border-b border-black/10">
         <div className="mx-auto grid min-h-[620px] max-w-[1440px] items-center gap-10 px-5 py-16 sm:px-8 lg:grid-cols-[0.8fr_1.2fr] lg:px-12">
           <div>
             <p className="text-xs font-bold uppercase text-[#31725b]">Error 404</p>

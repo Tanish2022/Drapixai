@@ -7,17 +7,17 @@ This is the non-GPU launch pack for introducing DrapixAI try-on to fashion brand
 - Demo video: show one real product page, upload person photo, generate result, and review the final try-on image.
 - Before/after examples: include original person image, original garment image, final result, quality score, and latency.
 - Integration docs: point developers to `drapixai_ai/docs/garment_api.md` and `drapixai_ai/docs/sdk_react.md`.
-- Pricing confidence: communicate upper-body launch scope, standard mode, expected 10-12 second warm latency, and review-backed quality control.
+- Refer merchants to `/pricing` for current plan details. Explain separately which products can be saved and which can be tried on.
 - Onboarding checklist: use the checklist below before giving a brand live SDK access.
-- Supported garments list: publish the current launch scope below.
+- Supported garments list: use the catalog and preview rules below.
 
 ## Onboarding Checklist
 
 1. Brand account created and plan selected.
 2. Production domain saved and API key domain locked.
-3. Catalog products synced through `/sdk/catalog/sync`.
-4. Garment-only images uploaded through `/sdk/garments`.
-5. Garment-to-product mappings confirmed.
+3. Enter the product name and store ID or SKU, choose the garment and product types, then upload one photo. Keep the page open for up to a minute. When the photo is approved, Onboarding matches it to that SKU automatically. If it takes longer, refresh progress and check the match.
+4. After connecting Shopify, open Shopify setup. The first sync imports eligible tops. When preparation is available, the guide starts up to five queued tops if none are ready. Review the matches and add the theme button yourself.
+5. For several items, open the Dashboard, import a CSV and upload photos by garment type. Check and confirm each prepared photo against the right product.
 6. At least five internal try-ons reviewed in admin quality review.
 7. Average warm latency checked against the 10-12 second target.
 8. Any warnings reviewed before sending public traffic.
@@ -26,33 +26,17 @@ This is the non-GPU launch pack for introducing DrapixAI try-on to fashion brand
 
 ## Supported Garments
 
-Launch-ready:
-- plain shirts
-- graphic or printed shirts
-- t-shirts
-- polos
-- blouses
-- clean upper-body tops
-- short upper-body kurtis with tight framing
+| Choose | Catalog value | Product types |
+| --- | --- | --- |
+| Tops | `upper` | Shirt, T-shirt, polo, blouse, top, short kurti, hoodie, sweatshirt |
+| Bottoms | `lower` | Jeans, pants, trousers, shorts, skirt, leggings, joggers |
+| Full Body / One-Pieces | `one-piece` | Dress, jumpsuit, one-piece |
 
-Beta:
-- hoodies
-- sweatshirts
-- sleeveless tops
-- checked or high-detail shirts
-- dark garments and white garments that pass preprocessing
+Not supported in this version: Sarees, dupattas, shawls, and other draped or multi-wrap garments (as well as complex multi-layer outfits and outerwear).
 
-Not supported for public launch:
-- long kurtas
-- coats
-- jackets
-- blazers
-- cardigans
-- layered outerwear
-- dresses
-- pants
-- model-worn garment photos
-- lifestyle images where the garment cannot be isolated
+Use a clear photo of one garment on a plain background. Show the entire item without a model or mannequin. Long kurtas are also excluded.
+
+A catalog entry alone cannot start a try-on. Only approved tops and individually approved private-beta bottoms can be prepared for previews. One-piece previews are still in development. If a photo is saved as catalog only, upload it again when preparation opens.
 
 ## Quality Review Gate
 
@@ -79,6 +63,5 @@ Approve only when the output preserves face, pose, body shape, garment color, sl
 
 ## Launch Notes
 
-- A100/RunPod testing remains the production quality gate.
-- Local work can finish SDK, admin review, documentation, onboarding, and launch assets.
-- Public launch should not start until one full staging try-on succeeds through the live API, storage, Redis, and A100 AI worker.
+- Keep shopper access closed until every applicable release check passes. A catalog import or private preview cannot authorize a launch.
+- Test each garment family and quality separately. See the [launch checklist](launch-remaining.md).

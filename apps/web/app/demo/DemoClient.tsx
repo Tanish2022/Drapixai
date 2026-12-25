@@ -225,7 +225,7 @@ export default function DemoClient() {
 
 
   return (
-    <main className="min-h-screen bg-[#fbfcf9] text-[#172019]">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#fbfcf9] text-[#172019]">
       <MarketingNav active="demo" />
 
       <section className="border-b border-black/10">

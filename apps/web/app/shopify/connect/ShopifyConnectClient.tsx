@@ -107,7 +107,7 @@ export default function ShopifyConnectClient({ installation, token, error }: Pro
   };
 
   return (
-    <main className="min-h-screen bg-[#f4f6f2] text-[#172019]">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#f4f6f2] text-[#172019]">
       <header className="border-b border-black/10 bg-[#fbfcf9]">
         <div className="mx-auto flex min-h-20 max-w-[1440px] items-center px-5 sm:px-8 lg:px-12">
           <Link prefetch={false} href="/dashboard" aria-label="DrapixAI dashboard"><BrandLogo className="h-9 w-auto" /></Link>

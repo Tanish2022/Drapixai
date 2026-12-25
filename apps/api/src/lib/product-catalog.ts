@@ -59,14 +59,14 @@ check(catalog.growth.quota > catalog.starter.quota, 'monthly limits');
 exactKeys(model, ['quality', 'storefront', 'tops', 'bottoms', 'dresses', 'excluded'], 'model');
 exactKeys(model.tops, ['ready', 'beta'], 'tops');
 exactKeys(model.bottoms, ['status', 'categories'], 'bottoms');
-exactKeys(model.dresses, ['status'], 'dresses');
+exactKeys(model.dresses, ['status', 'categories'], 'dresses');
 check(model.storefront === 'upper', 'unsupported storefront scope');
 check(model.quality === 'standard', 'unsupported quality');
 check(['private_beta', 'development', 'unavailable'].includes(model.bottoms.status), 'bottoms status');
 check(['development', 'unavailable'].includes(model.dresses.status), 'dresses status');
 const keys = new Set<string>();
 const labels = new Set<string>();
-for (const group of [model.tops.ready, model.tops.beta, model.bottoms.categories, model.excluded]) {
+for (const group of [model.tops.ready, model.tops.beta, model.bottoms.categories, model.dresses.categories, model.excluded]) {
   for (const [key, name] of Object.entries(group)) {
     check(/^[a-z][a-z0-9_]*$/.test(key) && !keys.has(key) && label(name)
       && !labels.has(name.trim().toLowerCase()), 'garment categories');
@@ -80,9 +80,22 @@ check(Object.keys(model.tops.ready).length > 0, 'no eligible tops');
 exactKeys({ ...model.tops.ready, ...model.tops.beta }, [
   'shirt', 'tshirt', 'polo', 'blouse', 'top', 'short_kurti', 'hoodie', 'sweatshirt',
 ], 'unreviewed top');
-exactKeys(model.excluded, ['outerwear', 'long_kurta', 'sari', 'complex_layers'], 'unsupported garments');
+exactKeys(model.excluded, ['outerwear', 'long_kurta', 'sari', 'dupatta', 'shawl', 'multi_wrap', 'draped', 'complex_layers'], 'unsupported garments');
 check(Object.keys(model.bottoms.categories).every(key =>
   ['jeans', 'pants', 'trousers', 'shorts', 'skirt', 'leggings', 'joggers'].includes(key)), 'unreviewed bottom');
+exactKeys(model.dresses.categories, ['dress', 'jumpsuit', 'one_piece'], 'unreviewed one-piece');
+
+// Inventory labels do not grant preparation, inference or storefront access.
+export const garmentFamilies = { upper: 'Tops', lower: 'Bottoms', 'one-piece': 'Full Body / One-Pieces' } as const;
+export type GarmentFamily = keyof typeof garmentFamilies;
+export const familyCategories = {
+  upper: { ...model.tops.ready, ...model.tops.beta },
+  lower: model.bottoms.categories,
+  'one-piece': model.dresses.categories,
+} as const;
+export const unsupportedGarmentNotice = 'Not supported in this version: Sarees, dupattas, shawls, and other draped or multi-wrap garments (as well as complex multi-layer outfits and outerwear).';
+export const catalogOnlyMessage = 'Saved to your catalog. Photo preparation is unavailable for this type. Upload the photo again when preparation opens.';
+
 export const bottomsBeta = model.bottoms.status === 'private_beta';
 check(!bottomsBeta || Object.keys(model.bottoms.categories).length > 0, 'empty bottoms beta');
 export const standardQuality: 'standard' = model.quality;

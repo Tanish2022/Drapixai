@@ -6,6 +6,12 @@ In **Settings → Server API key**, create, rotate or revoke the server credenti
 
 The public REST API and storefront SDK use the same Standard stock FASHN v1.5 try-on handler. API versioning changes the integration contract, not the generation model, preprocessing, garment cache, or quality gate.
 
+## Prepare products in your workspace
+
+Enter the product name and store ID or SKU, choose the garment and product types, then upload one photo. Keep the page open for up to a minute. When the photo is approved, Onboarding matches it to that SKU automatically. If it takes longer, refresh progress and check the match. After connecting Shopify, open Shopify setup. The first sync imports eligible tops. When preparation is available, the guide starts up to five queued tops if none are ready. Review the matches and add the theme button yourself.
+
+CSV uploads accept `upper`, `lower` and `one-piece` in `garmentType`. See [supported garments and exclusions](brand_launch_package.md#supported-garments). The public try-on endpoint still requires a ready photo, a confirmed product match and an approved preview category.
+
 ## Security boundary
 
 - Permanent server keys stay on the brand backend.
@@ -75,7 +81,7 @@ One subscription covers one quality at a time. Changes apply at renewal. Manual 
 
 Developer accounts require two-factor authentication before the first production key. Up to 10 active keys can each have a tax-inclusive spending limit. Prepaid keys share a wallet with manual funding from ₹1,000 in India or US$10 internationally. Postpaid keys require active AutoPay.
 
-We’re testing tops, bottoms and one-piece outfits separately in Standard and HD. Only approved combinations will open to shoppers. Saris and complex layered outfits are excluded.
+We’re testing tops, bottoms and one-piece outfits separately in Standard and HD. Only approved combinations will open to shoppers. Not supported in this version: Sarees, dupattas, shawls, and other draped or multi-wrap garments (as well as complex multi-layer outfits and outerwear).
 
 ### Closed sandbox and earlier agreements
 
@@ -89,7 +95,7 @@ Use these values only for the existing test configuration and reconciliation. Pr
 | Pay-as-you-go API | ₹8 per confirmed REST delivery, billed monthly in INR | Metered, no subscription or base fee |
 | Enterprise | Custom | By agreement |
 
-Standard previews support approved tops. Selected bottoms require private beta access and individual approval. Dresses and other one-piece garments are in development. Beta categories requiring extra review include short kurti, hoodie, sweatshirt. Unsupported product types include outerwear, long kurta, sari, complex layered outfits.
+You can add Tops, Bottoms, Full Body / One-Pieces to your catalog. Standard previews support approved tops. Selected bottoms require private beta access and individual approval. One-piece previews are in development. Items that need extra review include short kurti, hoodie, sweatshirt. Long kurtas are excluded. Not supported in this version: Sarees, dupattas, shawls, and other draped or multi-wrap garments (as well as complex multi-layer outfits and outerwear).
 <!-- product-catalog:end -->
 
 One unit is consumed on the first valid delivery confirmation for a successful, publishable result. The following do not consume another unit:

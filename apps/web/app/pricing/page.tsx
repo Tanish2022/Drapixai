@@ -1,6 +1,6 @@
 import { trialAvailability } from '@/app/lib/trial-offer';
-import { deliveryRule, developer, founders, launchScope, pilot, pilotSummary, publicTrial, topUp } from '../lib/launch-info';
-import { catalog as planCatalog, monthlyPlans, monthlyNames, qualityName, pricePair, inr } from '../lib/product-info';
+import { deliveryRule, developer, founders, pilot, pilotSummary, publicTrial, topUp } from '../lib/launch-info';
+import { catalog as planCatalog, monthlyPlans, monthlyNames, qualityName, pricePair, inr, garmentSummary, unsupportedGarmentNotice, singleSetup, shopifySetup } from '../lib/product-info';
 import Link from 'next/link';
 import { Check, Mail } from 'lucide-react';
 import MarketingFooter from '../components/MarketingFooter';
@@ -16,7 +16,7 @@ export default function PricingPage() {
     <div className="min-h-screen bg-[#f7f8f5] text-[#172019]">
       <MarketingNav active="pricing" />
 
-      <main>
+      <main id="main-content" tabIndex={-1}>
         <section id="pilot" className="scroll-mt-24 border-b border-black/10 bg-white">
           <div className="mx-auto grid max-w-[1440px] lg:grid-cols-[1.15fr_0.85fr]">
             <div className="px-5 py-16 sm:px-8 lg:border-r lg:border-black/10 lg:px-12 lg:py-24">
@@ -152,7 +152,13 @@ export default function PricingPage() {
           <div className="mx-auto grid max-w-[1440px] lg:grid-cols-2">
             <div className="border-b border-black/10 px-5 py-14 sm:px-8 lg:border-b-0 lg:border-r lg:px-12 lg:py-20">
               <h2 className="font-serif text-4xl font-normal">Which garments can I try?</h2>
-              <p className="mt-5 max-w-xl text-lg leading-8 text-[#59645c]">{launchScope}</p>
+              <p className="mt-5 max-w-xl text-lg leading-8 text-[#59645c]">{garmentSummary}</p>
+              <p className="mt-4 max-w-xl text-sm leading-6">{unsupportedGarmentNotice}</p>
+              <details className="mt-5 max-w-xl text-sm leading-6">
+                <summary className="cursor-pointer font-semibold underline">How do I add my first product?</summary>
+                <p className="mt-3">{singleSetup}</p><p className="mt-3">{shopifySetup}</p>
+                <Link className="mt-2 inline-flex min-h-11 items-center font-semibold underline" href="/docs#garment-guide">See the garment guide</Link>
+              </details>
             </div>
             <div className="bg-[#172019] px-5 py-14 text-white sm:px-8 lg:px-12 lg:py-20">
               <p className="text-xs font-bold uppercase text-[#8cd3b3]">{planCatalog.enterprise.name}</p>

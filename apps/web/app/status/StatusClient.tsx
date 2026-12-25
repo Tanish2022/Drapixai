@@ -56,7 +56,7 @@ export default function StatusClient() {
   const allOperational = services.every(([key]) => states[key] === 'operational' || states[key] === 'disabled');
 
   return (
-    <main className="min-h-screen bg-[#fbfcf9] text-[#172019]">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#fbfcf9] text-[#172019]">
       <MarketingNav />
       <section className="border-b border-black/10">
         <div className="mx-auto flex max-w-[1440px] flex-col justify-between gap-8 px-5 py-16 sm:px-8 md:flex-row md:items-end md:py-24 lg:px-12">

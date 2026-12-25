@@ -1,4 +1,4 @@
-import { garmentSummary, garmentReview } from '../lib/product-info';
+import { garmentSummary, garmentReview, singleSetup, shopifySetup } from '../lib/product-info';
 import Link from 'next/link';
 import MarketingNav from '../components/MarketingNav';
 import MarketingFooter from '../components/MarketingFooter';
@@ -10,7 +10,8 @@ const questions = [
   { id: 'costs', question: 'Do rejected previews count toward my limit?', answer: 'No. An approved preview counts once after delivery is confirmed. Invalid photos, failed generations and quality rejections do not count. Reuse the same idempotency key when retrying an API request.' },
   { id: 'what-is-virtual-try-on', question: 'What is virtual try-on?', answer: 'A shopper selects a product and supplies a photo. AI generates a preview of the person wearing the item. Shoppers still need your size chart to choose a size.' },
   { id: 'supported-garments', question: 'Which garments can my store evaluate?', answer: garmentSummary + ' ' + garmentReview },
-  { id: 'shopify', question: 'How will a Shopify store connect?', answer: 'The Shopify integration is in testing. It is designed to import your catalog so you can confirm each product photo. A public App Store listing and live installation are pending.' },
+  { id: 'first-product', question: 'How do I add my first product?', answer: singleSetup },
+  { id: 'shopify', question: 'How will a Shopify store connect?', answer: 'Shopify is in private testing. ' + shopifySetup },
   { id: 'custom-store', question: 'Can a custom website integrate DrapixAI?', answer: 'Yes. Verify the domain and confirm each product photo. Your server keeps the API key and gives the web widget a short-lived token for the selected product.' },
   { id: 'garment-images', question: 'How should a brand prepare its garment images?', answer: 'Use a photo you have permission to publish. Show the entire garment on a plain background without a model or other items.' },
   { id: 'quality', question: 'Does a quality score guarantee an accurate result?', answer: 'No. A check can miss a changed print or a missing cuff. Compare the preview with both photos and check the wearer’s face, hands and pose.' },
@@ -52,6 +53,8 @@ export default function MerchantGuide() {
             <section id={id} key={id} className="border-b border-black/15 py-8">
               <h2 className="text-2xl font-semibold leading-snug">{question}</h2>
               <p className="mt-4 max-w-3xl leading-8 text-[#48594e]">{answer}</p>
+              {id === 'supported-garments' && <Link className="inline-flex min-h-11 items-center font-semibold underline" href="/docs#garment-guide">Check product types and CSV examples</Link>}
+              {id === 'first-product' && <Link className="inline-flex min-h-11 items-center font-semibold underline" href="/onboarding">Open guided setup</Link>}
               {id === 'examples' && <Link className="inline-flex min-h-11 items-center font-semibold underline" href="/demo#examples">Compare saved examples</Link>}
               {id === 'costs' && <Link className="inline-flex min-h-11 items-center font-semibold underline" href="/pricing#calculator">Estimate monthly cost</Link>}
               {id === 'photos' && <Link className="inline-flex min-h-11 items-center font-semibold underline" href="/trust">Visit the Trust Center</Link>}

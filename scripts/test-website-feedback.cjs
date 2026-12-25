@@ -8,6 +8,9 @@ function load(file,globals={},mocks={}) {
 const tests=[],test=(name,run)=>tests.push({name,run});
 test('Reviewed codes give corrective messages; arbitrary server text and prototype names never become copy',()=>{
  const m=load('apps/web/app/lib/user-feedback.ts');
+ for(const error of ['GARMENT_CATEGORY_UNSUPPORTED','UNSUPPORTED_GARMENT_CATEGORY']) {
+  assert.match(m.getApiErrorMessage({error},'fallback',422), /sarees.*dupattas.*multi-wrap/);
+ }
  assert.match(m.getApiErrorMessage({error:'INVALID_OR_EXPIRED_OTP'},'fallback',400),/code.*invalid.*expired/);
  assert.match(m.getApiErrorMessage({error:'STORE_VERIFICATION_FAILED',reason:'STORE_VERIFICATION_TIMEOUT'},'fallback',400),/took too long/);
  for(const payload of [{error:'postgresql://secret:password@private/db'},{message:'<script>private details</script>'},{error:'toString'},null,'raw-server-message'])assert.equal(m.getApiErrorMessage(payload,'safe context',400),'safe context');

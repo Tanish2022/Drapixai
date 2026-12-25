@@ -21,7 +21,7 @@ export default function CreditCheckout() {
     }).catch(()=>{if (!controller.signal.aborted) setFailed(true);});
     return ()=>controller.abort();
   },[]);
-  return <main className="mx-auto max-w-lg space-y-5 px-6 py-16">
+  return <main id="main-content" tabIndex={-1} className="mx-auto max-w-lg space-y-5 px-6 py-16">
     <h1 className="text-3xl font-bold">Review your test top-up</h1>
     {order ? <>
       <p>{order.credits} credits · {new Intl.NumberFormat(undefined,{style:'currency',currency:order.currency}).format(order.amountMinor/100)}</p>

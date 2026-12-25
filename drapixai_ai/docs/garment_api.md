@@ -1,45 +1,20 @@
 # DrapixAI Garment API (Brand Integration)
 
-## 1. Upload Garment (Preprocess + Cache)
-**POST** `/sdk/garments`
+## 1. Upload Garment
 
-Form fields:
-- `garment_id` (optional, internal asset label)
-- `cloth_image` (required)
-- `garment_type` (optional, `upper`; `lower` is V1 beta only)
-- `category` (recommended for lower-body V1: `Jeans`, `Pants`, `Trousers`, `Shorts`, `Skirt`, `Leggings`, or `Joggers`)
-- `admin_bypass` (optional)
+The signed-in merchant workspace calls `POST /sdk/garments` via the dashboard proxy. Keep credentials on the server. Uploads are unavailable when preparation is paused.
 
-Garment upload standard:
-- one isolated upper-body garment only
-- plain, white, or transparent background
-- no visible face, arms, hands, legs, or torso
-- no model-worn lifestyle photos
-- minimum recommended size: 512x512
+Send a single JPEG, PNG or WebP up to 10 MiB as `cloth_image`. Use one complete garment on a plain background, without a model or mannequin. Send `garment_type` (defaults to `upper`) and a matching `category`. Use `garment_id` for a specific photo, and `product_name` for its display name. For a bulk upload, group photos of the same type and use `POST /sdk/garments/bulk`.
 
-Current support matrix:
-- launch-ready: shirts, t-shirts, polos, blouses, clean tops
-- beta: short kurtis, hoodies, sweatshirts
-- lower-body V1 beta: jeans, pants, trousers, shorts, skirts, leggings, joggers
-- unsupported: long kurtas, jackets, blazers, coats, cardigans, layered outerwear
+| Choose | Catalog value | Product types |
+| --- | --- | --- |
+| Tops | `upper` | Shirt, T-shirt, polo, blouse, top, short kurti, hoodie, sweatshirt |
+| Bottoms | `lower` | Jeans, pants, trousers, shorts, skirt, leggings, joggers |
+| Full Body / One-Pieces | `one-piece` | Dress, jumpsuit, one-piece |
 
-Lower-body V1 is disabled unless `DRAPIXAI_ENABLE_LOWER_BODY=1` is set on the Node API and AI service. Lower-body garments use cache version `lower-v1-1024x1365` and are stored as `pending` by default for admin review.
+Not supported in this version: Sarees, dupattas, shawls, and other draped or multi-wrap garments (as well as complex multi-layer outfits and outerwear).
 
-Headers:
-- `Authorization: Bearer <api_key>`
-
-Response:
-```json
-{
-  "garmentId": "black-oxford-shirt-a1b2c3",
-  "displayName": "Black Oxford Shirt",
-  "cacheKey": "brand:sku:hash",
-  "didProcess": true,
-  "reason": "BACKGROUND_REMOVED"
-}
-```
-
-During onboarding, DrapixAI stores the original garment and generates a high-quality try-on cache. The current launch cache version is `v3-1024x1365`, built for the SDK to reuse during shopper try-on requests. Product mapping is required before live SDK usage: the shopper-facing SDK sends a confirmed `productId`, and DrapixAI resolves it to the cached garment asset.
+A catalog entry alone cannot start a try-on. Only approved tops and individually approved private-beta bottoms can be prepared for previews. One-piece previews are still in development. If a photo is saved as catalog only, upload it again when preparation opens. These uploads return `status: "catalog_only"` and `cacheKey: null`. Pending photos still require review.
 
 Common validation errors:
 - `MODEL_WORN_GARMENT`
@@ -97,18 +72,13 @@ Body:
 {
   "items": [
     { "productId": "sku-123", "productName": "Black Oxford Shirt", "category": "Shirts", "garmentType": "upper" },
-    { "productId": "sku-jeans-1", "productName": "Blue Straight Jeans", "category": "Jeans", "garmentType": "lower" }
+    { "productId": "sku-jeans-1", "productName": "Blue Straight Jeans", "category": "Jeans", "garmentType": "lower" },
+    { "productId": "sku-dress-1", "productName": "Blue Dress", "category": "Dress", "garmentType": "one-piece" }
   ]
 }
 ```
 
-Response:
-```json
-{
-  "items": [{ "productId": "sku-123", "status": "discovered" }],
-  "skipped": []
-}
-```
+Check `items` for saved products and `skipped` for excluded or mismatched rows. In a CSV use the columns `productId,productName,category,garmentType`.
 
 **GET** `/sdk/catalog`
 
@@ -122,9 +92,7 @@ Body:
 { "productId": "sku-123" }
 ```
 
-This sets the live storefront pairing for that garment.
-
-Upper-body garments can only be confirmed against upper-body products. Lower-body garments can only be confirmed against lower-body products. Type mismatches return `GARMENT_PRODUCT_TYPE_MISMATCH`.
+Enter the product name and store ID or SKU, choose the garment and product types, then upload one photo. Keep the page open for up to a minute. When the photo is approved, Onboarding matches it to that SKU automatically. If it takes longer, refresh progress and check the match. Confirm other prepared photos manually. Only select a product in the same garment family. A mismatch returns `GARMENT_PRODUCT_TYPE_MISMATCH`. Matching alone never publishes the item.
 
 **DELETE** `/sdk/matches/:garmentId/confirm`
 

@@ -1,3 +1,6 @@
+// Keep recovery copy available even on pages that do not load the product catalog.
+const unsupportedGarmentNotice = 'Check the garment family and type. We cannot accept sarees, dupattas, shawls, draped or multi-wrap garments, complex layers or outerwear.';
+
 export type FeedbackTone = 'error' | 'success' | 'info';
 export type Feedback = { message: string; tone: FeedbackTone } | null;
 export type ErrorContext = 'workspace' | 'login' | 'register' | 'reset' | 'admin' | 'demo';
@@ -39,7 +42,9 @@ const messages: Record<string, string> = {
   LOW_RESOLUTION: 'Choose a clearer image at least 512 × 512 pixels.',
   IMAGE_BLURRY: 'Choose a sharper image with visible garment details.',
   MODEL_WORN_GARMENT: 'Use a garment-only photo without a person or mannequin wearing it.',
-  UNSUPPORTED_GARMENT_CATEGORY: 'Choose a garment from a category supported for this step.',
+  UNSUPPORTED_GARMENT_CATEGORY: unsupportedGarmentNotice,
+  GARMENT_CATEGORY_UNSUPPORTED: unsupportedGarmentNotice,
+  GARMENT_ID_IN_USE: 'Choose a new label for this photo.',
   LOWER_BODY_NOT_ENABLED: 'Bottoms previews are unavailable for this account. Choose a top to continue.',
   GARMENT_NOT_APPROVED: 'This garment needs preparation or review before it can be used.',
   GARMENT_PENDING_APPROVAL: 'This garment is awaiting review. Check its status before continuing.',

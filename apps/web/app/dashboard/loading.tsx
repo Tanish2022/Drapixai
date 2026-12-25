@@ -1,6 +1,6 @@
 export default function Loading() {
   return (
-    <main className="min-h-screen bg-[var(--background)] px-5 py-12 text-[var(--foreground)]">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[var(--background)] px-5 py-12 text-[var(--foreground)]">
       <div className="mx-auto max-w-6xl">
         <p role="status" className="text-sm">Preparing the next view...</p>
         <section aria-busy="true" aria-hidden="true" className="workspace-skeleton mt-6 space-y-5">

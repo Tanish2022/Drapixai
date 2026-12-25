@@ -85,7 +85,7 @@ export default function Home() {
   return (
     <div className="min-h-screen bg-[#f7f8f5] text-[#172019]">
       <HomeNavigation>
-      <main>
+      <main id="main-content" tabIndex={-1}>
         <section className="relative overflow-hidden border-b border-black/10 bg-[#f2f4f1]">
           <div className="relative mx-auto grid max-w-[1440px] items-center gap-6 px-5 pb-32 pt-8 sm:gap-10 sm:px-8 sm:pt-16 md:min-h-[680px] md:grid-cols-[1.05fr_0.95fr] md:pb-28 lg:px-12">
             <div className="max-w-[760px]">
@@ -229,8 +229,8 @@ export default function Home() {
               <div className="min-w-0">
                 <div className="border-t border-black/15">
                   {[
-                    ['01', 'Add a product', 'Enter the product ID from your store and upload a clear photo of the top on its own.'],
-                    ['02', 'Confirm the match', 'Check the product and photo together, then run a private preview for review.'],
+                    ['01', 'Add a product', 'Choose a garment family, enter your store SKU and upload a clear photo of the garment on its own.'],
+                    ['02', 'Check the match', 'Guided setup matches an approved photo to your SKU. Check the color and style before a private preview.'],
                     ['03', 'Connect your store', 'Verify your domain. Have your server issue a short-lived token for each approved product. Keep the API key on the server.'],
                   ].map(([number, title, body]) => (
                     <div key={number} className="grid gap-3 border-b border-black/15 py-7 sm:grid-cols-[70px_1fr_1.2fr] sm:gap-6">

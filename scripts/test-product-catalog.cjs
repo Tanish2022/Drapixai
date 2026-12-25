@@ -94,8 +94,43 @@ const { plans, shared, info, offer, feed, access } = base;
   console.log('PASS Website pilot, future trial quotes and top-up estimates agree with launch rules');
 }
 assert.equal(access.ENABLE_LOWER_BODY, false);
-assert.equal(feed.detectCatalogCategory({ category: 'Jeans' }), null);
-assert.deepEqual(info.uploadCategories('lower').map(option => option.value), ['']);
+const families = {
+  upper: {...actual.model.tops.ready, ...actual.model.tops.beta},
+  lower: actual.model.bottoms.categories,
+  'one-piece': actual.model.dresses.categories,
+};
+for (const [family, categories] of Object.entries(families)) {
+  assert.deepEqual(info.uploadCategories(family).map(option => option.value), Object.values(categories));
+  for (const [category, label] of Object.entries(categories)) {
+    const [row] = feed.parseCatalogFeed(`productId,category,garment_type\nSKU-1,${category},${family}`,'text/csv');
+    const item = feed.normalizeCatalogItem(row);
+    assert.equal(item.garmentType, family);
+    assert.equal(item.category, label);
+    assert.equal(feed.uploadRule(family, label, 'Sample', 'photo')?.key, category);
+    assert.equal(feed.isSupportedUpperBodyItem(row), family === 'upper');
+    for (const other of Object.keys(families).filter(other => other !== family)) {
+      assert.equal(feed.uploadRule(other, category, '', 'photo'), null);
+    }
+  }
+}
+for (const name of ['sari', 'sarees', 'dupatta', 'shawls', 'draped', 'multi_wrap', 'multi-wrap', 'outerwear', 'complex_layers', 'multi-layer']) {
+  for (const [family, categories] of Object.entries(families)) {
+    const category = Object.keys(categories)[0];
+    const item = {productId:'SKU-1',garmentType:family,category,productName:'Blue ' + name};
+    assert.equal(feed.detectCatalogCategory(feed.normalizeCatalogItem(item)).supportLevel, 'unsupported');
+    assert.equal(feed.uploadRule(family, category, '', 'blue_' + name), null);
+    assert.equal(feed.uploadRule(family, category, name, 'photo'), null);
+    assert.equal(feed.uploadRule(family, name, '', 'photo'), null);
+  }
+}
+assert.equal(feed.detectCatalogCategory({category:'Dress shirt'}).family, 'upper');
+assert.equal(feed.detectCatalogCategory({category:'Dress pants'}).family, 'lower');
+assert.equal(feed.detectCatalogCategory({productName:'Hoodie dress'}).family, 'one-piece');
+assert.equal(feed.isSupportedUpperBodyItem({category:'Shirt',productName:'T-shirt dress'}), false);
+assert.equal(feed.isSupportedUpperBodyItem({garmentType:'upper',productName:'Denim pant'}), false);
+assert.equal(feed.isSupportedUpperBodyItem({category:'Jumpsuit'}), false);
+assert.equal(feed.isSupportedUpperBodyItem({category:'Jeans'}), false);
+console.log('PASS All 18 garment types, CSV round trips, family mismatches and excluded uploads');
 for (const [level, group] of Object.entries({
   launch_ready: actual.model.tops.ready, beta: actual.model.tops.beta, unsupported: actual.model.excluded,
 })) {
@@ -246,16 +281,17 @@ for (const value of ['Small Store', 'Large Store', 'value="385"', '₹1,234.50',
 assert.equal(changed.feed.detectCatalogCategory({ category: 'Polo' }).supportLevel, 'beta');
 assert.ok(!changed.info.readyTops.includes('Polo'));
 assert.equal(changed.feed.detectCatalogCategory({ category: 'Jeans' }).supportLevel, 'future_lower_beta');
-assert.equal(changed.feed.detectCatalogCategory({ category: 'Shorts' }), null);
+assert.equal(changed.feed.detectCatalogCategory({ category: 'Shorts' }).family, 'lower');
+assert.ok(!changed.access.LOWER_BODY_ALLOWED_CATEGORIES.has('shorts'));
 assert.deepEqual([...changed.access.LOWER_BODY_ALLOWED_CATEGORIES], ['jeans']);
-assert.equal(changed.info.uploadCategories('lower', ['jeans']).length, 2);
+assert.equal(changed.info.uploadCategories('lower').length, 7);
 process.env.DRAPIXAI_RAZORPAY_AMOUNT_STARTER_INR = '123451';
 assert.throws(() => changed.razorpay.getRazorpayOffers(), /CATALOG_PRICE_MISMATCH/);
 fixture.model.bottoms.status = 'development';
 const restricted = load(fixture);
 assert.equal(restricted.access.ENABLE_LOWER_BODY, false);
-assert.equal(restricted.feed.detectCatalogCategory({ category: 'Jeans' }), null);
-assert.equal(restricted.info.uploadCategories('lower', ['jeans']).length, 1);
+assert.equal(restricted.feed.detectCatalogCategory({ category: 'Jeans' }).family, 'lower');
+assert.equal(restricted.info.uploadCategories('lower').length, 7);
 assert.match(restricted.info.garmentSummary, /Bottoms are in development/);
 assert.deepEqual(JSON.parse(fs.readFileSync(source, 'utf8')), actual);
 console.log('PASS In-memory price, quota, trial, plan name, calculator and access changes propagate together');

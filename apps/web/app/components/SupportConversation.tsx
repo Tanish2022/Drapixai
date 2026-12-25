@@ -1,6 +1,6 @@
 'use client';
 
-import { garmentSummary } from '../lib/product-info';
+import { garmentSummary, singleSetup, shopifySetup, unsupportedGarmentNotice } from '../lib/product-info';
 import Link from 'next/link';
 import { useState } from 'react';
 import { ArrowRight, Mail, MessageSquare, Send, Sparkles } from 'lucide-react';
@@ -37,8 +37,8 @@ const supportTopics: SupportTopic[] = [
     id: 'garment-upload',
     title: 'Garment upload help',
     summary:
-      'Upload one garment on a plain background with the entire item in frame. ' + garmentSummary,
-    keywords: ['garment', 'upload', 'rejected', 'image', 'background', 'product prep', 'asset', 'cache', 'tops', 'bottoms', 'trousers', 'dress', 'one-piece', 'lower body', 'full body'],
+      'Upload one garment on a plain background with the entire item in frame. ' + garmentSummary + ' ' + unsupportedGarmentNotice,
+    keywords: ['garment', 'upload', 'rejected', 'image', 'background', 'product prep', 'asset', 'cache', 'tops', 'bottoms', 'trousers', 'dress', 'sari', 'saree', 'dupatta', 'shawl', 'multi-wrap', 'draped', 'one-piece', 'lower body', 'full body'],
     links: [
       { href: '/dashboard#garment-onboarding', label: 'Open product and garment prep' },
       { href: '/help#garments-images', label: 'Open garment guidance' },
@@ -48,10 +48,10 @@ const supportTopics: SupportTopic[] = [
     id: 'catalog-discovery',
     title: 'Catalog discovery help',
     summary:
-      'After garment validation, bring in a small product list or feed so DrapixAI has product context. Discovery should happen before suggested matches or live install.',
+      'For one item, start in Onboarding. For several, import your CSV in the dashboard. Check the product ID, name, category and garment type for each row.',
     keywords: ['catalog', 'discovery', 'feed', 'products', 'import', 'csv', 'discover', 'sync'],
     links: [
-      { href: '/dashboard#garment-onboarding', label: 'Open discovery tools' },
+      { href: '/dashboard#catalog-import', label: 'Import a catalog' },
       { href: '/help#integration-help', label: 'Open discovery and integration guidance' },
     ],
   },
@@ -59,9 +59,10 @@ const supportTopics: SupportTopic[] = [
     id: 'matches-confirmation',
     title: 'Suggested matches and confirmation',
     summary:
-      'DrapixAI should suggest likely garment-to-product links after discovery, then a human confirms the right pairings before the storefront depends on them.',
+      singleSetup,
     keywords: ['match', 'matches', 'suggested', 'suggestions', 'confirm', 'confirmation', 'pairing', 'mapping'],
     links: [
+      { href: '/dashboard#product-matches', label: 'Review product matches' },
       { href: '/help#matches-confirmation', label: 'Open match confirmation guidance' },
     ],
   },
@@ -91,12 +92,11 @@ const supportTopics: SupportTopic[] = [
     id: 'sdk-install',
     title: 'SDK installation help',
     summary:
-      'Use the Help page when you are ready to install on a storefront. The SDK should use confirmed mappings only after internal preview and confirmation are trusted.',
+      shopifySetup + ' For a custom site, choose your platform in the installation guide.',
     keywords: ['sdk', 'install', 'script', 'button', 'widget', 'auto attach', 'single product', 'storefront', 'docs'],
     links: [
-      { href: '/help#integration-help', label: 'Open Help' },
-      { href: '/help#integration-help', label: 'Single product install' },
-      { href: '/help#integration-help', label: 'Auto attach install' },
+      { href: '/sdk-install', label: 'Open the installation guide' },
+      { href: '/help#integration-help', label: 'Get integration help' },
     ],
   },
   {

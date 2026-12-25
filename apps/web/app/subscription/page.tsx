@@ -110,7 +110,7 @@ export default function SubscriptionPage() {
   if (loadError) return <LoadFailure title="Subscription details are unavailable" message={loadError} />;
   if (!usage) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f4f6f2] px-6 text-[#172019]">
+      <main id="main-content" tabIndex={-1} className="flex min-h-screen items-center justify-center bg-[#f4f6f2] px-6 text-[#172019]">
         <div className="border-t border-black/10 p-8">
           <p className="text-[#68736b]">Loading subscription details...</p>
         </div>
@@ -120,7 +120,7 @@ export default function SubscriptionPage() {
 
   const isQuotaExhausted = usage.quota > 0 && usage.quotaRemaining <= 0;
   if (usage.planType === 'api_metered') return (
-    <main className={pageClass}><WorkspaceHeader active="subscription" />
+    <main id="main-content" tabIndex={-1} className={pageClass}><WorkspaceHeader active="subscription" />
       <div className="mx-auto max-w-5xl px-5 py-10"><h1 className="text-3xl font-bold">API usage and bills</h1><MeteredApiBilling /></div>
     </main>
   );
@@ -128,13 +128,13 @@ export default function SubscriptionPage() {
   const renewalStopped = ['non_renewing', 'canceled', 'cancelled', 'expired', 'completed'].includes(usage.subscriptionStatus || '');
 
   return (
-    <main className={pageClass}>
+    <main id="main-content" tabIndex={-1} className={pageClass}>
       <WorkspaceHeader active="subscription" />
       <div className="mx-auto max-w-[1440px] px-5 py-10 sm:px-8 lg:px-12">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-10">
           <div>
             <p className={`mb-3 text-xs font-bold uppercase ${themePreference === 'light' ? 'text-[#31725b]' : 'text-[#7fb29a]'}`}>Usage and plan</p>
-            <h1 className="font-serif text-4xl leading-tight">Your plan and usage</h1>
+            <h1 className={`font-serif text-4xl leading-tight ${strongTextClass}`}>Your plan and usage</h1>
           </div>
           <div className="flex gap-3">
             <Link prefetch={false} href="/dashboard" className="inline-flex items-center justify-center border border-black/15 bg-white px-4 py-2 text-sm font-semibold text-[#172019] hover:bg-[#eef2ed]">
@@ -143,7 +143,7 @@ export default function SubscriptionPage() {
             <Link href="/pricing" className="inline-flex items-center justify-center bg-[#183f32] px-4 py-2 text-sm font-semibold text-white hover:bg-[#245a48]">
               View Pricing
             </Link>
-            <Link href="/pricing#calculator" className="inline-flex min-h-11 items-center px-4 text-sm font-semibold underline underline-offset-4">Estimate monthly costs</Link>
+            <Link href="/pricing#calculator" className={`inline-flex min-h-11 items-center px-4 text-sm font-semibold underline underline-offset-4 ${strongTextClass}`}>Estimate monthly costs</Link>
           </div>
         </div>
 

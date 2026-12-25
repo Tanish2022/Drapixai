@@ -7,7 +7,7 @@ export default function ErrorPage({ error, reset }: { error: Error & { digest?: 
   const reference = /^[A-Za-z0-9_-]{1,64}$/.test(error.digest || '') ? error.digest : null;
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#f4f6f2] px-5 py-16 text-[#172019]">
+    <main id="main-content" tabIndex={-1} className="flex min-h-screen items-center justify-center bg-[#f4f6f2] px-5 py-16 text-[#172019]">
       <div className="w-full max-w-3xl border-y border-black/15 py-12">
         <AlertTriangle className="h-7 w-7 text-[#8a5b20]" />
         <p className="mt-6 text-xs font-bold uppercase text-[#31725b]">Something interrupted this view</p>

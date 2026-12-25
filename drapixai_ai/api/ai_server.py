@@ -348,7 +348,7 @@ def _normalize_lower_category(value: Optional[str]) -> Optional[str]:
 
 def _tryon_profile_type(garment_type: str, garment_category: Optional[str]) -> str:
     if garment_type == "one-piece":
-        if garment_category is not None and garment_category.strip().lower() not in {"dress", "one-piece"}:
+        if garment_category is not None and garment_category.strip().lower().replace("_", "-") not in {"dress", "jumpsuit", "one-piece"}:
             raise HTTPException(status_code=422, detail="GARMENT_INVALID:ONE_PIECE_CATEGORY_NOT_ALLOWED")
         return "one-piece"
     if garment_type != "lower":
@@ -410,14 +410,16 @@ def _preprocess_profile(kind, category, garment_profile, product_name, garment_i
     # Catalog clients also use category for a specific garment such as "jeans".
     routing_category = category if category in {"tops", "bottoms", "one-piece"} else None
     family, _, photo = _request_profile(kind, routing_category, None if routing_category else category, quality, photo)
-    hints = " ".join(filter(None, (garment_profile, product_name, garment_id))).replace("_", " ")
-    if re.search(r"\b(?:saris?|sarees?|multi[- ]?layer(?:ed)?)\b", hints, re.IGNORECASE):
+    hints = " ".join(filter(None, (category, garment_profile, product_name, garment_id))).replace("_", " ")
+    if re.search(r"\b(?:saris?|sarees?|dupattas?|shawls?|drap(?:es?|ed|ing)|multi[- ]?wrap(?:s|ped)?|"
+                 r"multi[- ]?layer(?:s|ed)?|complex[- ]?layers?|outerwear|jackets?|blazers?|coats?|cardigans?)\b",
+                 hints, re.IGNORECASE):
         raise HTTPException(status_code=422, detail="GARMENT_CATEGORY_UNSUPPORTED")
     rule = resolve_garment_rule(garment_profile, category, product_name, garment_id)
     if rule.support_level == "unsupported":
         raise HTTPException(status_code=422, detail="GARMENT_CATEGORY_UNSUPPORTED")
     if family == "one-piece":
-        if garment_profile not in (None, "dress", "one-piece") or rule.key != "generic_top":
+        if garment_profile not in (None, "dress", "jumpsuit", "one-piece", "one_piece") or rule.key != "generic_top":
             raise HTTPException(status_code=422, detail="GARMENT_CATEGORY_UNSUPPORTED")
         rule = DRESS_RULE
     _ensure_lower_garment_rule_allowed(rule.key, rule.support_level, family)

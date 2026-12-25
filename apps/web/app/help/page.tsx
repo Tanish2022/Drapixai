@@ -1,4 +1,4 @@
-import { catalog, garmentSummary, garmentReview, monthlyNames, bottomsBeta } from '../lib/product-info';
+import { catalog, garmentSummary, garmentReview, singleSetup, shopifySetup, monthlyNames, bottomsBeta } from '../lib/product-info';
 import type { Metadata } from 'next';
 import { DISCOVERY_PAGES } from '@/app/lib/discovery-pages';
 import Link from 'next/link';
@@ -70,12 +70,20 @@ const garmentHelp = [
     body: garmentSummary,
   },
   {
-    title: 'Which tops need extra review?',
+    title: 'Which items are excluded or need extra review?',
     body: garmentReview,
   },
   {
     title: 'My photo passed. Is my product live?',
-    body: 'No. Match the photo to a product in your catalog, then confirm the match to prepare a private preview.',
+    body: 'No. Check the match and run a private preview for review before installing the button.',
+  },
+  {
+    title: 'What does Catalog only mean?',
+    body: 'We saved this photo, but this garment is not available for preparation yet. Upload it again when preparation opens.',
+  },
+  {
+    title: 'What happens when I connect Shopify?',
+    body: shopifySetup,
   },
   {
     title: 'My thumbnail is missing',
@@ -90,7 +98,7 @@ const garmentHelp = [
 const mappingHelp = [
   {
     title: 'What is a suggested match?',
-    body: 'DrapixAI suggests a product from your catalog for the photo you uploaded. You decide whether the two belong together.',
+    body: singleSetup,
   },
   {
     title: 'What if the suggested match is wrong?',
@@ -209,7 +217,7 @@ def confirm(token, result_id, proof):
 
 export default function HelpPage() {
   return (
-    <main className="min-h-screen bg-[#fbfcf9] text-[#172019]">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#fbfcf9] text-[#172019]">
       <MarketingNav active="help" />
       <div className="mx-auto max-w-[1440px] px-5 py-12 sm:px-8 lg:px-12 lg:py-16">
         <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-[240px_minmax(0,1fr)]">
@@ -251,7 +259,7 @@ export default function HelpPage() {
               <p className="mb-4 text-xs font-bold uppercase text-[#31725b]">Help Center</p>
               <h1 className="mb-5 max-w-4xl break-words font-serif text-4xl leading-[1.05] text-[#101712] sm:text-5xl md:text-6xl">Merchant help</h1>
               <p className="max-w-4xl text-lg leading-8 text-[#5d6961]">
-                Setting up your first product? Start with a single top. If a preview failed, use the quick checks before uploading again.
+                For your first product, use <Link prefetch={false} href="/onboarding" className="font-semibold underline">guided setup</Link>. Check the <Link href="/docs#garment-guide" className="font-semibold underline">garment guide</Link> before uploading.
               </p>
 
               <div className="mt-10 grid grid-cols-1 border-y border-black/10 md:grid-cols-2 md:divide-x md:divide-black/10">
@@ -289,7 +297,7 @@ export default function HelpPage() {
                   'Create your workspace and save the store domain in Settings.',
                   'Add the product ID or import your catalog.',
                   'Upload a clear photo of the garment alone.',
-                  'Confirm the product and photo match.',
+                  'Check the automatic match for a single SKU. For bulk uploads, confirm the product and color yourself.',
                   'Run a private preview and submit it for review.',
                   'Verify that you own the store domain.',
                   'After approval, test your widget or API integration before enabling it for shoppers.',

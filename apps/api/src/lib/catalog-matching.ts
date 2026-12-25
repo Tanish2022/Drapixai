@@ -1,3 +1,4 @@
+import { unsupportedGarmentNotice, type GarmentFamily } from './product-catalog';
 import { stockSkuApproved } from './stock-fashn-receipt';
 import { Prisma, PrismaClient } from '@prisma/client';
 import crypto from 'crypto';
@@ -56,6 +57,7 @@ const scoreMatch = (
   garment: { garmentId: string; displayName?: string | null; productName?: string | null; category?: string | null; garmentType?: string | null },
   product: { productId: string; productName?: string | null; category?: string | null; garmentType?: string | null }
 ): MatchCandidate | null => {
+  if ((garment.garmentType || 'upper') !== (product.garmentType || 'upper')) return null;
   const garmentId = normalizeText(garment.garmentId);
   const productId = normalizeText(product.productId);
   const garmentLabel = normalizeText(garment.displayName || garment.productName || garment.garmentId);
@@ -117,7 +119,8 @@ export const recomputeGarmentMatchesForUser = async (prisma: Prisma.TransactionC
     const current = existingByGarmentId.get(garment.garmentId);
 
     if (current?.status === 'confirmed' && current.confirmedProductId) {
-      const stillExists = products.some((product) => product.productId === current.confirmedProductId);
+      const stillExists = products.some((product) => product.productId === current.confirmedProductId
+        && (product.garmentType || 'upper') === (garment.garmentType || 'upper'));
       if (!stillExists) {
         await prisma.garmentMatch.update({
           where: { userId_garmentId: { userId, garmentId: garment.garmentId } },
@@ -125,7 +128,7 @@ export const recomputeGarmentMatchesForUser = async (prisma: Prisma.TransactionC
             confirmedProductId: null,
             status: 'unmatched',
             confidence: null,
-            matchReason: 'Confirmed product is no longer in the discovered catalog.',
+            matchReason: 'The product is missing or its garment family changed. Review the match.',
           },
         });
       }
@@ -173,31 +176,25 @@ export const upsertCatalogProductsForUser = async (
     .filter((item): item is NonNullable<typeof item> => Boolean(item));
 
   const uniqueItems = Array.from(new Map(normalizedItems.map((item) => [item.productId, item])).values());
-  const discovered: Array<{ productId: string; status: string; category?: string }> = [];
-  const skipped: Array<{ productId: string; reason: string }> = [];
+  const discovered: Array<{ productId: string; status: string; category?: string; garmentType: GarmentFamily }> = [];
+  const skipped: Array<{ productId: string; reason: string; message: string }> = [];
   const snapshotRows: Prisma.Sql[] = [];
 
   for (const item of uniqueItems) {
     const detectedCategory = detectCatalogCategory(item);
-    if (!detectedCategory) {
-      skipped.push({ productId: item.productId, reason: 'UNSUPPORTED_GARMENT_CATEGORY' });
+    const garmentType = detectedCategory?.family;
+    // Shopify's automatic preparation queue is still scoped to eligible tops.
+    if (!garmentType || (source.startsWith('shopify:') && !isSupportedUpperBodyItem(item))) {
+      skipped.push({ productId: item.productId, reason: 'UNSUPPORTED_GARMENT_CATEGORY',
+        message: garmentType ? 'Shopify preparation currently accepts eligible tops only.' : unsupportedGarmentNotice });
       continue;
     }
-
-    if (
-      detectedCategory.supportLevel === 'unsupported'
-      || (detectedCategory.supportLevel !== 'future_lower_beta' && !isSupportedUpperBodyItem(item))
-    ) {
-      skipped.push({ productId: item.productId, reason: 'UNSUPPORTED_GARMENT_CATEGORY' });
-      continue;
-    }
-    const garmentType = detectedCategory.supportLevel === 'future_lower_beta' ? 'lower' : 'upper';
 
     // Shopify commits a complete snapshot in one short transaction. Batch its
     // parameterized writes instead of one database round trip per catalog row.
     if (!recompute) {
       snapshotRows.push(Prisma.sql`(${userId}, ${item.productId}, ${item.parentProductId}, ${item.isVariant}, ${item.productName}, ${detectedCategory.label}, ${garmentType}, ${item.imageUrl}, ${source}, 'discovered', CURRENT_TIMESTAMP)`);
-      discovered.push({productId: item.productId, status: 'discovered', category: detectedCategory.label});
+      discovered.push({productId: item.productId, status: 'discovered', category: detectedCategory.label, garmentType});
       continue;
     }
 
@@ -227,7 +224,7 @@ export const upsertCatalogProductsForUser = async (
       },
     });
 
-    discovered.push({ productId: record.productId, status: record.status, category: detectedCategory.label });
+    discovered.push({ productId: record.productId, status: record.status, category: detectedCategory.label, garmentType });
   }
 
   for (let start = 0; start < snapshotRows.length; start += 200) {

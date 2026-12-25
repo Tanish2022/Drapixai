@@ -30,7 +30,7 @@ export default function FeedbackMessage({ feedback, onDismiss, id }: { feedback:
 }
 
 export function LoadFailure({ title, message }: { title: string; message: string }) {
-  return <main className="min-h-screen bg-[#f4f6f2] px-5 py-16 text-[#172019]">
+  return <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#f4f6f2] px-5 py-16 text-[#172019]">
     <div className="mx-auto max-w-xl space-y-6">
       <h1 className="font-serif text-3xl">{title}</h1>
       <FeedbackMessage feedback={{ message, tone: 'error' }} />

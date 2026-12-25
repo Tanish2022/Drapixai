@@ -455,7 +455,7 @@ export default function SettingsPage() {
   if (loadError) return <LoadFailure title="Account settings are unavailable" message={loadError} />;
   if (isBootstrapping || !profile || !usage) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f4f6f2] px-6 text-[#172019]">
+      <main id="main-content" tabIndex={-1} className="flex min-h-screen items-center justify-center bg-[#f4f6f2] px-6 text-[#172019]">
         <div className="max-w-lg border-t border-black/10 py-8 text-center">
           <p className="mb-4 text-xs font-bold uppercase text-[#31725b]">Settings</p>
           <h1 className="mb-4 font-serif text-3xl">Loading your account center</h1>
@@ -468,7 +468,7 @@ export default function SettingsPage() {
   const isQuotaExhausted = usage.quotaRemaining <= 0;
 
   return (
-    <main className={pageClass} aria-busy={actionBusy}>
+    <main id="main-content" tabIndex={-1} className={pageClass} aria-busy={actionBusy}>
       <WorkspaceHeader active="settings" onLogout={handleLogout} />
       <div className="mx-auto max-w-[1440px] px-5 py-10 sm:px-8 lg:px-12">
         <FeedbackMessage feedback={feedback} onDismiss={dismiss} />

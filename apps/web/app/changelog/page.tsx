@@ -47,7 +47,7 @@ const releases = [
 
 export default function ChangelogPage() {
   return (
-    <main className="min-h-screen bg-[#fbfcf9] text-[#172019]">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#fbfcf9] text-[#172019]">
       <MarketingNav />
       <section className="border-b border-black/10">
         <div className="mx-auto max-w-[1440px] px-5 py-16 sm:px-8 md:py-24 lg:px-12">

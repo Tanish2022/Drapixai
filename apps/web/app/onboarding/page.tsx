@@ -1,7 +1,7 @@
 'use client';
 
 import { isPublicPlan } from '../../../api/src/lib/product-catalog';
-import { catalog, readyTops, topInstructions } from '../lib/product-info';
+import { catalog, shopifySetup, catalogOnlyMessage, garmentFamilies, garmentSummary, uploadCategories, unsupportedGarmentNotice, topInstructions, type GarmentFamily } from '../lib/product-info';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -15,9 +15,10 @@ import FeedbackMessage from '@/app/components/FeedbackMessage';
 import { requestJson, userError, WebsiteError, type FeedbackTone } from '@/app/lib/user-feedback';
 
 type Product = { productId: string; productName?: string | null; garmentType?: string | null };
-type Pair = { garmentId: string; productId: string };
-const isTop = (item: Product | SetupGarment) => (item.garmentType || 'upper') === 'upper';
-const isPreparedTop = (item: SetupGarment) => isTop(item) && item.status === 'ready' && item.cacheKey && !item.confirmedProductId;
+type Pair = { garmentId: string; productId: string; family: GarmentFamily };
+const familyOf = (item: Product | SetupGarment) => item.garmentType ?? 'upper';
+const preparedPhoto = (item: SetupGarment) => Object.hasOwn(garmentFamilies, familyOf(item)) &&
+  item.status === 'ready' && !!item.cacheKey && !item.confirmedProductId;
 const field = 'mt-2 w-full border border-black/20 bg-white p-3 text-[#172019]';
 const primary = 'inline-flex min-h-12 items-center justify-center gap-2 bg-[#183f32] px-5 py-3 text-sm font-bold text-white hover:bg-[#245a48] disabled:cursor-not-allowed disabled:opacity-50';
 const secondary = 'inline-flex min-h-12 items-center justify-center gap-2 border border-black/20 bg-white px-4 py-3 text-sm font-semibold hover:bg-[#eef2ed] disabled:opacity-50';
@@ -34,7 +35,9 @@ export default function MerchantOnboarding() {
   const [loadError, setLoadError] = useState('');
   const [productId, setProductId] = useState('');
   const [productName, setProductName] = useState('');
-  const [category, setCategory] = useState(readyTops[0]);
+  const [family, setFamily] = useState<GarmentFamily>('upper');
+  const [category, setCategory] = useState(uploadCategories('upper')[0].value);
+  const choices = uploadCategories(family);
   const [file, setFile] = useState<File | null>(null);
   const [uploadId, setUploadId] = useState('');
   const [selectedGarment, setSelectedGarment] = useState('');
@@ -91,7 +94,7 @@ export default function MerchantOnboarding() {
     };
   }, [refresh]);
 
-  const confirmPair = useCallback(async ({ garmentId, productId }: Pair) => {
+  const confirmPair = useCallback(async ({ garmentId, productId }: Omit<Pair, 'family'>) => {
     if (confirming.current) return;
     confirming.current = true;
     setBusy(true);
@@ -125,8 +128,8 @@ export default function MerchantOnboarding() {
       setMessage('This photo already has a saved match. Check it in product management.');
       return;
     }
-    if (!isPreparedTop(uploadedPhoto) ||
-        !products.some(item => item.productId === upload.productId && isTop(item)) ||
+    if (!preparedPhoto(uploadedPhoto) || familyOf(uploadedPhoto) !== upload.family ||
+        !products.some(item => item.productId === upload.productId && familyOf(item) === upload.family) ||
         garments.some(item => item.confirmedProductId === upload.productId)) {
       setMessageTone('error');
       setMessage('Check this product and photo in product management. No saved match was replaced.');
@@ -139,7 +142,7 @@ export default function MerchantOnboarding() {
     event.preventDefault();
     if (busy || loading || reading.current || upload || !file || !uploadId || !summary?.productPreparationEnabled) return;
     const productForm = event.currentTarget;
-    if (!readyTops.includes(category) || !productId.trim() || !productName.trim() || file.size === 0 || file.size > 10 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    if (!choices.some(option => option.value === category) || !productId.trim() || !productName.trim() || file.size === 0 || file.size > 10 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       setMessageTone('error');
       setMessage('Enter a product name and SKU, then choose a JPEG, PNG or WebP up to 10 MiB.');
       return;
@@ -151,17 +154,17 @@ export default function MerchantOnboarding() {
       // The existing upsert lets a merchant retry preparation without importing a CSV again.
       const catalog = await request('sdk/catalog/sync', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: [{ productId: productId.trim(), productName: productName.trim(), category, garmentType: 'upper' }] }),
+        body: JSON.stringify({ items: [{ productId: productId.trim(), productName: productName.trim(), category, garmentType: family }] }),
       });
-      if (!catalog?.items?.some((item: Product) => item.productId === productId.trim() && isTop(item))) throw new Error(topInstructions);
+      if (!catalog?.items?.some((item: Product) => item.productId === productId.trim() && familyOf(item) === family)) throw new Error(topInstructions);
       const form = new FormData();
       form.append('garment_id', uploadId);
       form.append('category', category);
       form.append('product_name', productName.trim());
-      form.append('garment_type', 'upper');
+      form.append('garment_type', family);
       form.append('cloth_image', file);
       const garment = await request('sdk/garments', { method: 'POST', body: form });
-      if (garment.garmentId !== uploadId || !isTop(garment)) throw new Error('Unexpected upload');
+      if (garment.garmentId !== uploadId || familyOf(garment) !== family) throw new Error('Unexpected upload');
       productForm.reset();
       setFile(null);
       setProductName('');
@@ -170,8 +173,12 @@ export default function MerchantOnboarding() {
       setDirectIds(ids => [...ids, uploadId]);
       setProducts(items => [...items.filter(item => item.productId !== productId.trim()), ...catalog.items]);
       setGarments(items => [...items.filter(item => item.garmentId !== uploadId), garment]);
-      setUpload({ garmentId: uploadId, productId: productId.trim() });
-      setMessage('');
+      if (garment.status === 'catalog_only') {
+        setMessage(catalogOnlyMessage);
+      } else {
+        setUpload({ garmentId: uploadId, productId: productId.trim(), family });
+        setMessage('');
+      }
     } catch (error) {
       setMessageTone('error');
       setMessage(userError(error, 'This step did not finish. Refresh saved products before retrying the photo.'));
@@ -190,14 +197,14 @@ export default function MerchantOnboarding() {
   const setup = summary ? getMerchantSetup(summary, garments) : null;
   const preference = summary?.planType === 'none' && isPublicPlan(summary.selectedPlan)
     ? catalog[summary.selectedPlan] : null;
-  const prepared = garments.filter(item => isPreparedTop(item) && !directIds.includes(item.garmentId));
-  const upperProducts = products.filter(isTop);
+  const prepared = garments.filter(item => preparedPhoto(item) && !directIds.includes(item.garmentId));
   const progress = upload && !loadError && summary?.productPreparationEnabled
     ? expired ? 'Photo saved. Review is still pending. Refresh progress to check again.'
       : 'Photo saved. Waiting for approval. We’ll check every 3 seconds for up to a minute and match it to your SKU when ready.'
     : '';
   const selected = garments.find((item) => item.garmentId === selectedGarment);
-  const canConfirm = prepared.some((item) => item.garmentId === selectedGarment) && upperProducts.some((item) => item.productId === selectedProduct);
+  const matchingProducts = products.filter(item => selected && familyOf(item) === familyOf(selected));
+  const canConfirm = prepared.some((item) => item.garmentId === selectedGarment) && matchingProducts.some((item) => item.productId === selectedProduct);
 
   return (
     <div className="min-h-screen bg-[#f4f6f2] text-[#172019]">
@@ -206,7 +213,7 @@ export default function MerchantOnboarding() {
         await signOut({ redirect: false });
         router.push('/');
       }} />
-      <main className="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-14">
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-14">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0"><p className="text-xs font-bold uppercase tracking-widest text-[#31725b]">{summary?.companyName ? <span className="break-words">{summary.companyName}</span> : 'Let’s get you started'}</p>
             <h1 className="mt-3 font-serif text-4xl sm:text-5xl">Your first product, step by step.</h1>
@@ -240,32 +247,51 @@ export default function MerchantOnboarding() {
             </aside>
           )}
           {setup.stage === 0 ? <section className="border border-black/10 bg-white p-5 sm:p-8">
-            <h2 className="font-serif text-3xl">Start with one shirt or top.</h2>
+            <h2 className="font-serif text-3xl">Start with one product.</h2>
+            <p className="mt-3 text-sm leading-6">{garmentSummary}</p>
+            <p className="mt-3 border-l-4 border-amber-700 bg-amber-50 p-3 text-sm leading-6 text-amber-950">{unsupportedGarmentNotice}</p>
 
+            <details className="mt-3 text-sm leading-6">
+              <summary className="cursor-pointer font-semibold">Connecting a Shopify store?</summary>
+              <p className="mt-2">{shopifySetup}</p>
+            </details>
             {prepared.length > 0 ? <form onSubmit={confirm} className="mt-6 space-y-4 border border-[#9bb6a8] bg-[#f4f6f2] p-5">
               <h3 className="text-lg font-bold">Confirm the right product and photo</h3>
-              <label className="block text-sm font-semibold">Prepared photo<select required value={selectedGarment} onChange={(event) => setSelectedGarment(event.target.value)} className={field}><option value="">Choose a photo</option>{prepared.map((item) => <option key={item.garmentId} value={item.garmentId}>{item.productName || item.displayName || item.garmentId}</option>)}</select></label>
+              <label className="block text-sm font-semibold">Prepared photo<select required value={selectedGarment} onChange={(event) => { setSelectedGarment(event.target.value); setSelectedProduct(''); }} className={field}><option value="">Choose a photo</option>{prepared.map((item) => <option key={item.garmentId} value={item.garmentId}>{item.productName || item.displayName || item.garmentId}</option>)}</select></label>
               {selected && prepared.some((item) => item.garmentId === selected.garmentId) ? <img loading="lazy" src={`/api/dashboard/proxy/sdk/garments/${encodeURIComponent(selected.garmentId)}/thumbnail`} alt="Selected garment to match with your product" className="h-40 w-40 border border-black/10 object-contain bg-white" /> : null}
-              <label className="block text-sm font-semibold">Store product<select required value={selectedProduct} onChange={(event) => setSelectedProduct(event.target.value)} className={field}><option value="">Choose the matching product</option>{upperProducts.map((item) => <option key={item.productId} value={item.productId}>{item.productName || item.productId} ({item.productId})</option>)}</select></label>
+              <label className="block text-sm font-semibold">Store product<select required value={selectedProduct} onChange={(event) => setSelectedProduct(event.target.value)} className={field}><option value="">Choose the matching product</option>{matchingProducts.map((item) => <option key={item.productId} value={item.productId}>{item.productName || item.productId} ({item.productId})</option>)}</select></label>
               <p className="text-sm leading-6 text-[#5d6961]">Check the style and color against your product listing before confirming.</p>
               <button disabled={busy || loading || !canConfirm} className={primary}>{busy ? 'Saving…' : 'Confirm product and photo'} <ArrowRight className="h-4 w-4" /></button>
             </form> : null}
             {!summary.productPreparationEnabled ? (
               <div className="mt-5 border-l-4 border-[#31725b] bg-[#f4f6f2] p-5 text-sm leading-6">
                 <h3 className="text-lg font-bold">Photo preparation is paused.</h3>
-                <p className="mt-2 max-w-2xl">Have your product name, store ID or SKU and a clear photo of the top ready. Use a plain background and a JPEG, PNG or WebP file up to 10 MiB.</p>
+                <p className="mt-2 max-w-2xl">Have your product name, store ID or SKU and a clear photo of the garment ready. Use a plain background and a JPEG, PNG or WebP file up to 10 MiB.</p>
                 <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
                   <button type="button" disabled={busy || loading} onClick={() => void refresh()} className={secondary}>Check availability</button>
                   <a href="/demo#examples" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">See a saved try-on</a>
                 </div>
               </div>
             ) : <form onSubmit={addProduct} className="mt-6 grid gap-5 sm:grid-cols-2">
-              <div className="sm:col-span-2"><h3 className="text-lg font-bold">Add a product manually</h3><p className="mt-1 text-sm leading-6 text-[#505d54]">Show the entire top on a plain background, without a model or mannequin. Use JPEG, PNG or WebP up to 10 MiB.</p></div>
+              <div className="sm:col-span-2"><h3 className="text-lg font-bold">Add a product manually</h3><p className="mt-1 text-sm leading-6 text-[#505d54]">Show the entire garment on a plain background, without a model or mannequin. Use JPEG, PNG or WebP up to 10 MiB.</p></div>
               <label className="block text-sm font-semibold">Product name<input required maxLength={200} value={productName} onChange={(event) => setProductName(event.target.value)} placeholder="Blue Oxford shirt" className={field} /></label>
               <label className="block text-sm font-semibold">Product ID or SKU<input required maxLength={200} value={productId} onChange={(event) => setProductId(event.target.value)} placeholder="e.g. shirt-001" className={field} /><span className="mt-2 block text-xs font-normal leading-5 text-[#5d6961]">Copy the ID used by your store so we can connect the right product later.</span></label>
-              <label className="block text-sm font-semibold">Product type<select value={category} onChange={(event) => setCategory(event.target.value)} className={field}>{readyTops.map((item) => <option key={item}>{item}</option>)}</select></label>
+              <label className="block text-sm font-semibold">Garment type
+                <select value={family} disabled={busy} onChange={event => {
+                  const next = event.target.value as GarmentFamily;
+                  setFamily(next);
+                  setCategory(uploadCategories(next)[0].value);
+                }} className={field}>
+                  {Object.entries(garmentFamilies).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+              </label>
+              <label className="block text-sm font-semibold">Product type
+                <select value={category} disabled={busy} onChange={event => setCategory(event.target.value)} className={field}>
+                  {choices.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+                </select>
+              </label>
               <label className="block text-sm font-semibold">Garment photo<input type="file" required accept="image/jpeg,image/png,image/webp" onChange={(event) => { setFile(event.target.files?.[0] || null); setUploadId(`setup-${crypto.randomUUID()}`); }} className={`${field} text-xs`} /></label>
-              <div className="sm:col-span-2"><button disabled={busy || loading || !!upload || !file} className={primary}>{busy ? 'Checking photo…' : 'Add product and check photo'} <ArrowRight className="h-4 w-4" /></button><p className="mt-3 text-xs leading-5 text-[#5d6961]">Check the SKU and photo before submitting. We’ll match them automatically after approval.</p></div>
+              <div className="sm:col-span-2"><button disabled={busy || loading || !!upload || !file} className={primary}>{busy ? 'Checking photo…' : 'Add product and check photo'} <ArrowRight className="h-4 w-4" /></button><p className="mt-3 text-xs leading-5 text-[#5d6961]">Check the SKU and photo before submitting. We’ll match them after approval while this page is open. Catalog-only photos need to be uploaded again once preparation opens.</p></div>
             </form>}
             {garments.length > 0 ? <div className="mt-6 border-t border-black/10 pt-5"><p className="text-sm text-[#5d6961]">{garments.length} saved photo(s). If preparation is pending or a photo needs attention, check its status in product management.</p><div className="mt-3 flex flex-wrap gap-3"><button disabled={busy || loading} onClick={() => void refresh()} className={secondary}><RefreshCw className="h-4 w-4" />Refresh progress</button><Link prefetch={false} href="/dashboard#garment-onboarding" className={secondary}>Manage saved products</Link></div></div> : null}
           </section> : setup.stage === 1 ? <section className="border border-black/10 bg-white p-5 sm:p-8">

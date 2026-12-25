@@ -38,7 +38,7 @@ const api=http.createServer(async(req,res)=>{
   if(req.method==='OPTIONS'){res.writeHead(204).end();return;}
   const pathname=new URL(req.url,'http://127.0.0.1').pathname;requests.push({method:req.method,path:pathname});
   const registration = [];
-  const productRequest = req.method==='POST' && (pathname==='/sdk/garments' || pathname.startsWith('/sdk/matches/'));
+  const productRequest = req.method==='POST' && (pathname==='/sdk/garments' || pathname==='/sdk/garments/bulk' || pathname.startsWith('/sdk/matches/'));
   if (speedProbe) await delay(100);
   let size=0;for await(const chunk of req){if(pathname==='/auth/register'||productRequest)registration.push(chunk);size+=chunk.length;if(size>1024*1024){res.writeHead(413).end();return;}}
   if(pathname==='/auth/register' && loginStatus===200){
@@ -47,10 +47,17 @@ const api=http.createServer(async(req,res)=>{
   }
   const custom=overrides.get(`${req.method} ${pathname}`)||overrides.get(pathname);
   // Use the actual multipart ID and check the exact SKU at the synthetic API boundary.
-  if (productRequest && pathname==='/sdk/garments' && custom) {
+  if (productRequest && custom?.upload) {
+    const form=await new Response(Buffer.concat(registration),{headers:{'Content-Type':req.headers['content-type']}}).formData();
+    const file=form.get(pathname.endsWith('/bulk') ? 'cloth_images' : 'cloth_image');
+    if (!file?.size || form.get('garment_type') !== custom.upload.family || form.get('category') !== custom.upload.category) {
+      res.writeHead(400).end(); return;
+    }
+  }
+  if (productRequest && pathname==='/sdk/garments' && custom && (!custom.upload || custom.body.status==='catalog_only')) {
     const form=await new Response(Buffer.concat(registration),{headers:{'Content-Type':req.headers['content-type']}}).formData();
     const garmentId=form.get('garment_id');
-    if (!form.get('cloth_image')?.size || form.get('garment_type')!=='upper' || !/^setup-[a-f0-9-]{36}$/.test(garmentId)) {
+    if (!form.get('cloth_image')?.size || form.get('garment_type')!==(custom.upload?.family || 'upper') || !/^setup-[a-f0-9-]{36}$/.test(garmentId)) {
       res.writeHead(400).end();return;
     }
     const garment={...custom.body,garmentId};
@@ -117,7 +124,19 @@ const run = async () => {
   page=await context.newPage();page.on('pageerror',error=>report.errors.push(error.message));page.setDefaultTimeout(15000);page.setDefaultNavigationTimeout(30000);
   page.on('request',r=>pending.add(r));page.on('requestfinished',r=>pending.delete(r));page.on('requestfailed',r=>pending.delete(r));
   const go=async route=>{await page.goto(origin+route,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.documentElement.dataset.theme||document.title.startsWith('Terms version not found')||document.title.startsWith('Account access temporarily'));};
-  const scan=async(label)=>{const regular=label.replace(' [dark]','');const headings={'/settings':'Keep the workspace simple and launch-ready.','/subscription':'Your plan and usage','/sdk-install':'Install DrapixAI on your store.'};if(headings[regular])await page.getByRole('heading',{name:headings[regular],exact:true}).waitFor();if(label.endsWith(' [dark]')&&regular!=='/sdk-install')await page.waitForFunction(()=>{const main=[...document.querySelectorAll('main')].find(el=>el.getClientRects().length>0);return main&&getComputedStyle(main).color==='rgb(237, 242, 237)';});await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});await page.waitForFunction(()=>document.title.trim().length>0,{},{timeout:5000});await page.evaluate(axe);const result=await page.evaluate(async()=>await window.axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}}));report.accessibility.push({route:label,violations:result.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))})),manualReview:result.incomplete.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))});};
+  const internalLinks = new Map();
+  const anchors = new Map();
+  async function collectLinks() {
+    const {path, ids, links} = await page.evaluate(() => ({
+      path: location.pathname,
+      ids: [...document.querySelectorAll('[id]')].map(el=>el.id),
+      links: [...document.links].filter(a=>a.origin===location.origin && !a.hasAttribute('download'))
+        .map(a=>[a.pathname,a.hash]),
+    }));
+    anchors.set(path,new Set([...(anchors.get(path) || []), ...ids]));
+    for (const [to,hash] of links) internalLinks.set(path+' → '+to+hash,{from:path, to, hash});
+  }
+  const scan=async(label)=>{const regular=label.replace(' [dark]','');const headings={'/settings':'Keep the workspace simple and launch-ready.','/subscription':'Your plan and usage','/sdk-install':'Install DrapixAI on your store.'};if(headings[regular])await page.getByRole('heading',{name:headings[regular],exact:true}).waitFor();if(label.endsWith(' [dark]')&&regular!=='/sdk-install')await page.waitForFunction(()=>{const main=[...document.querySelectorAll('main')].find(el=>el.getClientRects().length>0);return main&&getComputedStyle(main).color==='rgb(237, 242, 237)';});await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});await page.waitForFunction(()=>document.title.trim().length>0,{},{timeout:5000});await collectLinks();await page.evaluate(axe);const result=await page.evaluate(async()=>await window.axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}}));report.accessibility.push({route:label,violations:result.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))})),manualReview:result.incomplete.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))});};
   await page.setViewportSize({width:390,height:844});
   await go('/auth/register?plan=starter');
   await page.getByRole('button',{name:'Reject optional',exact:true}).click();
@@ -139,7 +158,7 @@ const run = async () => {
     assert.equal(document.status(), 200);
   };
   const verifyMerchantSignIn = async () => {
-    await go('/dashboard');
+    await go('/dashboard#catalog-import');
     const entry = new URL(page.url());
     assert.equal(entry.pathname, '/auth/login');
     assert.equal(entry.searchParams.get('next'), '/dashboard');
@@ -152,6 +171,8 @@ const run = async () => {
     assert.equal(summaryCheck.status(), 200);
     await page.getByText(summary.customerId, {exact:true}).waitFor();
     assert.equal(new URL(page.url()).pathname, '/dashboard');
+    assert.equal(new URL(page.url()).hash, '#catalog-import');
+    await page.locator('#catalog-import').waitFor();
     pass('A signed-out merchant reaches the original dashboard and sees the correct customer ID immediately after signing in');
   };
   const verifyAdminSignIn = async () => {
@@ -167,7 +188,7 @@ const run = async () => {
     assert.equal(new URL(page.url()).pathname, '/admin');
     pass('Signing in after the protected admin redirect loads a fresh admin document and customer lookup without a manual refresh');
   };
-  const {publicRoutes} = await import('./lib/website-routes.mjs');
+  const {publicRoutes,protectedRoutes} = await import('./lib/website-routes.mjs');
   if (process.argv.includes('--speed') || process.argv.includes('--speed-mobile') || process.argv.includes('--with-speed')) {
     speedProbe = true;
     const guest = await context.storageState();
@@ -546,6 +567,39 @@ const run = async () => {
   }
   await page.screenshot({path:path.join(out,'06-phone.png'),fullPage:true});
   await page.setViewportSize({width:1440,height:1000});
+  const families = [
+    ['upper', 'Shirt', 8], ['lower', 'Jeans', 7], ['one-piece', 'Jumpsuit', 3],
+  ];
+  const testPhoto = {name:'photo.webp',mimeType:'image/webp',buffer:fs.readFileSync(path.join(web,'app/demo/examples/green-shirt.webp'))};
+  const notice='Not supported in this version: Sarees, dupattas, shawls, and other draped or multi-wrap garments';
+  const selectSubtype = async (family,category,size,typeLabel,categoryLabel) => {
+    const type=page.getByRole('combobox',{name:typeLabel,exact:true});
+    await type.waitFor();
+    assert.deepEqual(await type.locator('option').allTextContents(),['Tops','Bottoms','Full Body / One-Pieces']);
+    await type.selectOption(family);
+    const subtype=page.getByRole('combobox',{name:categoryLabel,exact:true});
+    assert.equal(await subtype.locator('option:not([value=""])').count(),size);
+    await subtype.selectOption(category);
+  };
+  const postTo = path => page.waitForResponse(r=>new URL(r.url()).pathname==='/api/dashboard/proxy/sdk/'+path && r.request().method()==='POST');
+  await page.getByText(notice).first().waitFor();
+  for (const [family,category,size] of families.slice(1)) {
+    const item={productId:'sku-'+family,productName:category,category,garmentType:family};
+    overrides.set('POST /sdk/catalog/sync',{body:{items:[item],skipped:[]}});
+    overrides.set('POST /sdk/garments',{upload:{family,category},body:{garmentType:family,status:'catalog_only'}});
+    await selectSubtype(family,category,size,'Garment type','Product type');
+    await page.getByLabel('Product name').fill(category);
+    await page.getByLabel('Product ID or SKU').fill(item.productId);
+    await page.getByLabel('Garment photo').setInputFiles(testPhoto);
+    const synced=postTo('catalog/sync'), uploaded=postTo('garments');
+    await page.getByRole('button',{name:'Add product and check photo'}).click();
+    assert.deepEqual((await synced).request().postDataJSON().items,[item]);
+    assert.equal((await uploaded).status(),200);
+    await page.getByText('Saved to your catalog.',{exact:false}).first().waitFor();
+    assert.ok(!requests.some(r=>r.path.startsWith('/sdk/matches/') && r.method==='POST'));
+  }
+  await selectSubtype(...families[0],'Garment type','Product type');
+  pass('Guided upload sends the selected family and SKU. Catalog-only photos never auto-confirm.');
   const firstProduct = {productId:'tee-010',productName:'Green shirt',garmentType:'upper'};
   const photo = {garmentId:'bulk-image',status:'ready',cacheKey:'fixture-ready',garmentType:'upper',productName:firstProduct.productName};
   const countCalls = (method,path) => requests.filter(r=>r.method===method && r.path===path).length;
@@ -646,6 +700,30 @@ const run = async () => {
   loginStatus=200;loginError='INVALID_CREDENTIALS';await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.waitForURL('**/onboarding');
   for(const route of ['/onboarding','/dashboard','/settings','/subscription','/sdk-install','/shopify/connect']){await go(route);await page.locator('h1').first().waitFor();await scan(route);assert.ok(!page.url().includes('/auth/login'),'Valid session was redirected: '+route);}
   pass('Genuine encrypted BFF session opens every merchant page; SDK install does not require exposing its key');
+  await go('/dashboard');
+  await page.getByText('Do not upload these',{exact:true}).waitFor();
+  assert.ok(await page.getByText(notice).count() >= 2);
+  const csv = families.map(([garmentType,category])=>({productId:'sku-'+garmentType,productName:category,category,garmentType}));
+  overrides.set('POST /sdk/catalog/sync',{body:{items:csv,skipped:[]}});
+  await page.getByLabel('Catalog CSV file').setInputFiles({name:'items.csv',mimeType:'text/csv',
+    buffer:Buffer.from(['productId,productName,category,garmentType',...csv.map(item=>Object.values(item).join(','))].join('\n'))});
+  const imported=postTo('catalog/sync');
+  await page.getByRole('button',{name:'Run Catalog Discovery'}).click();
+  assert.deepEqual((await imported).request().postDataJSON().items,csv);
+  for (const [family,category,size] of families) {
+    const item={garmentId:'photo-'+family,garmentType:family,status:'pending',cacheKey:'fixture'};
+    for (const bulk of [false,true]) {
+      const target=bulk?'garments/bulk':'garments';
+      overrides.set('POST /sdk/'+target,{upload:{family,category},body:bulk?{items:[item]}:item});
+      await selectSubtype(family,category,size,bulk?'Bulk garment type':'Garment type',bulk?'Bulk garment category':'Garment category');
+      await page.getByLabel(bulk?'Garment photos for bulk upload':'Garment photo',{exact:true}).setInputFiles(testPhoto);
+      const posted=postTo(target);
+      await page.getByRole('button',{name:bulk?'Validate and Upload Garments':'Upload',exact:true}).click();
+      assert.equal((await posted).status(),200);
+    }
+  }
+  for(const key of ['POST /sdk/catalog/sync','POST /sdk/garments','POST /sdk/garments/bulk']) overrides.delete(key);
+  pass('Dashboard sends three families through CSV, single and bulk uploads with matching subcategories');
   for (const route of ['/dashboard', '/settings']) {
     await go(route);
     await page.getByText(summary.customerId, {exact:true}).waitFor();
@@ -848,6 +926,19 @@ const run = async () => {
   pass('Support can look up one customer by ID and a subsequent miss clears that customer’s details');
   overrides.set('/admin/overview',{status:503,body:{error:'SYNTHETIC_PRIVATE_DATABASE_DETAILS'}});await go('/admin');await page.locator('[role="alert"]:not(#__next-route-announcer__)').waitFor();assert.ok(!page.url().includes('/admin-access'));await scan('/admin [outage]');overrides.delete('/admin/overview');
   pass('Administrator data outages retain the account boundary and display a retry path');
+  // Use an independent signed-out context to verify every protected return target.
+  const signedOut=await browser.newContext();
+  try {
+    for (const path of protectedRoutes) {
+      const response=await signedOut.request.get(origin+path,{maxRedirects:0});
+      assert.ok([302,307].includes(response.status()),path+' did not require sign-in');
+      const destination=new URL(response.headers().location,origin);
+      assert.equal(destination.origin,origin);
+      assert.equal(destination.pathname,'/auth/login');
+      assert.equal(destination.searchParams.get('next'),path);
+    }
+  } finally { await signedOut.close(); }
+  pass('Every protected merchant link returns through local sign-in to its exact destination');
   report.zoom = [];
   await page.setViewportSize({width:1440,height:1000});
   for (const route of [...publicRoutes, '/dashboard', '/settings', '/subscription', '/sdk-install', '/onboarding', '/shopify/connect', '/admin']) {
@@ -864,11 +955,24 @@ const run = async () => {
       return {width:document.documentElement.scrollWidth,viewport:innerWidth,zoom:getComputedStyle(document.documentElement).zoom};
     });
     report.zoom.push({route,...dimensions});
+    await collectLinks();
   }
   assert.deepEqual(report.zoom.filter(r=>Number(r.zoom)!==2 || r.width>r.viewport+1), [], 'Review 200% zoom overflow');
   pass('All reviewed routes measured at 200% CSS zoom');
   for(const route of [...publicRoutes,'/onboarding','/dashboard','/settings','/subscription','/sdk-install','/shopify/connect','/admin']){await page.setViewportSize({width:320,height:800});await go(route);const width=await page.evaluate(()=>({viewport:innerWidth,document:document.documentElement.scrollWidth,overflow:[...document.querySelectorAll('body *')].filter(el=>el.getBoundingClientRect().right>innerWidth+1&&!el.closest('pre,nav')).slice(0,12).map(el=>({tag:el.tagName,class:el.className,text:el.textContent?.slice(0,80),right:el.getBoundingClientRect().right}))}));report.reflow.push({route,...width});}
   pass('All reviewed routes measured at 320px reflow');
+  const broken = [];
+  for (const [label,{to,hash}] of internalLinks) {
+    if (to.startsWith('/_next/static/media/') && !hash) {
+      const asset = await context.request.get(origin+to,{maxRedirects:0});
+      if (asset.status() !== 200 || !asset.headers()['content-type']?.startsWith('image/')) broken.push(label);
+      continue;
+    }
+    if (!anchors.has(to) || (hash && !anchors.get(to).has(decodeURIComponent(hash.slice(1))))) broken.push(label);
+  }
+  report.links = {checked:internalLinks.size,anchors:[...internalLinks.values()].filter(link=>link.hash).length,broken};
+  assert.deepEqual(broken,[],'Broken internal links or anchors');
+  pass(`Checked ${report.links.checked} internal links, including ${report.links.anchors} anchor links`);
   await go('/settings');await page.screenshot({path:path.join(out,'settings-mobile.png'),fullPage:true});await page.setViewportSize({width:1440,height:1000});await go('/auth/login');await page.screenshot({path:path.join(out,'login-desktop.png'),fullPage:true});
   assert.equal(report.accessibility.flatMap(r=>r.violations).length,0,'Accessibility violations need review');assert.equal(report.reflow.filter(r=>r.document>r.viewport).length,0,'Horizontal page overflow needs review');assert.deepEqual(report.externalRequestsBlocked,[]);assert.deepEqual(report.errors,[]);
 

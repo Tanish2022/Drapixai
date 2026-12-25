@@ -41,9 +41,14 @@
         "skirt": "Skirt", "leggings": "Leggings", "joggers": "Joggers"
       }
     },
-    "dresses": { "status": "development" },
+    "dresses": {
+      "status": "development",
+      "categories": { "dress": "Dress", "jumpsuit": "Jumpsuit", "one_piece": "One-piece" }
+    },
     "excluded": {
-      "outerwear": "Outerwear", "long_kurta": "Long Kurta", "sari": "Sari", "complex_layers": "Complex layered outfits"
+      "outerwear": "Outerwear", "long_kurta": "Long Kurta", "sari": "Sari",
+      "dupatta": "Dupatta", "shawl": "Shawl", "multi_wrap": "Multi-wrap garments",
+      "draped": "Draped garments", "complex_layers": "Complex layered outfits"
     }
   }
 }

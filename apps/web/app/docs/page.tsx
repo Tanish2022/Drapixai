@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { DISCOVERY_PAGES } from '@/app/lib/discovery-pages';
 import Link from 'next/link';
-import { catalog as planCatalog, monthlyPlans as apiPlans, monthlyNames, inr } from '../lib/product-info';
+import { catalog as planCatalog, monthlyPlans as apiPlans, monthlyNames, inr, garmentSummary, garmentReview, garmentFamilies, uploadCategories, singleSetup, shopifySetup } from '../lib/product-info';
 import { ArrowRight, Check, Code2, ExternalLink, Store, Upload } from 'lucide-react';
 import MarketingFooter from '@/app/components/MarketingFooter';
 import MarketingNav from '@/app/components/MarketingNav';
@@ -47,15 +47,15 @@ curl --max-time 15 -fsS -X POST "${PUBLIC_API_BASE_URL}/v1/tryons/$ID/confirm" \
 const steps = [
   {
     icon: Store,
-    title: 'Connect the catalog',
-    body: 'Add a product in your dashboard or import a catalog. Use the same product ID as your store.',
-    action: 'Open dashboard',
-    href: '/dashboard',
+    title: 'Add one product',
+    body: singleSetup,
+    action: 'Start guided setup',
+    href: '/onboarding',
   },
   {
     icon: Upload,
     title: 'Confirm the photo',
-    body: 'Match the prepared garment photo to its product and color. Run a private preview for approval.',
+    body: 'Check the SKU and color. For bulk photos, choose a product in the same family. Only an approved match can move to a private preview.',
     action: 'Prepare a product',
     href: '/dashboard#garment-onboarding',
   },
@@ -71,7 +71,7 @@ const steps = [
 
 export default function DocsPage() {
   return (
-    <main className="min-h-screen bg-[#fbfcf9] text-[#172019]">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#fbfcf9] text-[#172019]">
       <MarketingNav active="developers" />
 
       <section className="border-b border-black/10">
@@ -100,12 +100,25 @@ export default function DocsPage() {
 
       <nav aria-label="Integration options" className="mx-auto flex max-w-[1440px] flex-wrap gap-x-6 px-5 text-sm font-bold text-[#183f32] sm:px-8 lg:px-12">
         {[
+          ['Garment guide', '#garment-guide'],
           ['Next.js installer', '#agent-install'],
           ['Shopify test store', '#shopify-test'],
           ['Other websites', '/help#integration-help'],
           ['Server API', '#api-example'],
         ].map(([label, href]) => <Link key={href} href={href} className="inline-flex min-h-11 items-center underline underline-offset-4">{label}</Link>)}
       </nav>
+      <section id="garment-guide" className="mx-auto max-w-[1440px] scroll-mt-24 px-5 pt-10 sm:px-8 lg:px-12">
+        <h2 className="font-serif text-3xl">What can I add to my catalog?</h2>
+        <p className="mt-3 max-w-3xl leading-7">{garmentSummary}</p>
+        <ul className="my-5 grid gap-5 text-sm leading-6 md:grid-cols-3">
+          {Object.entries(garmentFamilies).map(([family, title]) => <li key={family}>
+            <strong className="block">{title} <code>({family})</code></strong>
+            {uploadCategories(family as keyof typeof garmentFamilies).map(option => option.value).join(', ')}
+          </li>)}
+        </ul>
+        <p className="max-w-3xl text-sm leading-6">{garmentReview}</p>
+        <p className="mt-4 max-w-3xl leading-7">For a spreadsheet, use productId, productName, category and garmentType. For example, enter J01, Blue Jeans, jeans, lower. Use the <Link prefetch={false} href="/dashboard#catalog-import" className="font-semibold underline">dashboard CSV template</Link>. If you see “Catalog only”, upload that photo again when preparation opens.</p>
+      </section>
       <AgentInstallGuide />
       <section className="mx-auto max-w-[1440px] px-5 py-16 sm:px-8 lg:px-12">
         <div className="grid border-y border-black/10 lg:grid-cols-3 lg:divide-x lg:divide-black/10">
@@ -119,7 +132,7 @@ export default function DocsPage() {
                 </div>
                 <h2 className="mt-8 text-xl font-semibold">{step.title}</h2>
                 <p className="mt-3 min-h-24 leading-7 text-[#637068]">{step.body}</p>
-                <Link href={step.href} className="mt-5 inline-flex items-center gap-2 text-sm font-bold text-[#183f32] hover:text-[#31725b]">
+                <Link prefetch={false} href={step.href} className="mt-5 inline-flex items-center gap-2 text-sm font-bold text-[#183f32] hover:text-[#31725b]">
                   {step.action} <ArrowRight className="h-4 w-4" />
                 </Link>
               </article>
@@ -151,9 +164,9 @@ export default function DocsPage() {
               <span className="w-fit border border-[#9bb6a8] px-3 py-1 text-xs font-bold text-[#183f32]">Private testing</span>
             </div>
             <ol className="mt-7 space-y-5 text-sm leading-7 text-[#536057]">
-              <li><strong className="mr-2 text-[#172019]">01</strong> Install DrapixAI and approve read-only product access.</li>
-              <li><strong className="mr-2 text-[#172019]">02</strong> Review the prepared garment and confirm the product mapping.</li>
-              <li><strong className="mr-2 text-[#172019]">03</strong> Add the try-on block, preview the product template, then save the theme.</li>
+              <li><strong className="mr-2 text-[#172019]">01</strong> Install the test app. Check the store name and approve product access and the storefront connection.</li>
+              <li><strong className="mr-2 text-[#172019]">02</strong> {shopifySetup}</li>
+              <li><strong className="mr-2 text-[#172019]">03</strong> Check the approved top and its SKU. Preview the try-on block in a draft theme before deciding to publish.</li>
             </ol>
             <Link prefetch={false} href="/sdk-install" className="mt-8 inline-flex h-12 items-center gap-2 bg-[#183f32] px-5 text-sm font-bold text-white hover:bg-[#245a48]">
               Open Shopify setup <ArrowRight className="h-4 w-4" />

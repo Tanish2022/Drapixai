@@ -80,7 +80,9 @@ async function main() {
     (remote as any).safeFetchText=(async (target:string,options:any)=>{
       assert.equal(options.allowedProtocols[0],'https:');assert.ok(options.maxBytes<=2*1024*1024);
       const u=new URL(target);assert.equal(u.hostname,'private-store.example.invalid');
-      if(u.pathname==='/feed.json')return {response:{ok:true,headers:new Headers({'content-type':'application/json'})},text:JSON.stringify([{productId:'private-1',productName:'Private Shirt',category:'Shirt',imageUrl:'https://private-store.example.invalid/shirt.png',userId:b.id},{productId:'private-lower',productName:'Jeans',category:'Jeans'}])};
+      if(u.pathname==='/feed.json')return {response:{ok:true,headers:new Headers({'content-type':'application/json'})},text:JSON.stringify([{productId:'private-1',productName:'Private Shirt',category:'Shirt',imageUrl:'https://private-store.example.invalid/shirt.png',userId:b.id},{productId:'private-lower',productName:'Jeans',category:'Jeans'},
+        {productId:'private-dress',productName:'Summer dress',category:'Dress',garmentType:'one-piece'},
+        ...['sari','dupatta','shawl','multi_wrap','outerwear','complex_layers'].map(name=>({productId:'blocked-'+name,productName:name,category:'Shirt',garmentType:'upper'}))])};
       if(feedMode==='failure')throw new Error('SYNTHETIC_REMOTE_FAILURE');
       const user=await prisma.user.findUniqueOrThrow({where:{id:proofOwner}});
       const tag = `<meta content='${user.storeVerificationToken}' name="drapixai-domain-verification">`;
@@ -158,7 +160,15 @@ async function main() {
     const { processFeedImports } = await import('../services/catalog-feed-worker');
     await Promise.all([processFeedImports(prisma),processFeedImports(replica)]);
     assert.equal(await prisma.catalogProduct.count({where:{userId:b.id,productId:'private-1'}}),1);assert.equal(await prisma.catalogProduct.count({where:{userId:a.id,productId:'private-1'}}),0);
-    assert.equal(await prisma.catalogProduct.count({where:{userId:b.id,productId:'private-lower'}}),0);
+    const privateBottom = await prisma.catalogProduct.findUniqueOrThrow({where:{userId_productId:{userId:b.id,productId:'private-lower'}}});
+    assert.equal(privateBottom.garmentType,'lower');
+    assert.notEqual(privateBottom.preparationStatus,'queued');
+    assert.equal(await prisma.garment.count({where:{userId:b.id}}),0);
+    const privateDress = await prisma.catalogProduct.findUniqueOrThrow({where:{userId_productId:{userId:b.id,productId:'private-dress'}}});
+    assert.equal(privateDress.garmentType,'one-piece');
+    assert.notEqual(privateDress.preparationStatus,'queued');
+    assert.equal(await prisma.catalogProduct.count({where:{userId:b.id,productId:{startsWith:'blocked-'}}}),0);
+    pass('Private feed saves all three families without queuing previews and rejects excluded items labeled as shirts');
     assert.equal((await request('/account/store',{syncSource:'feed_url',feedUrl:'http://private-store.example.invalid/feed.json'},auth(dashboardB))).status,400);
     const originalProof = await prisma.user.findUniqueOrThrow({ where: { id: b.id } });
     assert.ok(originalProof.storeVerifiedAt);

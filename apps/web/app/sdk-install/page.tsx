@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSetupPolling } from '@/app/lib/use-setup-polling';
+import { garmentSummary, unsupportedGarmentNotice, singleSetup, shopifySetup } from '../lib/product-info';
 import { claimShopifyStep, shopifyStepRequested } from '@/app/lib/shopify-setup';
 import { readCatalogPages } from '@/app/lib/catalog-pages';
 import WorkspaceHeader from '@/app/components/WorkspaceHeader';
@@ -180,7 +181,7 @@ function ShopifyGuide() {
   </section>;
   if (!store) return <section className={card}>
     <h2 className="font-serif text-3xl">Connect your Shopify store</h2>
-    <p className={body}>Connect your catalog, choose one shirt or top for a private preview, then add the try-on button in your theme editor. No Liquid editing or permanent storefront API key is required.</p>
+    <p className={body}>Use the DrapixAI Try-On app block in your theme. No Liquid editing or permanent storefront API key is required.</p>
     {SHOPIFY_APP_INSTALL_URL ? <a className={primary + ' mt-5'} href={SHOPIFY_APP_INSTALL_URL}>Install on Shopify</a> : <>
       <p className={body}>Self-service installation is currently unavailable. Share your store address with our team to request access.</p>
       <Link className={primary + ' mt-5'} href="/contact">Request Shopify setup</Link>
@@ -297,12 +298,19 @@ function CustomGuide({ platform }: {platform: CustomStorePlatform}) {
 
 export default function SdkInstallPage() {
   const [platform, setPlatform] = useState<Platform>('Shopify');
-  return <main className="min-h-screen bg-[#fbfcf9] text-[#172019]">
+  return <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#fbfcf9] text-[#172019]">
     <WorkspaceHeader active="sdk" />
     <div className="mx-auto max-w-4xl px-5 py-10 sm:px-8 lg:py-14">
       <Link prefetch={false} href="/dashboard" className="text-sm font-semibold underline">Back to dashboard</Link>
       <h1 className="mt-5 font-serif text-4xl leading-tight sm:text-5xl">Install DrapixAI on your store.</h1>
       <Link href="/docs#agent-install" className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-[#183f32] underline">Using a coding agent? Get the install command</Link>
+      <details className="mt-4 max-w-2xl text-sm leading-6">
+        <summary className="cursor-pointer font-semibold">Which products can I add?</summary>
+        <p className="mt-3">{garmentSummary}</p>
+        <p className="mt-3">{unsupportedGarmentNotice}</p>
+        <p className="mt-3">{platform === 'Shopify' ? shopifySetup : singleSetup}</p>
+        <Link href="/docs#garment-guide" className="inline-flex min-h-11 items-center font-semibold underline">Check product types</Link>
+      </details>
       <fieldset className="my-6"><legend className="mb-2 text-sm font-semibold">Choose your store platform</legend>
         <div className="flex flex-wrap gap-2">{platforms.map(item => <button type="button" key={item} aria-pressed={item === platform} onClick={() => setPlatform(item)} className={item === platform ? primary : secondary}>{item}</button>)}</div>
       </fieldset>

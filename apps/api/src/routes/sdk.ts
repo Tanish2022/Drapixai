@@ -33,7 +33,8 @@ import {
   StorefrontCredentialContext,
 } from '../lib/api-key-auth';
 import { requireDashboardProxy } from '../lib/dashboard-proxy-auth';
-import { CatalogSyncInputItem, detectCatalogCategory, normalizeCatalogItem } from '../lib/catalog-feed';
+import { catalogOnlyMessage, unsupportedGarmentNotice, type GarmentFamily } from '../lib/product-catalog';
+import { CatalogSyncInputItem, catalogFamily, excludedGarment, normalizeCatalogItem, uploadRule } from '../lib/catalog-feed';
 import {
   buildGarmentAssetId,
   clearConfirmedGarmentMatch,
@@ -126,11 +127,11 @@ const getGarmentValidationMessage = (code: string) => {
     case 'GARMENT_TOO_LONG':
       return 'This garment is too long for the current upper-body launch scope. Use tops, shirts, blouses, or short kurtis with tighter framing.';
     case 'GARMENT_CATEGORY_UNSUPPORTED':
-      return 'This garment category is not in the current realism-focused launch scope. Use shirts, t-shirts, polos, tops, blouses, or short upper-body kurtis.';
+      return unsupportedGarmentNotice;
     case 'LOWER_BODY_NOT_ENABLED':
       return 'Lower-body try-on is not enabled for this environment yet.';
     default:
-      return 'Garment upload failed validation. Use one isolated upper-body garment on a clean background.';
+      return 'Garment upload failed validation. Use one isolated garment on a clean background.';
   }
 };
 
@@ -205,11 +206,11 @@ const normalizeGarmentType = (value: unknown) => {
   return '';
 };
 
-const isLowerCategoryAllowed = (category: string | undefined | null, profile?: string | undefined | null) => {
-  const haystack = `${category || ''} ${profile || ''}`.toLowerCase();
-  if (!haystack.trim()) return true;
-  return Array.from(LOWER_BODY_ALLOWED_CATEGORIES).some((categoryKey) => haystack.includes(categoryKey));
-};
+// Only the stock worker's approved families may receive a cache identity.
+const inventoryOnly = (family: GarmentFamily, key: string) =>
+  family === 'one-piece' || (family === 'lower' && (!ENABLE_LOWER_BODY || !LOWER_BODY_ALLOWED_CATEGORIES.has(key)));
+
+const unsupportedUpload = { error: 'GARMENT_CATEGORY_UNSUPPORTED', message: unsupportedGarmentNotice };
 
 const resolveLowerCategory = (category: string | undefined | null, profile?: string | undefined | null) => {
   const haystack = `${category || ''} ${profile || ''}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ');
@@ -302,6 +303,20 @@ const uploadOriginalGarment = async (
     return `local:${localPath}`;
   }
 };
+
+// Unreleased families can be saved in the merchant's private catalog. Never
+// replace an existing reviewed asset, mint a cache key or dispatch inference.
+async function saveCatalogPhoto(userId: number, file: Express.Multer.File, garmentId: string,
+  displayName: string, productName: string, garmentType: GarmentFamily, category: string, originalHash: string) {
+  const present = await prisma.garment.findUnique({
+    where: { userId_garmentId: { userId, garmentId } }, select: { id: true },
+  });
+  if (present) return { error: 'GARMENT_ID_IN_USE', message: 'Choose a new label for this photo.' };
+  const originalUrl = await uploadOriginalGarment(userId, garmentId, file.path, file.mimetype);
+  const item = { garmentId, displayName, garmentType, category, status: 'catalog_only', cacheKey: null };
+  await prisma.garment.create({ data: { ...item, userId, originalHash, originalUrl, productName } });
+  return { ...item, didProcess: false, supportLevel: 'catalog_only', message: catalogOnlyMessage };
+}
 
 const uploadThumbnail = async (
   userId: number,
@@ -817,6 +832,9 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, p
     // The locked quota transaction chooses monthly units or an eligible top-up.
     // A preliminary monthly-only check would incorrectly deny purchased credits.
 
+    if (excludedGarment(req.body.garment_type, req.body.garment_category, req.body.category, req.body.garment_profile)) {
+      return res.status(422).json(unsupportedUpload);
+    }
     const garmentType = normalizeGarmentType(req.body.garment_type || 'upper');
     if (!garmentType) {
       return res.status(400).json({ error: 'UNSUPPORTED_GARMENT_TYPE' });
@@ -1171,24 +1189,10 @@ router.post('/garments', authMiddleware, requireDashboardProxy, requireTryOnInta
     const requestedCategory = String(req.body.category || '').trim();
     const requestedProductName = String(req.body.product_name || req.body.display_name || '').trim();
     const requestedProfile = String(req.body.garment_profile || '').trim();
-    const requestedGarmentType = normalizeGarmentType(req.body.garment_type || 'upper');
+    const requestedGarmentType = catalogFamily(req.body.garment_type || 'upper');
     const adminBypass = String(req.body.admin_bypass || '').toLowerCase() === 'true';
 
-    if (!requestedGarmentType) {
-      return res.status(400).json({ error: 'UNSUPPORTED_GARMENT_TYPE' });
-    }
-    const requestedRule = detectCatalogCategory({ category: requestedCategory, productName: requestedProductName });
-    if (requestedRule?.supportLevel === 'unsupported') {
-      return res.status(422).json({ error: 'GARMENT_CATEGORY_UNSUPPORTED', message: getGarmentValidationMessage('GARMENT_CATEGORY_UNSUPPORTED') });
-    }
-    if (requestedGarmentType === 'lower') {
-      if (!ENABLE_LOWER_BODY) {
-        return res.status(403).json({ error: 'LOWER_BODY_NOT_ENABLED', message: getGarmentValidationMessage('LOWER_BODY_NOT_ENABLED') });
-      }
-      if (!isLowerCategoryAllowed(requestedCategory, requestedProfile)) {
-        return res.status(422).json({ error: 'UNSUPPORTED_LOWER_CATEGORY' });
-      }
-    }
+    if (!requestedGarmentType) return res.status(400).json(unsupportedUpload);
 
     if (!req.file) {
       return res.status(400).json({ error: 'CLOTH_IMAGE_REQUIRED' });
@@ -1199,11 +1203,18 @@ router.post('/garments', authMiddleware, requireDashboardProxy, requireTryOnInta
     }
 
     const fileLabel = path.parse(req.file.originalname || '').name || 'garment';
+    const rule = uploadRule(requestedGarmentType, requestedCategory, requestedProductName, fileLabel, requestedGarmentId, requestedProfile);
+    if (!rule) return res.status(422).json(unsupportedUpload);
     const garmentId = requestedGarmentId || buildGarmentAssetId(fileLabel);
     const displayName = humanizeIdentifier(requestedGarmentId || fileLabel);
 
     const clothBytes = fs.readFileSync(req.file.path);
     const originalHash = crypto.createHash('sha256').update(clothBytes).digest('hex');
+    if (inventoryOnly(requestedGarmentType, rule.key)) {
+      const saved = await saveCatalogPhoto(user.id, req.file, garmentId, displayName, requestedProductName || displayName,
+        requestedGarmentType, rule.label, originalHash);
+      return res.status(saved.error ? 409 : 200).json(saved);
+    }
     const originalUrl = await uploadOriginalGarment(user.id, garmentId, req.file.path, req.file.mimetype);
 
     const payload = {
@@ -1308,12 +1319,10 @@ router.post('/garments/bulk', authMiddleware, requireDashboardProxy, requireTryO
     }
 
     const results: any[] = [];
-    const requestedGarmentType = normalizeGarmentType(req.body?.garment_type || 'upper');
-    if (!requestedGarmentType) {
-      return res.status(400).json({ error: 'UNSUPPORTED_GARMENT_TYPE' });
-    }
-    if (requestedGarmentType === 'lower' && !ENABLE_LOWER_BODY) {
-      return res.status(403).json({ error: 'LOWER_BODY_NOT_ENABLED', message: getGarmentValidationMessage('LOWER_BODY_NOT_ENABLED') });
+    const requestedGarmentType = catalogFamily(req.body?.garment_type || 'upper');
+    const category = String(req.body?.category || '').trim();
+    if (!requestedGarmentType || excludedGarment(category, req.body?.garment_profile, req.body?.product_name)) {
+      return res.status(422).json(unsupportedUpload);
     }
     for (const file of files) {
       const fileLabel = path.parse(file.originalname).name;
@@ -1325,15 +1334,25 @@ router.post('/garments/bulk', authMiddleware, requireDashboardProxy, requireTryO
         results.push({ file: file.originalname, error: 'INVALID_IMAGE_CONTENT' });
         continue;
       }
+      const rule = uploadRule(requestedGarmentType, category, '', fileLabel);
+      if (!rule) {
+        results.push({ file: file.originalname, ...unsupportedUpload });
+        continue;
+      }
       const garmentId = buildGarmentAssetId(fileLabel);
       const displayName = humanizeIdentifier(fileLabel);
       const clothBytes = fs.readFileSync(file.path);
       const originalHash = crypto.createHash('sha256').update(clothBytes).digest('hex');
+      if (inventoryOnly(requestedGarmentType, rule.key)) {
+        results.push(await saveCatalogPhoto(user.id, file, garmentId, displayName, displayName, requestedGarmentType, rule.label, originalHash));
+        continue;
+      }
       const originalUrl = await uploadOriginalGarment(user.id, garmentId, file.path, file.mimetype);
       const payload = {
         cloth_image_base64: clothBytes.toString('base64'),
         brand_id: String(user.id),
         garment_id: garmentId,
+        category: category || undefined,
         product_name: displayName,
         garment_type: requestedGarmentType,
         admin_bypass: false
@@ -1359,7 +1378,7 @@ router.post('/garments/bulk', authMiddleware, requireDashboardProxy, requireTryO
         results.push({ garmentId, error: 'GARMENT_CACHE_MISMATCH', message: 'Garment preparation returned an unexpected cache identity.' });
         continue;
       }
-      const normalizedCategory = result.profile_label || (requestedGarmentType === 'lower' ? 'Lower-Body Garment' : 'Upper-Body Garment');
+      const normalizedCategory = category || result.profile_label || (requestedGarmentType === 'lower' ? 'Lower-Body Garment' : 'Upper-Body Garment');
       const thumbnailUrl = await uploadThumbnail(user.id, garmentId, Buffer.from(result.image_base64, 'base64'));
       const status = 'pending';
       await prisma.garment.upsert({

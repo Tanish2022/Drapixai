@@ -1,5 +1,4 @@
-import catalog from './product-catalog';
-import { ENABLE_LOWER_BODY, LOWER_BODY_ALLOWED_CATEGORIES } from './garment-access';
+import catalog, { type GarmentFamily } from './product-catalog';
 
 const { model } = catalog;
 
@@ -26,7 +25,8 @@ export type NormalizedCatalogItem = {
 export type CatalogCategoryMatch = {
   key: string;
   label: string;
-  supportLevel: 'launch_ready' | 'beta' | 'future_lower_beta' | 'unsupported';
+  family?: GarmentFamily;
+  supportLevel: 'catalog_only' | 'launch_ready' | 'beta' | 'future_lower_beta' | 'unsupported';
 };
 
 const normalizeText = (value: unknown) => String(value || '').trim().toLowerCase();
@@ -40,13 +40,13 @@ const normalizeHaystack = (value: unknown) =>
 // Keep recognition synonyms here. Eligibility and visible names come from the same
 // groups as the merchant's product picker.
 const aliases: Record<string, string[]> = {
-  jeans: ['jeans', 'denim jeans', 'denim pants'],
-  pants: ['pants', 'chinos', 'slacks'],
+  jeans: ['jean', 'jeans', 'denim jeans', 'denim pants'],
+  pants: ['pant', 'pants', 'chinos', 'slacks'],
   trousers: ['trousers', 'trouser', 'formal trousers', 'dress pants'],
   shorts: ['shorts', 'denim shorts'],
   skirt: ['skirt', 'mini skirt', 'pencil skirt'],
-  leggings: ['leggings', 'tights', 'yoga pants'],
-  joggers: ['joggers', 'sweatpants', 'track pants'],
+  leggings: ['legging', 'leggings', 'tights', 'yoga pants'],
+  joggers: ['jogger', 'joggers', 'sweatpants', 'track pants'],
   shirt: ['oxford shirt', 'button down', 'button up', 'shirt', 'flannel'],
   tshirt: ['t shirt', 'tshirt', 'tee shirt', 'graphic tee', 'tee'],
   polo: ['polo shirt', 'polo'],
@@ -55,126 +55,102 @@ const aliases: Record<string, string[]> = {
   short_kurti: ['short kurti', 'kurti top', 'kurti'],
   hoodie: ['zip hoodie', 'hooded sweatshirt', 'hoodie'],
   sweatshirt: ['crewneck sweatshirt', 'sweat shirt', 'sweatshirt', 'sweater'],
+  dress: ['dress', 'dresses'],
+  jumpsuit: ['jumpsuit', 'jump suit'],
+  one_piece: ['one piece', 'onepiece'],
+  multi_wrap: ['multi wrap', 'multiwrap', 'multi wrapped', 'multiwrapped'],
+  draped: ['drape', 'draped', 'draping'],
   outerwear: ['blazer', 'jacket', 'coat', 'cardigan', 'outerwear', 'overshirt', 'vest'],
   long_kurta: ['anarkali', 'kurta dress', 'long kurta'],
   sari: ['sari', 'saree', 'saris', 'sarees'],
-  complex_layers: ['complex layered outfits', 'multi layer', 'multi layered', 'layered outfit'],
+  complex_layers: ['complex layers', 'complex layered', 'multilayer', 'multilayered', 'complex layered outfits', 'multi layer', 'multi layered', 'layered outfit'],
 };
 
-function rules(group: Record<string, string>, supportLevel: CatalogCategoryMatch['supportLevel']) {
+function rules(group: Record<string, string>, supportLevel: CatalogCategoryMatch['supportLevel'], family?: GarmentFamily) {
   return Object.entries(group).map(([key, label]) => ({
-    key, label, supportLevel, aliases: [...(aliases[key] || []), label],
+    key, label, supportLevel, family, aliases: [key, ...(aliases[key] || []), label].map(normalizeHaystack),
   }));
 }
 
-const CATEGORY_RULES = [
-  ...rules(model.excluded, 'unsupported'),
-  ...rules(model.bottoms.categories, 'future_lower_beta'),
-  ...rules(model.tops.ready, 'launch_ready'),
-  ...rules(model.tops.beta, 'beta'),
+const exclusions = rules(model.excluded, 'unsupported');
+const inventory = [
+  ...rules(model.bottoms.categories, 'future_lower_beta', 'lower'),
+  ...rules(model.dresses.categories, 'catalog_only', 'one-piece'),
+  ...rules(model.tops.ready, 'launch_ready', 'upper'),
+  ...rules(model.tops.beta, 'beta', 'upper'),
 ];
+const unsupported: CatalogCategoryMatch = { key: 'unsupported', label: 'Unsupported', supportLevel: 'unsupported' };
 
-const UPPER_BODY_KEYWORDS = [
-  'shirt',
-  't-shirt',
-  'tshirt',
-  'tee',
-  'top',
-  'blouse',
-  'jacket',
-  'hoodie',
-  'sweater',
-  'sweatshirt',
-  'cardigan',
-  'polo',
-  'tank',
-  'camisole',
-  'cami',
-  'kurta',
-  'kurti',
-  'blazer',
-  'coat',
-  'upper',
-  'outerwear',
-  'vest'
-];
+export function catalogFamily(value: unknown): GarmentFamily | undefined {
+  if (typeof value !== 'string') return;
+  const name = normalizeHaystack(value);
+  if (['upper', 'upper body', 'top', 'tops'].includes(name)) return 'upper';
+  if (['lower', 'lower body', 'bottom', 'bottoms'].includes(name)) return 'lower';
+  if (['one piece', 'one pieces', 'full body'].includes(name)) return 'one-piece';
+}
 
-const NON_UPPER_BODY_KEYWORDS = [
-  'pant',
-  'pants',
-  'trouser',
-  'trousers',
-  'jean',
-  'jeans',
-  'skirt',
-  'short',
-  'shorts',
-  'legging',
-  'leggings',
-  'dress',
-  'gown',
-  'jumpsuit',
-  'romper',
-  'saree',
-  'lehenga',
-  'dupatta',
-  'scarf',
-  'shoe',
-  'shoes',
-  'sandal',
-  'heel',
-  'bag',
-  'belt',
-  'sock',
-  'socks'
-];
+function matches(text: string, alias: string) {
+  return text.includes(' ' + alias + ' ') || text.includes(' ' + alias + 's ');
+}
 
-const isLowerBodyRuleAllowed = (rule: CatalogCategoryMatch) =>
-  rule.supportLevel !== 'future_lower_beta' || (ENABLE_LOWER_BODY && LOWER_BODY_ALLOWED_CATEGORIES.has(rule.key));
+export function excludedGarment(...hints: unknown[]) {
+  const texts = hints.map(hint => ' ' + normalizeHaystack(hint) + ' ');
+  return exclusions.find(rule => texts.some(text => rule.aliases.some(alias => matches(text, alias))));
+}
 
-export const detectCatalogCategory = (item: CatalogSyncInputItem): CatalogCategoryMatch | null => {
-  const explicitGarmentType = normalizeHaystack(item.garmentType);
-  const haystack = [item.garmentType, item.category, item.productName]
-    .map(value => normalizeHaystack(value).replace(/\bdress shirts?\b/g, 'shirt'))
-    .filter(Boolean)
-    .join(' ');
-
-  const words = ' ' + haystack + ' ';
-  // An explicit dress or one-piece must not become a shirt through a name
-  // like "shirt dress". Keep the trouser synonym "dress pants" intact.
-  if (/\b(?:dress(?:es)?|gowns?|jumpsuits?|rompers?|one pieces?)\b/.test(words.replace(/\bdress pants\b/g, 'pants'))) {
-    return { key: 'one_piece', label: 'One-piece', supportLevel: 'unsupported' };
-  }
-  const candidates: Array<{ aliasLength: number; rule: CatalogCategoryMatch }> = [];
-  for (const rule of CATEGORY_RULES) {
+function identify(value: unknown): CatalogCategoryMatch | undefined {
+  const words = ' ' + normalizeHaystack(value).replace(/\bdress shirts?\b/g, 'shirt') + ' ';
+  if (/\b(?:gowns?|rompers?|lehengas?|scarves|scarf|shirt dress(?:es)?)\b/.test(words)) return unsupported;
+  // A one-piece name must not fall through to a longer top alias.
+  const onePiece = inventory.find(rule => rule.family === 'one-piece' &&
+    rule.aliases.some(alias => matches(words.replace(/\bdress pants\b/g, 'pants'), alias)));
+  if (onePiece) return onePiece;
+  let best: CatalogCategoryMatch | undefined;
+  let longest = 0;
+  for (const rule of inventory) {
     for (const alias of rule.aliases) {
-      const normalizedAlias = normalizeHaystack(alias);
-      if (normalizedAlias && [normalizedAlias, normalizedAlias + 's'].some(term => words.includes(' ' + term + ' '))) {
-        if (rule.supportLevel === 'unsupported') return rule;
-        candidates.push({ aliasLength: normalizedAlias.length, rule });
-        break;
+      if (alias.length > longest && matches(words, alias)) {
+        best = rule;
+        longest = alias.length;
       }
     }
   }
+  return best;
+}
 
-  if (candidates.length > 0) {
-    candidates.sort((left, right) => right.aliasLength - left.aliasLength);
-    const rule = candidates[0].rule;
-    return isLowerBodyRuleAllowed(rule) ? rule : null;
+// Catalog acceptance is separate from worker permission. An explicit family
+// must agree with the product type. Exclusions win even over a valid label.
+export function detectCatalogCategory(item: CatalogSyncInputItem): CatalogCategoryMatch | null {
+  const excluded = excludedGarment(item.garmentType, item.category, item.productName, item.productId);
+  if (excluded) return excluded;
+  const family = catalogFamily(item.garmentType);
+  if (normalizeText(item.garmentType) && !family) return unsupported;
+  const category = identify(item.category);
+  const name = identify(item.productName);
+  if (category === unsupported || name === unsupported || (category && name && category.family !== name.family)) return unsupported;
+  const match = category || name;
+  if (match) return family && match.family !== family ? unsupported : match;
+  if (family === 'lower' && (!normalizeText(item.category) || normalizeText(item.category) === 'bottoms')) {
+    return { key: 'lower', label: 'Bottoms', family, supportLevel: 'catalog_only' };
   }
-
-  if (NON_UPPER_BODY_KEYWORDS.some((keyword) => haystack.includes(keyword))) {
-    return null;
+  if (family === 'one-piece' && !normalizeText(item.category)) return identify('one piece')!;
+  if (family === 'upper' && !/\b(?:shoes?|sandals?|bags?|belts?|socks?|heels?|pants?|jeans?|leggings?)\b/.test(normalizeHaystack([item.category, item.productName].join(' ')))) {
+    return { key: 'generic_top', label: 'Upper-Body Garment', supportLevel: 'launch_ready', family };
   }
-
-  const explicitUpper = ['upper', 'upper body', 'upper_body', 'top', 'tops'].includes(explicitGarmentType);
-  const inferredUpper = UPPER_BODY_KEYWORDS.some((keyword) => haystack.includes(keyword));
-  if (explicitUpper || inferredUpper) {
-    return { key: 'generic_top', label: 'Upper-Body Garment', supportLevel: 'launch_ready' };
-  }
-
   return null;
-};
+}
+
+// A declared subtype is authoritative for inventory. Also inspect the original
+// filename and asset label so a supported dropdown cannot hide a draped item.
+export function uploadRule(family: GarmentFamily, category: string, name: string, filename: string, id = '', profile = '') {
+  if (excludedGarment(category, name, filename, id, profile)) return null;
+  const rule = detectCatalogCategory({ garmentType: family, category: category || profile, productName: name || filename });
+  if (!rule?.family || rule.family !== family || rule.key === 'lower') return null;
+  if (family !== 'upper' && category && identify(category)?.family !== family) return null;
+  const fileRule = identify(filename);
+  if (fileRule && fileRule.family !== family) return null;
+  return rule;
+}
 
 const splitCsvLine = (line: string) =>
   line
@@ -285,19 +261,15 @@ export const normalizeCatalogItem = (item: CatalogSyncInputItem): NormalizedCata
     parentProductId: String(item.parentProductId || '').trim() || undefined,
     isVariant: Boolean(item.isVariant),
     productName: String(item.productName || '').trim() || undefined,
-    category: detectedCategory?.label || String(item.category || '').trim() || undefined,
-    garmentType: detectedCategory
-      ? detectedCategory.supportLevel === 'future_lower_beta'
-        ? 'lower'
-        : 'upper'
-      : String(item.garmentType || '').trim() || undefined,
+    category: detectedCategory?.family ? detectedCategory.label : String(item.category || '').trim() || undefined,
+    garmentType: detectedCategory?.family || String(item.garmentType || '').trim() || undefined,
     imageUrl: String(item.imageUrl || '').trim() || undefined,
   };
 };
 
 export const isSupportedUpperBodyItem = (item: CatalogSyncInputItem) => {
   const detectedCategory = detectCatalogCategory(item);
-  return Boolean(detectedCategory && detectedCategory.supportLevel !== 'unsupported');
+  return detectedCategory?.family === 'upper';
 };
 
 export const parseCatalogFeed = (feedText: string, contentType = '', sourceHint = ''): CatalogSyncInputItem[] => {
