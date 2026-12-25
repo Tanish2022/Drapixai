@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { LoaderCircle, Store, TriangleAlert } from 'lucide-react';
 import BrandLogo from '@/app/components/BrandLogo';
+import { claimShopifyStep } from '@/app/lib/shopify-setup';
 
 type Props = { installation: string; token: string; error: string };
 type ConnectState =
@@ -96,6 +97,9 @@ export default function ShopifyConnectClient({ installation, token, error }: Pro
         setState({ step: 'error', code: payload?.error || 'SHOPIFY_LINK_FAILED' });
         return;
       }
+      // /link already requests the initial sync, even if it is still pending.
+      if (payload.sync) claimShopifyStep(Number(installation), 'sync');
+      if (payload.sync?.status === 'pending') claimShopifyStep(Number(installation), 'pending-sync');
       router.replace('/sdk-install');
     } catch {
       if (!signal.aborted) setState({ step: 'error', code: 'SHOPIFY_LINK_FAILED' });
@@ -121,7 +125,7 @@ export default function ShopifyConnectClient({ installation, token, error }: Pro
         }[state.step]}</h1>
         <div role="status" className="mt-5 leading-7 text-[#515e55]">
           {state.step === 'error' && connectionMessageFor(state.code)}
-          {state.step === 'confirm' && <p>Connect <strong className="break-all text-[#172019]">{state.shopDomain}</strong> to your signed-in DrapixAI workspace? We’ll import eligible products for review. You’ll choose when to add the try-on button to your theme.</p>}
+          {state.step === 'confirm' && <p>Connect <strong className="break-all text-[#172019]">{state.shopDomain}</strong> to your signed-in DrapixAI workspace? We’ll sync your catalog and prepare up to five eligible tops for review when available. You choose when to add the try-on button to your theme.</p>}
           {state.step === 'linking' && 'Shopify setup will open when your store is connected.'}
         </div>
         {state.step === 'confirm' && <>

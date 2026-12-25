@@ -38,13 +38,35 @@ const api=http.createServer(async(req,res)=>{
   if(req.method==='OPTIONS'){res.writeHead(204).end();return;}
   const pathname=new URL(req.url,'http://127.0.0.1').pathname;requests.push({method:req.method,path:pathname});
   const registration = [];
+  const productRequest = req.method==='POST' && (pathname==='/sdk/garments' || pathname.startsWith('/sdk/matches/'));
   if (speedProbe) await delay(100);
-  let size=0;for await(const chunk of req){if(pathname==='/auth/register')registration.push(chunk);size+=chunk.length;if(size>1024*1024){res.writeHead(413).end();return;}}
+  let size=0;for await(const chunk of req){if(pathname==='/auth/register'||productRequest)registration.push(chunk);size+=chunk.length;if(size>1024*1024){res.writeHead(413).end();return;}}
   if(pathname==='/auth/register' && loginStatus===200){
     const {selectedPlan}=JSON.parse(Buffer.concat(registration).toString('utf8'));
     overrides.set('GET /analytics/summary',{body:{...summary,selectedPlan,planType:'none',planName:'No plan',quota:0,quotaRemaining:0,planAccessActive:false,productPreparationEnabled:false}});
   }
   const custom=overrides.get(`${req.method} ${pathname}`)||overrides.get(pathname);
+  // Use the actual multipart ID and check the exact SKU at the synthetic API boundary.
+  if (productRequest && pathname==='/sdk/garments' && custom) {
+    const form=await new Response(Buffer.concat(registration),{headers:{'Content-Type':req.headers['content-type']}}).formData();
+    const garmentId=form.get('garment_id');
+    if (!form.get('cloth_image')?.size || form.get('garment_type')!=='upper' || !/^setup-[a-f0-9-]{36}$/.test(garmentId)) {
+      res.writeHead(400).end();return;
+    }
+    const garment={...custom.body,garmentId};
+    const items=overrides.get('GET /sdk/garments')?.body.items || [];
+    overrides.set('GET /sdk/garments',{body:{items:[...items,garment]}});
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(garment));return;
+  }
+  if (productRequest && pathname.startsWith('/sdk/matches/')) {
+    const {productId}=JSON.parse(Buffer.concat(registration).toString());
+    const item=overrides.get('GET /sdk/garments')?.body.items.find(g=>pathname==='/sdk/matches/'+g.garmentId+'/confirm');
+    if (!item?.cacheKey || item.status!=='ready' || item.confirmedProductId || productId!=='tee-010') {
+      res.writeHead(409).end();return;
+    }
+    item.confirmedProductId=productId;
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({ok:true,productId,garmentId:item.garmentId}));return;
+  }
   if(custom){if(custom.delay)await delay(custom.delay);res.writeHead(custom.status||200,{'Content-Type':custom.raw?'text/html':'application/json'});res.end(custom.raw||JSON.stringify(custom.body));return;}
   let status=200,data={ok:true};
   if((pathname==='/auth/login'||pathname==='/auth/register')) {status=loginStatus;data=status===200?{apiKey:'synthetic-website-session-key',adminAuthorized:true}:{error:loginError};}
@@ -55,7 +77,7 @@ const api=http.createServer(async(req,res)=>{
   else if(pathname==='/account/profile')data=profile;
   else if(pathname==='/sdk/garments'||pathname==='/sdk/catalog')data={items:[]};
   else if(pathname==='/analytics/api-key/status')data={exists:false};
-  else if(pathname==='/shopify/status')data={installation:{id:1,shopDomain:'fixture.myshopify.com',shopName:'Synthetic Store',status:'active',lastSyncedAt:null}};
+  else if(pathname==='/shopify/status')data={installation:{id:1,shopDomain:'fixture.myshopify.com',shopName:'Synthetic Store',status:'active',lastSyncedAt:'2026-01-01T12:00:00Z'}};
   else if(pathname==='/shopify/preparation')data={counts:{},failures:[]};
   else if(pathname==='/shopify/sync'){status=202;data={ok:true,status:'pending'};}
   else if(pathname==='/shopify/prepare')data={busy:false,paused:true,items:[]};
@@ -525,26 +547,91 @@ const run = async () => {
   await page.screenshot({path:path.join(out,'06-phone.png'),fullPage:true});
   await page.setViewportSize({width:1440,height:1000});
   const firstProduct = {productId:'tee-010',productName:'Green shirt',garmentType:'upper'};
-  const photo = {garmentId:'shirt-image',status:'ready',cacheKey:'fixture-ready',garmentType:'upper',productName:firstProduct.productName};
+  const photo = {garmentId:'bulk-image',status:'ready',cacheKey:'fixture-ready',garmentType:'upper',productName:firstProduct.productName};
+  const countCalls = (method,path) => requests.filter(r=>r.method===method && r.path===path).length;
+  const matchCalls = () => requests.filter(r=>r.method==='POST' && r.path.startsWith('/sdk/matches/'));
+  const submitProduct = async (status, fields={}) => {
+    overrides.set('POST /sdk/garments',{body:{...photo,status,...fields}});
+    await page.getByLabel('Product name').fill(firstProduct.productName);
+    await page.getByLabel('Product ID or SKU').fill(firstProduct.productId);
+    await page.getByLabel('Garment photo').setInputFiles(path.join(web,'app/demo/examples/green-shirt.webp'));
+    const uploaded = page.waitForResponse(r=>r.url().endsWith('/sdk/garments') && r.request().method()==='POST');
+    await page.getByRole('button',{name:'Add product and check photo'}).click();
+    const garment = await (await uploaded).json();
+    assert.match(garment.garmentId,/^setup-[a-f0-9-]{36}$/);
+    return garment;
+  };
+  const confirmPhoto=page.getByRole('button',{name:'Confirm product and photo'});
+  const allowance=page.getByRole('link',{name:'Review your try-on allowance'});
+  const pendingPhoto=page.getByRole('status').filter({hasText:'Waiting for approval'});
   overrides.set('POST /sdk/catalog/sync',{body:{items:[firstProduct]}});
   overrides.set('GET /sdk/catalog',{body:{items:[firstProduct]}});
-  overrides.set('POST /sdk/garments',{body:photo});
+  const direct=await submitProduct('ready');
+  await allowance.waitFor();
+  assert.deepEqual(matchCalls().map(r=>r.path),['/sdk/matches/'+direct.garmentId+'/confirm']);
+  assert.equal(await confirmPhoto.count(),0);
+  assert.equal(await page.getByRole('link',{name:'Open private try-on'}).count(),0);
+  pass('Email signup saves the plan. Paused intake blocks uploads. An approved single upload auto-matches without unlocking paid previews.');
+
   overrides.set('GET /sdk/garments',{body:{items:[photo]}});
-  await page.getByLabel('Product name').fill(firstProduct.productName);
-  await page.getByLabel('Product ID or SKU').fill(firstProduct.productId);
-  await page.getByLabel('Garment photo').setInputFiles(path.join(web,'app/demo/examples/green-shirt.webp'));
-  await page.getByRole('button',{name:'Add product and check photo'}).click();
-  const confirmPhoto=page.getByRole('button',{name:'Confirm product and photo'});
+  await go('/onboarding');
   await confirmPhoto.waitFor();
+  assert.ok(await confirmPhoto.isDisabled());
+  const delayed=await submitProduct('processing');
+  await pendingPhoto.waitFor();
+  assert.equal(matchCalls().length,1);
+  assert.equal(await page.getByLabel('Prepared photo').locator('option').count(),2);
+  await scan('/onboarding [processing and bulk]');
+  overrides.set('GET /sdk/garments',{body:{items:[photo,{...delayed,status:'ready'}]}});
+  await allowance.waitFor();
+  assert.deepEqual(matchCalls().slice(1).map(r=>r.path),['/sdk/matches/'+delayed.garmentId+'/confirm']);
+  pass('Polling matches the approved upload to its exact SKU once and leaves the unrelated bulk photo alone');
+
+  overrides.set('GET /sdk/garments',{body:{items:[photo]}});
+  await go('/onboarding');
+  await page.getByLabel('Prepared photo').selectOption(photo.garmentId);
+  await page.getByLabel('Store product').selectOption(firstProduct.productId);
   assert.ok(await confirmPhoto.isEnabled());
   assert.ok(await page.getByRole('button',{name:'Add product and check photo'}).isDisabled());
-  overrides.set('GET /sdk/garments',{body:{items:[{...photo,confirmedProductId:firstProduct.productId}]}});
   await confirmPhoto.click();
-  await page.getByRole('link',{name:'Review your try-on allowance'}).waitFor();
-  assert.equal(await page.getByRole('link',{name:'Open private try-on'}).count(),0);
+  await allowance.waitFor();
+  assert.deepEqual(matchCalls().slice(2).map(r=>r.path),['/sdk/matches/bulk-image/confirm']);
+  pass('Unmatched bulk photos still require manual selection and confirmation');
+
+  for(const fields of [{cacheKey:null},{confirmedProductId:'existing-sku'}]){
+    overrides.set('GET /sdk/garments',{body:{items:[]}});
+    await go('/onboarding');
+    await submitProduct('ready', fields);
+    await page.getByText(/No saved match was replaced|already has a saved match/).waitFor();
+    assert.equal(await confirmPhoto.count(),0);
+    assert.equal(matchCalls().length,3);
+  }
+  pass('A missing cache key or existing photo match prevents automatic confirmation');
+
+  overrides.set('GET /sdk/garments',{body:{items:[]}});
+  await page.clock.install();
+  await go('/onboarding');
+  await submitProduct('pending');
+  await pendingPhoto.waitFor();
+  const readsBefore=countCalls('GET','/sdk/garments');
+  await page.clock.fastForward(61_000);
+  await page.getByRole('status').filter({hasText:'Review is still pending'}).waitFor();
+  const readsAfter=countCalls('GET','/sdk/garments');
+  assert.ok(readsAfter-readsBefore<=20);
+  await page.clock.fastForward(9000);
+  assert.equal(countCalls('GET','/sdk/garments'),readsAfter);
+  await go('/onboarding');
+  await submitProduct('pending');
+  await pendingPhoto.waitFor();
+  await page.getByRole('link',{name:'Open Shopify setup'}).click();
+  await page.waitForURL(origin+'/sdk-install');
+  const afterLeave=countCalls('GET','/sdk/garments');
+  await page.clock.fastForward(9000);
+  assert.equal(countCalls('GET','/sdk/garments'),afterLeave);
+  assert.equal(matchCalls().length,3);
+  pass('Pending review stops polling after one minute and navigation cancels outstanding onboarding work');
   for(const key of ['GET /analytics/summary','POST /sdk/catalog/sync','GET /sdk/catalog','POST /sdk/garments','GET /sdk/garments']) overrides.delete(key);
   assert.equal(await page.evaluate(async()=> (await fetch('/api/dashboard/session',{method:'DELETE'})).status),200);
-  pass('Email signup carries the plan key through the BFF. Paused intake blocks uploads. A first product can be confirmed without unlocking paid previews.');
   await go('/auth/forgot-password');await page.getByLabel('Work email',{exact:true}).fill('merchant@fixture.invalid');await page.getByRole('button',{name:'Send reset code',exact:true}).click();await page.locator('#reset-feedback').filter({hasText:'If an account exists'}).waitFor();
   await page.getByLabel('Reset code',{exact:true}).fill('123456');await page.getByLabel('New password',{exact:true}).fill('Synthetic-Fixture-123!');overrides.set('/auth/password-reset/confirm',{status:400,body:{error:'INVALID_OR_EXPIRED_OTP'}});await page.getByRole('button',{name:'Reset password',exact:true}).click();await page.locator('#reset-feedback[role="alert"]').filter({hasText:'invalid or has expired'}).waitFor();await scan('/auth/forgot-password [invalid code]');overrides.delete('/auth/password-reset/confirm');
   pass('Password recovery gives a neutral account-existence response and identifies an invalid reset code');
@@ -603,12 +690,17 @@ const run = async () => {
   overrides.delete('/shopify/status');
   overrides.set('POST /shopify/link-preview',{body:{shopDomain:'fixture.myshopify.com'}});
   overrides.set('POST /shopify/link',{body:{ok:true,sync:{status:'pending'}}});
+  const beforeLink=countCalls('POST','/shopify/sync');
+  overrides.set('/shopify/status',{body:{installation:{id:1,shopDomain:'fixture.myshopify.com',shopName:'Synthetic Store',status:'active',lastSyncedAt:null}}});
   await go('/shopify/connect?installation=1&token=synthetic-fixture');
   await page.getByRole('button',{name:'Connect this store to my workspace'}).click();
   await page.waitForURL(origin+'/sdk-install');
   await page.getByText('Synthetic Store is connected').waitFor();
   await page.reload();
   await page.getByText('Synthetic Store is connected').waitFor();
+  await page.getByRole('status').filter({hasText:'sync request is pending'}).waitFor();
+  assert.equal(countCalls('POST','/shopify/sync'),beforeLink);
+  overrides.delete('/shopify/status');
   overrides.delete('POST /shopify/link-preview');
   overrides.delete('POST /shopify/link');
   await page.getByRole('button',{name:'HTML',exact:true}).click();
@@ -629,12 +721,64 @@ const run = async () => {
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.setViewportSize({width:1440,height:1000});
 
-  await go('/sdk-install');await page.getByRole('button',{name:'Sync now',exact:true}).click();await page.getByRole('status').filter({hasText:'sync request is pending'}).waitFor();assert.ok(!await page.locator('body').innerText().then(s=>s.includes('Sync complete: 0')));
-  pass('HTTP 202 Shopify sync is shown as pending, not a fabricated completed count');
+  const connected={id:18,shopName:'Synthetic Store',shopDomain:'fixture.myshopify.com',status:'active',lastSyncedAt:null};
+  const synced={...connected,lastSyncedAt:'2026-01-01T12:00:00Z',lastSyncStatus:'SYNCED_2_SKIPPED_0'};
+  const syncCalls=()=>countCalls('POST','/shopify/sync');
+  const prepareCalls=()=>countCalls('POST','/shopify/prepare');
+  const refreshStore=page.getByRole('button',{name:'Refresh product status'});
+  const syncBefore=syncCalls(),prepareBefore=prepareCalls();
+  overrides.set('/shopify/status',{body:{installation:connected}});
+  await go('/sdk-install');
+  await page.getByRole('status').filter({hasText:'sync request is pending'}).waitFor();
+  assert.ok(!await page.locator('body').innerText().then(s=>s.includes('Sync complete: 0')));
+  await scan('/sdk-install [first sync pending]');
+  assert.equal(syncCalls(),syncBefore+1);
+  pass('First connection requests one sync and shows HTTP 202 as pending without fabricating a completed count');
+
+  overrides.set('/shopify/status',{body:{installation:synced}});
   overrides.set('/shopify/preparation',{body:{counts:{queued:2},failures:[]}});
-  await page.getByRole('button',{name:'Refresh product status'}).click();
+  const preparation=page.waitForRequest(r=>r.url().endsWith('/shopify/prepare') && r.method()==='POST');
+  assert.deepEqual((await preparation).postDataJSON(),{limit:5});
+  await page.getByText('Preparation is paused. Your photos remain queued.').waitFor();
+  await page.reload();
+  await page.getByRole('heading',{name:'Prepare your first products'}).waitFor();
+  await refreshStore.click();
   await page.getByRole('button',{name:'Prepare next batch'}).click();
   await page.getByText('Preparation is paused. Your photos remain queued.').waitFor();
+  assert.equal(syncCalls(),syncBefore+1);
+  assert.equal(prepareCalls(),prepareBefore+2,'One auto-prepare plus one manual retry');
+  pass('Sync completion prepares up to five tops once. Paused preparation, reload and refresh do not repeat the POST. Manual retry works.');
+
+  overrides.set('/shopify/status',{body:{installation:{...synced,id:19}}});
+  overrides.set('/shopify/preparation',{body:{counts:{queued:2},paused:true}});
+  await go('/sdk-install');
+  await page.getByRole('heading',{name:'Photo preparation is paused'}).waitFor();
+  assert.ok(await page.getByRole('button',{name:'Prepare next batch'}).isDisabled());
+  overrides.set('/shopify/preparation',{body:{counts:{queued:2,processing:1,retry:1}}});
+  await refreshStore.click();
+  await page.getByRole('status').filter({hasText:'2 in progress'}).waitFor();
+  await page.clock.fastForward(61_000);
+  await page.getByRole('status').filter({hasText:'Automatic checks have ended'}).waitFor();
+  const reads=countCalls('GET','/shopify/status');
+  await page.clock.fastForward(9000);
+  assert.equal(countCalls('GET','/shopify/status'),reads);
+  assert.equal(prepareCalls(),prepareBefore+2);
+  pass('Paused and busy catalogs suppress automatic preparation. Status polling ends after a minute.');
+
+  overrides.set('/shopify/status',{body:{installation:{...connected,id:20}}});
+  overrides.set('/shopify/preparation',{body:{counts:{}}});
+  overrides.set('POST /shopify/sync',{status:503,body:{error:'SHOPIFY_SYNC_FAILED'}});
+  await go('/sdk-install');
+  await page.getByRole('alert').filter({hasText:/sync|unavailable/i}).waitFor();
+  await page.reload();
+  await page.getByRole('button',{name:'Sync now'}).waitFor();
+  assert.equal(syncCalls(),syncBefore+2);
+  overrides.delete('POST /shopify/sync');
+  await page.getByRole('button',{name:'Sync now'}).click();
+  await page.getByRole('status').filter({hasText:'sync request is pending'}).waitFor();
+  assert.equal(syncCalls(),syncBefore+3);
+  pass('Shopify sync errors never cause automatic retries and merchants can still retry manually');
+  overrides.set('/shopify/status',{body:{installation:{...synced,id:20}}});
   overrides.set('/shopify/preparation',{body:{counts:{review_required:1},failures:[]}});
   await page.getByRole('button',{name:'Refresh product status'}).click();
   await page.getByRole('link',{name:'View product reviews'}).waitFor();
@@ -646,7 +790,7 @@ const run = async () => {
   await page.getByRole('button',{name:'Refresh product status'}).click();
   await page.getByRole('heading',{name:'Preview the try-on button'}).waitFor();
   await page.getByText('Add block → Apps → DrapixAI Try-On').waitFor();
-  for(const path of ['/analytics/summary','/sdk/garments','/shopify/preparation']) overrides.delete(path);
+  for(const path of ['/analytics/summary','/sdk/garments','/shopify/preparation','/shopify/status']) overrides.delete(path);
   pass('Shopify guides pending preparation, review, private preview, and theme placement from saved product state');
   overrides.set('/analytics/summary',{status:503,body:{error:'SYNTHETIC_PRIVATE_DATABASE_DETAILS'}});
   for(const route of ['/dashboard','/settings','/subscription','/sdk-install']){await go(route);if(route==='/sdk-install'){await page.getByText('Synthetic Store is connected').waitFor();await page.getByRole('button',{name:'HTML',exact:true}).click();}await page.locator('[role="alert"]:not(#__next-route-announcer__)').filter({hasText:/unavailable|could not/i}).waitFor();assert.ok(!page.url().includes('/auth/login'));await scan(route+' [outage]');}
@@ -708,9 +852,13 @@ const run = async () => {
   await page.setViewportSize({width:1440,height:1000});
   for (const route of [...publicRoutes, '/dashboard', '/settings', '/subscription', '/sdk-install', '/onboarding', '/shopify/connect', '/admin']) {
     await go(route);
+    await page.waitForLoadState('load');
+    if (route === '/dashboard') await page.getByText(summary.customerId,{exact:true}).waitFor();
+    // Wait for the browser's actual zoom transition. The test clock can
+    // advance animation frames before the compositor updates the layout.
+    await page.evaluate(() => { document.documentElement.style.zoom = '200%'; });
+    await page.waitForFunction(() => Number(getComputedStyle(document.documentElement).zoom) === 2, null, { timeout: 5000 });
     const dimensions = await page.evaluate(async () => {
-      // CSS zoom exercises actual layout, rather than magnifying a screenshot.
-      document.documentElement.style.zoom = '200%';
       await document.fonts.ready;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       return {width:document.documentElement.scrollWidth,viewport:innerWidth,zoom:getComputedStyle(document.documentElement).zoom};

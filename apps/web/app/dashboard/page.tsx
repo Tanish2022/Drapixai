@@ -1202,7 +1202,7 @@ export default function Dashboard() {
                 <p className={mutedTextClass}>Long kurtas, jackets, blazers, coats, cardigans, and layered outerwear are rejected for now because they still hurt realism.</p>
               </div>
             </div>
-            <div className="flex flex-col md:flex-row gap-3">
+            <div className="flex flex-col md:flex-row md:flex-wrap gap-3 [&>*]:max-w-full">
               <input
                 type="text"
                 aria-label="Garment asset label (optional)" value={garmentUploadId}

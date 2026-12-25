@@ -3,10 +3,11 @@
 import { isPublicPlan } from '../../../api/src/lib/product-catalog';
 import { catalog, readyTops, topInstructions } from '../lib/product-info';
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Check, RefreshCw, ShieldCheck } from 'lucide-react';
 import { signOut } from 'next-auth/react';
+import { useSetupPolling } from '@/app/lib/use-setup-polling';
 import { readCatalogPages } from '@/app/lib/catalog-pages';
 import WorkspaceHeader from '@/app/components/WorkspaceHeader';
 import { getMerchantSetup, type SetupGarment, type SetupSummary } from '@/app/lib/merchant-onboarding';
@@ -14,6 +15,9 @@ import FeedbackMessage from '@/app/components/FeedbackMessage';
 import { requestJson, userError, WebsiteError, type FeedbackTone } from '@/app/lib/user-feedback';
 
 type Product = { productId: string; productName?: string | null; garmentType?: string | null };
+type Pair = { garmentId: string; productId: string };
+const isTop = (item: Product | SetupGarment) => (item.garmentType || 'upper') === 'upper';
+const isPreparedTop = (item: SetupGarment) => isTop(item) && item.status === 'ready' && item.cacheKey && !item.confirmedProductId;
 const field = 'mt-2 w-full border border-black/20 bg-white p-3 text-[#172019]';
 const primary = 'inline-flex min-h-12 items-center justify-center gap-2 bg-[#183f32] px-5 py-3 text-sm font-bold text-white hover:bg-[#245a48] disabled:cursor-not-allowed disabled:opacity-50';
 const secondary = 'inline-flex min-h-12 items-center justify-center gap-2 border border-black/20 bg-white px-4 py-3 text-sm font-semibold hover:bg-[#eef2ed] disabled:opacity-50';
@@ -36,39 +40,106 @@ export default function MerchantOnboarding() {
   const [selectedGarment, setSelectedGarment] = useState('');
   const [selectedProduct, setSelectedProduct] = useState('');
 
+  const [upload, setUpload] = useState<Pair | null>(null);
+  const [directIds, setDirectIds] = useState<string[]>([]);
+  const lifetime = useRef<AbortController | null>(null);
+  const reading = useRef(false);
+  const confirming = useRef(false);
+
   const request = useCallback(async (path: string, init?: RequestInit) => {
-    try { return await requestJson(`/api/dashboard/proxy/${path}`, { ...init, cache: 'no-store' }, { timeoutMs: init?.body instanceof FormData ? 120000 : 15000, fallback: 'Check your product details and photo, then try again.' }); }
+    const signal = lifetime.current?.signal;
+    if (!signal || signal.aborted) throw new Error('Setup closed');
+    try { return await requestJson('/api/dashboard/proxy/' + path, { ...init, signal, cache: 'no-store' }, { timeoutMs: init?.body instanceof FormData ? 120000 : 15000, fallback: 'Check your product details and photo, then try again.' }); }
     catch (error) {
-      if (error instanceof WebsiteError && error.status === 401) router.replace('/auth/login?next=/onboarding');
+      if (!signal.aborted && error instanceof WebsiteError && error.status === 401) router.replace('/auth/login?next=/onboarding');
       throw error;
     }
   }, [router]);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(async (quiet = false) => {
+    const signal = lifetime.current?.signal;
+    if (reading.current || signal?.aborted) return;
+    reading.current = true;
+    if (!quiet) setLoading(true);
     setLoadError('');
     try {
       const [usage, assets, catalog] = await Promise.all([
         request('analytics/summary'), readCatalogPages<SetupGarment>('sdk/garments', request), readCatalogPages<Product>('sdk/catalog', request),
       ]);
+      if (signal?.aborted) return;
       if (!usage || !Array.isArray(assets?.items) || !Array.isArray(catalog?.items)) throw new Error('Unable to load setup. Please try again.');
       setSummary(usage);
       setGarments(assets.items);
       setProducts(catalog.items);
     } catch (error) {
-      setLoadError(userError(error, 'Unable to load setup. Please try again.'));
+      if (!signal?.aborted) setLoadError(userError(error, 'Unable to load setup. Please try again.'));
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        reading.current = false;
+        setLoading(false);
+      }
     }
   }, [request]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    void refresh();
+    return () => {
+      controller.abort();
+      reading.current = false;
+    };
+  }, [refresh]);
+
+  const confirmPair = useCallback(async ({ garmentId, productId }: Pair) => {
+    if (confirming.current) return;
+    confirming.current = true;
+    setBusy(true);
+    try {
+      await request('sdk/matches/' + encodeURIComponent(garmentId) + '/confirm', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productId }),
+      });
+      setMessageTone('success');
+      setMessage('Product and photo confirmed. A private try-on also requires available service and plan allowance.');
+    } catch (error) {
+      setMessageTone('error');
+      setMessage(userError(error, 'We could not confirm this product. Check the saved match in product management.'));
+    } finally {
+      await refresh(true);
+      confirming.current = false;
+      setBusy(false);
+    }
+  }, [request, refresh]);
+
+  const uploadedPhoto = garments.find(item => item.garmentId === upload?.garmentId);
+  const expired = useSetupPolling(upload && !loadError && summary?.productPreparationEnabled ? upload.garmentId : null, () => {
+    if (!busy) void refresh(true);
+  });
+
+  useEffect(() => {
+    if (!upload || !uploadedPhoto || loading || busy || loadError || !summary?.productPreparationEnabled) return;
+    if (['pending', 'processing'].includes(uploadedPhoto.status)) return;
+    // Consume this intent before posting. An uncertain POST must never be retried by a status poll.
+    setUpload(null);
+    if (uploadedPhoto.confirmedProductId) {
+      setMessage('This photo already has a saved match. Check it in product management.');
+      return;
+    }
+    if (!isPreparedTop(uploadedPhoto) ||
+        !products.some(item => item.productId === upload.productId && isTop(item)) ||
+        garments.some(item => item.confirmedProductId === upload.productId)) {
+      setMessageTone('error');
+      setMessage('Check this product and photo in product management. No saved match was replaced.');
+      return;
+    }
+    void confirmPair(upload);
+  }, [upload, uploadedPhoto, loading, busy, loadError, summary, garments, products, confirmPair]);
 
   const addProduct = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy || !file || !summary?.productPreparationEnabled) return;
+    if (busy || loading || reading.current || upload || !file || !uploadId || !summary?.productPreparationEnabled) return;
     const productForm = event.currentTarget;
-    if (!productId.trim() || !productName.trim() || file.size === 0 || file.size > 10 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    if (!readyTops.includes(category) || !productId.trim() || !productName.trim() || file.size === 0 || file.size > 10 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       setMessageTone('error');
       setMessage('Enter a product name and SKU, then choose a JPEG, PNG or WebP up to 10 MiB.');
       return;
@@ -82,7 +153,7 @@ export default function MerchantOnboarding() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items: [{ productId: productId.trim(), productName: productName.trim(), category, garmentType: 'upper' }] }),
       });
-      if (!catalog?.items?.some((item: Product) => item.productId === productId.trim())) throw new Error(topInstructions);
+      if (!catalog?.items?.some((item: Product) => item.productId === productId.trim() && isTop(item))) throw new Error(topInstructions);
       const form = new FormData();
       form.append('garment_id', uploadId);
       form.append('category', category);
@@ -90,45 +161,41 @@ export default function MerchantOnboarding() {
       form.append('garment_type', 'upper');
       form.append('cloth_image', file);
       const garment = await request('sdk/garments', { method: 'POST', body: form });
+      if (garment.garmentId !== uploadId || !isTop(garment)) throw new Error('Unexpected upload');
       productForm.reset();
       setFile(null);
       setProductName('');
       setProductId('');
-      setSelectedGarment(garment.garmentId);
-      setSelectedProduct(productId.trim());
-      setMessageTone('success');
-      setMessage('Product saved. Review and confirm the product/photo pair below when preparation is ready.');
+      setUploadId('');
+      setDirectIds(ids => [...ids, uploadId]);
+      setProducts(items => [...items.filter(item => item.productId !== productId.trim()), ...catalog.items]);
+      setGarments(items => [...items.filter(item => item.garmentId !== uploadId), garment]);
+      setUpload({ garmentId: uploadId, productId: productId.trim() });
+      setMessage('');
     } catch (error) {
       setMessageTone('error');
-      setMessage(userError(error, 'This step did not finish. Product details may already be saved; refresh progress before retrying the photo.'));
+      setMessage(userError(error, 'This step did not finish. Refresh saved products before retrying the photo.'));
+      await refresh(true);
     } finally {
-      await refresh();
       setBusy(false);
     }
   };
 
   const confirm = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    try {
-      await request(`sdk/matches/${encodeURIComponent(selectedGarment)}/confirm`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productId: selectedProduct }),
-      });
-      setMessageTone('success');
-      setMessage('Product and photo confirmed. A private try-on also requires available service and plan allowance.');
-      await refresh();
-    } catch (error) {
-      setMessageTone('error');
-      setMessage(userError(error, 'We could not confirm this product. Refresh its status before trying again.'));
-    } finally { setBusy(false); }
+    if (busy || loading || reading.current || !canConfirm) return;
+    await confirmPair({ garmentId: selectedGarment, productId: selectedProduct });
   };
 
   const setup = summary ? getMerchantSetup(summary, garments) : null;
   const preference = summary?.planType === 'none' && isPublicPlan(summary.selectedPlan)
     ? catalog[summary.selectedPlan] : null;
-  const prepared = garments.filter((item) => (item.garmentType || 'upper') === 'upper' && item.status === 'ready' && item.cacheKey && !item.confirmedProductId);
-  const upperProducts = products.filter((item) => (item.garmentType || 'upper') === 'upper');
+  const prepared = garments.filter(item => isPreparedTop(item) && !directIds.includes(item.garmentId));
+  const upperProducts = products.filter(isTop);
+  const progress = upload && !loadError && summary?.productPreparationEnabled
+    ? expired ? 'Photo saved. Review is still pending. Refresh progress to check again.'
+      : 'Photo saved. Waiting for approval. We’ll check every 3 seconds for up to a minute and match it to your SKU when ready.'
+    : '';
   const selected = garments.find((item) => item.garmentId === selectedGarment);
   const canConfirm = prepared.some((item) => item.garmentId === selectedGarment) && upperProducts.some((item) => item.productId === selectedProduct);
 
@@ -160,7 +227,7 @@ export default function MerchantOnboarding() {
           </div>
         </div> : null}
         {loadError ? <div role="alert" className="mb-6 border border-[#d6a29c] bg-[#fbefed] p-5"><p>{loadError}</p><button onClick={() => void refresh()} disabled={busy} className={`${secondary} mt-3`}>Try loading again</button></div> : null}
-        <FeedbackMessage feedback={message ? { message, tone: messageTone } : null} />
+        <FeedbackMessage feedback={progress ? { message: progress, tone: 'info' } : message ? { message, tone: messageTone } : null} />
         {setup && summary && !loadError ? <>
           {!summary.storeVerified && setup.stage < 2 && (
             <aside className="mb-5 border border-black/10 bg-white p-5">
@@ -181,7 +248,7 @@ export default function MerchantOnboarding() {
               {selected && prepared.some((item) => item.garmentId === selected.garmentId) ? <img loading="lazy" src={`/api/dashboard/proxy/sdk/garments/${encodeURIComponent(selected.garmentId)}/thumbnail`} alt="Selected garment to match with your product" className="h-40 w-40 border border-black/10 object-contain bg-white" /> : null}
               <label className="block text-sm font-semibold">Store product<select required value={selectedProduct} onChange={(event) => setSelectedProduct(event.target.value)} className={field}><option value="">Choose the matching product</option>{upperProducts.map((item) => <option key={item.productId} value={item.productId}>{item.productName || item.productId} ({item.productId})</option>)}</select></label>
               <p className="text-sm leading-6 text-[#5d6961]">Check the style and color against your product listing before confirming.</p>
-              <button disabled={busy || !canConfirm} className={primary}>{busy ? 'Saving…' : 'Confirm product and photo'} <ArrowRight className="h-4 w-4" /></button>
+              <button disabled={busy || loading || !canConfirm} className={primary}>{busy ? 'Saving…' : 'Confirm product and photo'} <ArrowRight className="h-4 w-4" /></button>
             </form> : null}
             {!summary.productPreparationEnabled ? (
               <div className="mt-5 border-l-4 border-[#31725b] bg-[#f4f6f2] p-5 text-sm leading-6">
@@ -198,9 +265,9 @@ export default function MerchantOnboarding() {
               <label className="block text-sm font-semibold">Product ID or SKU<input required maxLength={200} value={productId} onChange={(event) => setProductId(event.target.value)} placeholder="e.g. shirt-001" className={field} /><span className="mt-2 block text-xs font-normal leading-5 text-[#5d6961]">Copy the ID used by your store so we can connect the right product later.</span></label>
               <label className="block text-sm font-semibold">Product type<select value={category} onChange={(event) => setCategory(event.target.value)} className={field}>{readyTops.map((item) => <option key={item}>{item}</option>)}</select></label>
               <label className="block text-sm font-semibold">Garment photo<input type="file" required accept="image/jpeg,image/png,image/webp" onChange={(event) => { setFile(event.target.files?.[0] || null); setUploadId(`setup-${crypto.randomUUID()}`); }} className={`${field} text-xs`} /></label>
-              <div className="sm:col-span-2"><button disabled={busy || !file} className={primary}>{busy ? 'Checking photo…' : 'Add product and check photo'} <ArrowRight className="h-4 w-4" /></button><p className="mt-3 text-xs leading-5 text-[#5d6961]">Next, check that the photo matches your store listing and confirm the pair.</p></div>
+              <div className="sm:col-span-2"><button disabled={busy || loading || !!upload || !file} className={primary}>{busy ? 'Checking photo…' : 'Add product and check photo'} <ArrowRight className="h-4 w-4" /></button><p className="mt-3 text-xs leading-5 text-[#5d6961]">Check the SKU and photo before submitting. We’ll match them automatically after approval.</p></div>
             </form>}
-            {garments.length > 0 ? <div className="mt-6 border-t border-black/10 pt-5"><p className="text-sm text-[#5d6961]">{garments.length} saved photo(s). If preparation is pending or a photo needs attention, check its status in product management.</p><div className="mt-3 flex flex-wrap gap-3"><button disabled={busy} onClick={() => void refresh()} className={secondary}><RefreshCw className="h-4 w-4" />Refresh progress</button><Link prefetch={false} href="/dashboard#garment-onboarding" className={secondary}>Manage saved products</Link></div></div> : null}
+            {garments.length > 0 ? <div className="mt-6 border-t border-black/10 pt-5"><p className="text-sm text-[#5d6961]">{garments.length} saved photo(s). If preparation is pending or a photo needs attention, check its status in product management.</p><div className="mt-3 flex flex-wrap gap-3"><button disabled={busy || loading} onClick={() => void refresh()} className={secondary}><RefreshCw className="h-4 w-4" />Refresh progress</button><Link prefetch={false} href="/dashboard#garment-onboarding" className={secondary}>Manage saved products</Link></div></div> : null}
           </section> : setup.stage === 1 ? <section className="border border-black/10 bg-white p-5 sm:p-8">
             <p className="text-xs font-bold uppercase text-[#31725b]">Product ready for a private test</p><h2 className="mt-3 font-serif text-3xl">See how your product looks.</h2>
             <p className="mt-4 leading-7 text-[#5d6961]">Use a photo you have permission to upload. Check the garment, face and hands against the originals.</p>

@@ -75,7 +75,7 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin = process.env.STOREFRONT_ORIGIN = 'http://127.0.0.1:'+server.address().port;
 let browser;
 try {
-  browser = await chromium.launch({channel:'chrome',headless:true});
+  browser = await chromium.launch({channel:'chrome',headless:true,args:process.env.DRAPIXAI_CPU_ONLY==='1'?['--disable-gpu']:[]});
   for (const mobile of [false,true]) {
     const page = await browser.newPage(mobile ? {viewport:{width:390,height:844},isMobile:true,hasTouch:true} : {});
     page.setDefaultTimeout(6000);

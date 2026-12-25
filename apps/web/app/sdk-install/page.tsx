@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSetupPolling } from '@/app/lib/use-setup-polling';
+import { claimShopifyStep, shopifyStepRequested } from '@/app/lib/shopify-setup';
 import { readCatalogPages } from '@/app/lib/catalog-pages';
 import WorkspaceHeader from '@/app/components/WorkspaceHeader';
 import FeedbackMessage, { useFeedback } from '@/app/components/FeedbackMessage';
@@ -28,7 +30,7 @@ async function loadProductSetup(signal: AbortSignal) {
   return getMerchantSetup(usage, garments.items);
 }
 
-type Installation = { status: string; shopName?: string; shopDomain: string; lastSyncedAt?: string; lastSyncStatus?: string; themeEditorUrl?: string };
+type Installation = { id: number; status: string; shopName?: string; shopDomain: string; lastSyncedAt?: string; lastSyncStatus?: string; themeEditorUrl?: string };
 async function loadShopify(signal: AbortSignal) {
   const opts = { cache: 'no-store', signal } as const;
   const result = await requestJson<{enabled?: boolean; installation: Installation | null}>('/api/dashboard/proxy/shopify/status', opts);
@@ -36,10 +38,15 @@ async function loadShopify(signal: AbortSignal) {
   if (!Object.hasOwn(result, 'installation')) throw new Error('Invalid store status');
   const store = result.installation;
   if (store?.status !== 'active') return { store: null, counts: {}, setup: null };
-  const { counts } = await requestJson<{counts: Record<string, number>}>('/api/dashboard/proxy/shopify/preparation', opts);
-  if (!counts || typeof counts !== 'object' || Array.isArray(counts)) throw new Error('Invalid catalog status');
+  const { counts, paused, busy } = await requestJson<{counts: Record<string, number>; paused?: boolean; busy?: boolean}>('/api/dashboard/proxy/shopify/preparation', opts);
+  if (!counts || typeof counts !== 'object' || Array.isArray(counts) ||
+      Object.values(counts).some(n => !Number.isSafeInteger(n) || n < 0)) throw new Error('Invalid catalog status');
   const setup = counts.ready > 0 ? await loadProductSetup(signal) : null;
-  return { store, counts, setup };
+  const queued = counts.queued > 0 && !counts.ready;
+  const intake = queued && !paused && !busy && store.lastSyncedAt
+    ? await requestJson<SetupSummary>('/api/dashboard/proxy/analytics/summary', opts) : null;
+  const pending = !store.lastSyncedAt && shopifyStepRequested(store.id, 'pending-sync');
+  return { store, counts, setup, pending, paused: paused || (intake && intake.productPreparationEnabled !== true), busy };
 }
 
 async function loadCustom(signal: AbortSignal) {
@@ -56,20 +63,27 @@ function useInstallData<T>(load: (signal: AbortSignal) => Promise<T>) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    setRevision(value => value + 1);
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     setError('');
-    setData(null);
     load(controller.signal).then(result => {
       if (!controller.signal.aborted) setData(result);
     }).catch(reason => {
       if (controller.signal.aborted) return;
+      setData(null);
       if (reason instanceof WebsiteError && reason.status === 401) router.replace('/auth/login?next=/sdk-install');
       else setError(userError(reason, 'Store installation details are unavailable. Try again.'));
+    }).finally(() => {
+      if (!controller.signal.aborted) setRefreshing(false);
     });
     return () => controller.abort();
   }, [load, revision, router]);
-  return { data, error, refresh: () => setRevision(value => value + 1) };
+  return { data, error, refresh, refreshing };
 }
 
 function Loading({ error, retry }: {error: string; retry: () => void}) {
@@ -80,8 +94,83 @@ function Loading({ error, retry }: {error: string; retry: () => void}) {
 }
 
 function ShopifyGuide() {
-  const { data, error, refresh } = useInstallData(loadShopify);
+  const { data, error, refresh, refreshing } = useInstallData(loadShopify);
   const { feedback, notify, busy, run } = useFeedback();
+  const attempted = useRef(new Set<string>());
+  const operation = useRef<AbortController | null>(null);
+  const [pendingSync, setPendingSync] = useState<{id: number; previous?: string} | null>(null);
+  const store = data?.store;
+  const counts: Record<string, number> = data?.counts ?? {};
+  const setup = data?.setup;
+  const failed = store?.lastSyncStatus === 'FAILED';
+  const syncing = Boolean(store && !failed && (data.pending || store.lastSyncStatus === 'SYNCING' ||
+    store.lastSyncStatus?.endsWith('_PENDING') ||
+    (pendingSync?.id === store.id && pendingSync?.previous === store.lastSyncedAt)));
+  const waiting = (counts.processing || 0) + (counts.retry || 0) + (counts.capacity_wait || 0);
+  const problems = (counts.failed || 0) + (counts.reconciliation_required || 0);
+  const preparing = waiting > 0 || data?.busy;
+  const tracking = store && (syncing || preparing) ? 'shopify-' + store.id : null;
+  const expired = useSetupPolling(tracking, () => {
+    if (!busy && !refreshing) refresh();
+  });
+  useEffect(() => () => operation.current?.abort(), []);
+
+  const start = useCallback((step: 'sync' | 'prepare', automatic: boolean) => {
+    if (!store || busy || refreshing || operation.current) return;
+    const key = store.id + ':' + step;
+    if (automatic && attempted.current.has(key)) return;
+    attempted.current.add(key);
+    const first = claimShopifyStep(store.id, step);
+    if (automatic && !first) return;
+    const controller = new AbortController();
+    operation.current = controller;
+    void run(async () => {
+      try {
+        const options = { method: 'POST', signal: controller.signal };
+        if (step === 'sync') {
+          notify('Connecting your Shopify catalog…');
+          const result = await requestJson('/api/dashboard/proxy/shopify/sync', options, { timeoutMs: 120000 });
+          if (result.status === 'pending') {
+            if (!store.lastSyncedAt) claimShopifyStep(store.id, 'pending-sync');
+            setPendingSync({ id: store.id, previous: store.lastSyncedAt });
+            notify('');
+          } else if (typeof result.eligible === 'number' && typeof result.queued === 'number') {
+            setPendingSync(null);
+            notify(`Catalog sync finished. ${result.eligible} eligible, ${result.queued} queued for preparation.`, 'success');
+          } else throw new Error('Invalid catalog sync response');
+        } else {
+          notify('Preparing product photos…');
+          const result = await requestJson('/api/dashboard/proxy/shopify/prepare', {
+            ...options, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ limit: automatic ? 5 : 3 }),
+          }, { timeoutMs: 120000 });
+          if (result.paused) notify('Preparation is paused. Your photos remain queued.');
+          else if (result.busy) notify('Preparation is already in progress. Refresh product status shortly.');
+          else if (Array.isArray(result.items)) {
+            const prepared = result.items.filter((item: {status: string}) => item.status === 'review_required').length;
+            notify(prepared ? `${prepared} product photo(s) sent for review.` : 'No new photos are ready for review. Check product status below.');
+          } else throw new Error('Invalid photo preparation response');
+        }
+        if (!controller.signal.aborted) refresh();
+      } finally {
+        operation.current = null;
+      }
+    });
+  }, [store, busy, refreshing, notify, refresh, run]);
+
+  useEffect(() => {
+    if (!store || failed || syncing || preparing || data.paused || busy || refreshing || error) return;
+    if (!store.lastSyncedAt) start('sync', true);
+    else if (counts.queued > 0 && (counts.ready ?? 0) === 0) start('prepare', true);
+  }, [store, failed, syncing, preparing, data, busy, refreshing, error, counts, start]);
+
+  const sync = () => start('sync', false);
+  const prepare = () => start('prepare', false);
+  const locked = busy || refreshing;
+  const progress = tracking && !busy && feedback?.tone !== 'error'
+    ? { tone: 'info' as const, message: expired
+      ? 'Automatic checks have ended. Refresh product status to see the latest progress.'
+      : `${syncing ? 'Your sync request is pending.' : 'Preparing your first tops…'} ${counts.ready || 0} ready, ${waiting} in progress. Checking every 3 seconds.` }
+    : feedback;
   if (!data) return <Loading error={error} retry={refresh} />;
   if (data.disabled) return <section className={card}>
     <h2 className="font-serif text-3xl">Shopify setup is currently unavailable</h2>
@@ -89,7 +178,6 @@ function ShopifyGuide() {
     <Link className={primary + ' mt-5'} href="/contact">Request Shopify setup</Link>
     <Link className="ml-4 font-semibold underline" href="/onboarding">Back to onboarding</Link>
   </section>;
-  const { store, counts, setup } = data;
   if (!store) return <section className={card}>
     <h2 className="font-serif text-3xl">Connect your Shopify store</h2>
     <p className={body}>Connect your catalog, choose one shirt or top for a private preview, then add the try-on button in your theme editor. No Liquid editing or permanent storefront API key is required.</p>
@@ -99,31 +187,6 @@ function ShopifyGuide() {
     </>}
   </section>;
 
-  const syncing = store.lastSyncStatus === 'SYNCING' || Boolean(store.lastSyncStatus?.endsWith('_PENDING'));
-  const problems = (counts.failed || 0) + (counts.reconciliation_required || 0);
-  const waiting = (counts.processing || 0) + (counts.retry || 0) + (counts.capacity_wait || 0);
-  const sync = () => run(async () => {
-    notify('Requesting a catalog sync…');
-    const result = await requestJson('/api/dashboard/proxy/shopify/sync', { method: 'POST' }, { timeoutMs: 120000 });
-    if (result.status === 'pending') notify('Your sync request is pending. Refresh product status shortly.');
-    else if (typeof result.eligible === 'number' && typeof result.queued === 'number') {
-      notify(`Catalog sync finished. ${result.eligible} eligible, ${result.queued} queued for preparation.`, 'success');
-    } else throw new Error('Invalid catalog sync response');
-    refresh();
-  });
-  const prepare = () => run(async () => {
-    notify('Preparing product photos…');
-    const result = await requestJson('/api/dashboard/proxy/shopify/prepare', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ limit: 3 }),
-    }, { timeoutMs: 120000 });
-    if (result.paused) notify('Preparation is paused. Your photos remain queued.');
-    else if (result.busy) notify('Preparation is already in progress. Refresh product status shortly.');
-    else if (Array.isArray(result.items)) {
-      const prepared = result.items.filter((item: {status: string}) => item.status === 'review_required').length;
-      notify(prepared ? `${prepared} product photo(s) sent for review.` : 'No new photos are ready for review. Check product status below.');
-    } else throw new Error('Invalid photo preparation response');
-    refresh();
-  });
   let title: string;
   let description: string;
   let action;
@@ -139,13 +202,12 @@ function ShopifyGuide() {
     title = 'Review your product photos';
     description = 'DrapixAI reviews the prepared photos. Once a photo is approved, confirm which store product it belongs to.';
     action = <Link prefetch={false} className={primary} href="/dashboard#garment-onboarding">View product reviews</Link>;
-  } else if (counts.queued > 0) {
-    title = 'Prepare your first products';
-    description = `${counts.queued} product photo(s) are queued. Prepare a batch to send them for review.`;
-    action = <button className={primary} onClick={prepare} disabled={busy}>Prepare next batch</button>;
-  } else if (waiting > 0 || syncing) {
+  } else if (tracking) {
     title = 'Your catalog is being prepared';
-    description = 'DrapixAI is syncing products, processing photos, or waiting for capacity. Refresh to see the latest progress.';
+    description = 'You can leave this page and return later. Nothing goes live automatically.';
+  } else if (counts.queued > 0) {
+    title = data.paused ? 'Photo preparation is paused' : 'Prepare your first products';
+    description = `${counts.queued} product photo(s) are queued for private review.`;
   } else if (problems > 0) {
     title = 'Get help with product preparation';
     description = `${problems} product(s) need attention before they can be used for try-on.`;
@@ -153,23 +215,28 @@ function ShopifyGuide() {
   } else if (store.lastSyncStatus === 'FAILED' || !store.lastSyncedAt) {
     title = store.lastSyncStatus === 'FAILED' ? 'Retry your catalog sync' : 'Check your first catalog sync';
     description = store.lastSyncStatus === 'FAILED' ? 'The last sync failed. Retry it to import eligible products.' : 'Your store is connected. We haven’t confirmed a completed catalog sync yet.';
-    action = <button className={primary} onClick={sync} disabled={busy}>Sync now</button>;
+    action = <button className={secondary} onClick={sync} disabled={locked}>Sync now</button>;
   } else {
     title = 'Choose a shirt or top to import';
     description = 'No products are currently queued or ready. Check that your Shopify catalog has a supported top with a clear garment-only photo, then sync again.';
-    action = <button className={primary} onClick={sync} disabled={busy}>Sync now</button>;
+    action = <button className={secondary} onClick={sync} disabled={locked}>Sync now</button>;
   }
   return <section className={card}>
     <p className="mb-3 text-sm font-semibold text-[#245540]">{store.shopName || store.shopDomain} is connected</p>
     <h2 className="font-serif text-3xl">{title}</h2>
     <p className={body}>{description}</p>
-    <div className="mt-5 flex flex-wrap gap-3">{action}<button className={secondary} onClick={refresh} disabled={busy}>Refresh product status</button></div>
-    <FeedbackMessage feedback={feedback} />
+    <div className="mt-5 flex flex-wrap gap-3">
+      {action}
+      {expired && syncing && <button className={secondary} onClick={sync} disabled={locked}>Sync again</button>}
+      {counts.queued > 0 && <button className={secondary} onClick={prepare} disabled={locked || !!tracking || data.paused}>Prepare next batch</button>}
+      <button className={secondary} onClick={refresh} disabled={locked}>Refresh product status</button>
+    </div>
+    <FeedbackMessage feedback={progress} />
     {counts.ready > 0 && setup?.canInstall && <p className={body}>To place the block manually, open a theme in Shopify, select the product template, choose <strong>Add block → Apps → DrapixAI Try-On</strong>, and preview the product.</p>}
     <details className="mt-6 border-t border-black/10 pt-4"><summary className="cursor-pointer font-semibold">Catalog details</summary>
       <p className={body}>{store.lastSyncedAt ? `Last completed sync: ${new Date(store.lastSyncedAt).toLocaleString()}.` : 'Awaiting the first completed sync.'}</p>
       {Object.keys(counts).length > 0 && <p className={body}>Queued {counts.queued || 0} · In progress or waiting {waiting} · Awaiting review or confirmation {counts.review_required || 0} · Confirmed {counts.ready || 0} · Need help {problems}</p>}
-      {(counts.ready > 0 || counts.review_required > 0 || counts.queued > 0 || problems > 0 || waiting > 0) && !syncing && <button className={secondary + ' mt-3'} onClick={sync} disabled={busy}>Sync catalog again</button>}
+      {(counts.ready > 0 || counts.review_required > 0 || counts.queued > 0 || problems > 0 || waiting > 0) && !syncing && <button className={secondary + ' mt-3'} onClick={sync} disabled={locked}>Sync catalog again</button>}
       {problems > 0 && <Link className="ml-3 inline-block underline" href="/help">Get help with failed products</Link>}
     </details>
   </section>;
