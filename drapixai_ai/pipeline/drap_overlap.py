@@ -106,7 +106,9 @@ class OfflineDrapPipeline:
 
     def __init__(self, engine, assets):
         _offline_only()
-        flag = os.environ.get(FLAG, "0")
+        # The default applies only after offline admission. The HTTP service
+        # has its own deny-by-default guard and never constructs this worker.
+        flag = os.environ.get(FLAG, "1")
         if flag not in ("0", "1"):
             raise ValueError("DRAP_OVERLAP_INVALID")
         self.overlap = flag == "1"

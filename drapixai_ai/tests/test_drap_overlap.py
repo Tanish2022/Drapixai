@@ -69,8 +69,12 @@ class OverlapTests(unittest.TestCase):
         self.probe = Probe()
         self.stack.enter_context(patch.object(flow, "DrapStages", return_value=self.probe))
 
-    def pipeline(self, flag="1"):
-        with patch.dict(os.environ, {flow.FLAG: flag}):
+    def pipeline(self, flag=None):
+        with patch.dict(os.environ):
+            if flag is None:
+                os.environ.pop(flow.FLAG, None)
+            else:
+                os.environ[flow.FLAG] = flag
             return flow.OfflineDrapPipeline(None, None)
 
     def assert_clean(self):
@@ -81,12 +85,14 @@ class OverlapTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 image.getpixel((0, 0))
 
-    def test_zero_default_invalid_flag_and_busy_rejection(self):
-        with patch.dict(os.environ, {}, clear=True):
-            pipe = flow.OfflineDrapPipeline(None, None)
-            self.assertFalse(pipe.overlap)
-        with self.assertRaisesRegex(ValueError, "OVERLAP_INVALID"):
-            self.pipeline("yes")
+    def test_offline_default_serial_rollback_and_busy_rejection(self):
+        pipe = self.pipeline()
+        self.assertTrue(pipe.overlap)
+        self.assertTrue(self.pipeline("1").overlap)
+        self.assertFalse(self.pipeline("0").overlap)
+        for value in ("", "yes", "2", " 1"):
+            with self.assertRaisesRegex(ValueError, "OVERLAP_INVALID"):
+                self.pipeline(value)
         with self.probe.lock, self.assertRaisesRegex(RuntimeError, "BUSY"):
             pipe.run(requests(), Mock())
         self.assertEqual([], self.probe.prepared)
@@ -110,6 +116,15 @@ class OverlapTests(unittest.TestCase):
                 self.pipeline(flag).run(jobs, receive)
             self.assertEqual(len(seen), 6)
             self.assert_clean()
+
+    def test_serial_rollback_uses_no_worker_threads(self):
+        sink = Mock()
+        with patch.object(flow, "ThreadPoolExecutor", side_effect=AssertionError("unexpected worker")):
+            self.pipeline("0").run(requests(), sink)
+        self.assertEqual(sink.call_count, 6)
+        for ids in self.probe.threads.values():
+            self.assertEqual(ids, {get_ident()})
+        self.assert_clean()
 
     def test_one_ahead_one_behind_and_serial_denoising(self):
         pre, post, running = Event(), Event(), Event()
@@ -231,6 +246,16 @@ class MonitorTests(unittest.TestCase):
 
 
 class StageTests(unittest.TestCase):
+    def test_default_never_allows_service_or_intake(self):
+        with patch.object(stages.native.sys, "platform", "linux"), patch.object(flow, "DrapStages") as loader:
+            for environment, intake in (("production", "0"), ("staging", "0"),
+                                        ("private-staging", "0"), ("offline-evaluation", "1")):
+                with patch.dict(os.environ, {"DRAPIXAI_ENV": environment, "NODE_ENV": "test",
+                                             "DRAPIXAI_TRYON_INTAKE_ENABLED": intake}, clear=True):
+                    with self.assertRaisesRegex(RuntimeError, "DRAP_OFFLINE_ONLY"):
+                        flow.OfflineDrapPipeline(None, None)
+            loader.assert_not_called()
+
     def test_native_denoise_schedule_and_canvas_check(self):
         import torch
         obj = stages.DrapStages.__new__(stages.DrapStages)

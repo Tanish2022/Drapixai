@@ -106,7 +106,7 @@ Keep the stock six-file support directory separate. Extra files, including a par
 
 #### Offline CPU overlap experiment
 
-`DrapixAITryOnPipeline.offline_drap(engine, assets)` uses the verified engine in a single private process. Leave `DRAPIXAI_DRAP_CPU_OVERLAP=0` for serial execution. Setting it to `1` in that process permits one CPU worker to prepare the next request while the GPU renders one image and a second CPU worker screens and encodes the previous image. The HTTP server refuses to start with overlap enabled. The scheduler never publishes output, issues billable receipts or writes images to the spool.
+`DrapixAITryOnPipeline.offline_drap(engine, assets)` uses the verified engine in a single private process. In the offline evaluator, CPU overlap is on by default. One CPU worker prepares the next request while the GPU renders one image and a second CPU worker screens and encodes the previous image. Set `DRAPIXAI_DRAP_CPU_OVERLAP=0` before creating the pipeline to return to serial execution. Unset it or set it to `1` to restore overlap. Leave the flag unset on HTTP servers, which never run this evaluator and refuse an explicit `1`. The scheduler never publishes output, issues billable receipts or writes images to the spool.
 
 Use the [six-request benchmark](../drapixai_ai/scripts/benchmark_drap_overlap.py) with a clean LF checkout, the reviewed Linux environment and no other GPU users. Set `DRAPIXAI_ENV=offline-evaluation`, `NODE_ENV=test` and `DRAPIXAI_TRYON_INTAKE_ENABLED=0`. Run a fresh process for each quality, passing the matching export and four-file support directory.
 
