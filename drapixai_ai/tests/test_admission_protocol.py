@@ -109,6 +109,13 @@ def actual_routes(mode, service_token="", received=None, *, env=None):
 
 
 class AdmissionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cpu_overlap_is_never_an_http_launch_switch(self):
+        for name in ("production", "staging", "private-staging", "offline-evaluation"):
+            for flag in ("1", "true", "invalid"):
+                routes = actual_routes("success", env={"DRAPIXAI_ENV": name, "DRAPIXAI_DRAP_CPU_OVERLAP": flag})
+                with self.assertRaisesRegex(RuntimeError, "DRAP_OVERLAP_OFFLINE_ONLY"):
+                    routes["_require_production_config"]()
+
     async def test_cache_delete_never_acknowledges_unresolved_legacy_files(self):
         routes = actual_routes("success")
         class LegacyCacheReviewRequired(RuntimeError):

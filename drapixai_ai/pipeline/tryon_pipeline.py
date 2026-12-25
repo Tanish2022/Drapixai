@@ -19,6 +19,13 @@ from drapixai_ai.services.lower_body_validator import LowerBodyValidation, valid
 
 
 class DrapixAITryOnPipeline:
+    @staticmethod
+    def offline_drap(engine, assets):
+        """Private evaluator only. Never register this with the stock engine factory."""
+        from drapixai_ai.pipeline.drap_overlap import OfflineDrapPipeline
+
+        return OfflineDrapPipeline(engine, assets)
+
     def __init__(self, *, scorer: TryOnScorer | None = None) -> None:
         self.engine = self._build_engine(settings.tryon_engine)
         self.scorer = scorer if scorer is not None else TryOnScorer()

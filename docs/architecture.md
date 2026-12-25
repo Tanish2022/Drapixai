@@ -104,6 +104,19 @@ Provide a separate read-only support directory containing exactly these files.
 
 Keep the stock six-file support directory separate. Extra files, including a parser directory, fail verification. For lower-body validation use `OfflineDrapEngine.lower_body_pose_estimator()` to share the verified wheel's CPU sessions. The stock service still requires its own parser and model checks. The offline adapter issues non-billable receipts only. Commercial approval and the public quality gates remain pending.
 
+#### Offline CPU overlap experiment
+
+`DrapixAITryOnPipeline.offline_drap(engine, assets)` uses the verified engine in a single private process. Leave `DRAPIXAI_DRAP_CPU_OVERLAP=0` for serial execution. Setting it to `1` in that process permits one CPU worker to prepare the next request while the GPU renders one image and a second CPU worker screens and encodes the previous image. The HTTP server refuses to start with overlap enabled. The scheduler never publishes output, issues billable receipts or writes images to the spool.
+
+Use the [six-request benchmark](../drapixai_ai/scripts/benchmark_drap_overlap.py) with a clean LF checkout, the reviewed Linux environment and no other GPU users. Set `DRAPIXAI_ENV=offline-evaluation`, `NODE_ENV=test` and `DRAPIXAI_TRYON_INTAKE_ENABLED=0`. Run a fresh process for each quality, passing the matching export and four-file support directory.
+
+```sh
+python -I -B drapixai_ai/scripts/benchmark_drap_overlap.py --tier standard --export "$STANDARD_EXPORT" --assets "$SUPPORT" --demo apps/web/app/demo/examples
+python -I -B drapixai_ai/scripts/benchmark_drap_overlap.py --tier hd --export "$HD_EXPORT" --assets "$SUPPORT" --demo apps/web/app/demo/examples
+```
+
+The evaluator requires an idle RTX PRO 6000 below 70 °C and stops admitting work if another compute process appears, telemetry fails or the temperature reaches 80 °C. Each quality uses six seeds on the approved green-shirt demo. Compare the warmed serial and overlapped end-to-end runs, which both include CPU screening, PNG encoding and the verification sink. The original adapter provides an independent pixel reference. Compare decoded RGB with lossless PNG because XMP identifiers vary and WebP quality 90 is lossy. Require zero pixel differences, correct tenant routing and a definite safety pass on every request. This experiment does not qualify the model or authorize rollout.
+
 ### Private staging decision
 
 The target is to host the website and merchant API on separate Oracle VMs. Keep account, billing and dashboard access independent of the GPU workstation and the deployment laptop. A tester may use Bastion to reach private staging.

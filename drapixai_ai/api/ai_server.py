@@ -219,6 +219,10 @@ def _is_deployed_env() -> bool:
 
 
 def _require_production_config() -> None:
+    # DRAP scheduling is restricted to the isolated evaluator. Refuse an
+    # accidental rollout on an HTTP server, even in a private environment.
+    if os.getenv("DRAPIXAI_DRAP_CPU_OVERLAP", "0") != "0":
+        raise RuntimeError("DRAP_OVERLAP_OFFLINE_ONLY")
     if not _is_deployed_env():
         return
 
