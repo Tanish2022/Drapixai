@@ -9,7 +9,12 @@ type RequestFixture = (path: string, body?: unknown, headers?: Record<string,str
 export const verifyShopifyEmbedded = async (prisma: PrismaClient, request: RequestFixture, accountId: number, dashboard: Record<string,string>, otherDashboard: Record<string,string>, uninstall: () => Promise<void>) => {
   requireDisposableDatabase(process.env);
   const checks:string[]=[], pass=(s:string)=>{checks.push(s);console.log('PASS '+s);}, shop='embedded-owner.myshopify.com';
-  const now=Math.floor(Date.now()/1000),claims={iss:`https://${shop}/admin`,dest:`https://${shop}`,aud:process.env.SHOPIFY_API_KEY!,sub:'42',iat:now,nbf:now-1,exp:now+60};
+  // Keep the real Redis middleware, TTLs and provider-call counter. Only
+  // control this disposable process's application clock across the burst.
+  const wallNow = Date.now;
+  const windowStart = Math.floor(wallNow() / 60000) * 60000;
+  let clock = windowStart;
+  const now=windowStart/1000,claims={iss:`https://${shop}/admin`,dest:`https://${shop}`,aud:process.env.SHOPIFY_API_KEY!,sub:'42',iat:now,nbf:now-1,exp:now+60};
   const sign=(patch:any={},secret=process.env.SHOPIFY_API_SECRET!,algorithm:any='HS256')=>jwt.sign(Object.fromEntries(Object.entries({...claims,...patch}).filter(([,v])=>v!==undefined)),secret,{algorithm});
   const header=(token=sign())=>({authorization:`Bearer ${token}`});
   const originalFetch=globalThis.fetch;let providerCalls=0, offlineCalls=0, owner=true, subject='42';
@@ -29,6 +34,7 @@ export const verifyShopifyEmbedded = async (prisma: PrismaClient, request: Reque
     return new Response(JSON.stringify({data:{products:{nodes:[],pageInfo:{hasNextPage:false,endCursor:null}}}}));
   }) as typeof fetch;
   try {
+    Date.now = () => clock;
     for(const token of [sign({aud:'foreign'}),sign({exp:now-1}),sign({nbf:now+60}),sign({dest:'https://attacker.example.invalid'}),sign({iss:'https://different.myshopify.com/admin'}),sign({iss:`https://user:pass@${shop}/admin`}),sign({exp:undefined}),sign({sub:''}),sign({},'wrong-secret'),sign({},process.env.SHOPIFY_API_SECRET,'HS384'),'invalid.token.signature']) {
       assert.equal((await request('/shopify/embedded/status?shop=other.myshopify.com',undefined,header(token))).status,401);
     }
@@ -66,9 +72,28 @@ export const verifyShopifyEmbedded = async (prisma: PrismaClient, request: Reque
     pass('Workspace preview does not consume or link; explicit authenticated confirmation links exactly once and replay cannot change ownership');
     const limited=await request('/shopify/embedded/connect',{},header());assert.equal(limited.status,200);
     // Includes the canceled acquisition. The per-shop cap blocks the eleventh.
-    for(let i=0;i<2;i++)await request('/shopify/embedded/connect',{},header());
-    const before=providerCalls;assert.equal((await request('/shopify/embedded/connect',{},header())).status,429);assert.equal(providerCalls,before);
+    for (let i = 0; i < 2; i++) {
+      const allowed = await request('/shopify/embedded/connect', {}, header());
+      assert.equal(allowed.status, 200);
+      assert.equal(allowed.headers['ratelimit-remaining'], String(1 - i));
+    }
+    clock = windowStart + 59999;
+    const before = providerCalls;
+    const blocked = await request('/shopify/embedded/connect', {}, header());
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.headers['retry-after'], '1');
+    assert.equal(blocked.headers['ratelimit-reset'], String(now + 60));
+    assert.equal(providerCalls, before);
+    clock = windowStart + 60000;
+    // The original token also expires at this instant. Use a fresh identity
+    // for the same shop to prove the counter resets at the exact boundary.
+    const fresh = sign({iat: now + 60, nbf: now + 60, exp: now + 120});
+    const reset = await request('/shopify/embedded/connect', {}, header(fresh));
+    assert.equal(reset.status, 200);
+    assert.equal(reset.headers['ratelimit-remaining'], '9');
+    assert.ok(providerCalls > before);
+    pass('A new fixed minute admits the same shop again and counts its first request');
     pass('Per-shop embedded connection cap refuses excess acquisitions before contacting Shopify');
-  } finally {globalThis.fetch=originalFetch;}
+  } finally {Date.now = wallNow; globalThis.fetch=originalFetch;}
   return checks;
 };

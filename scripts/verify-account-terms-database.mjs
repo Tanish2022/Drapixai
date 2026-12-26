@@ -41,7 +41,22 @@ function rejects(statement, expected, label) {
   assert.match(result.stderr, expected, `${label}: failed for an unexpected reason`);
   report.checks.push(label);
 }
+let httpBuild;
 try {
+  if (runHttp) {
+    // A cold ts-node compiler used to share the 60 s HTTP deadline with
+    // Prisma, Redis and password hashing. Build fresh, type-checked JS before
+    // acquiring either service. Keep the same depth as src for --browser.
+    const api = path.join(root, 'apps/api');
+    httpBuild = fs.mkdtempSync(path.join(api, '.terms-http-'));
+    const started = performance.now();
+    const build = spawnSync(process.execPath, [
+      path.join(api, 'node_modules/typescript/bin/tsc'), '--project', path.join(api, 'tsconfig.json'),
+      '--outDir', httpBuild, '--noEmitOnError', '--pretty', 'false'
+    ], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 120000, maxBuffer: 1024 * 1024 });
+    report.compileMs = Math.round(performance.now() - started);
+    assert.equal(build.status, 0, clean(build.error?.message || build.stderr || build.stdout || 'HTTP fixture compilation failed'));
+  }
   // Explicitly inspect the known digest; never start an existing database or read .env.
   const metadata = fixtureImage(image);
   report.imageId = metadata.Id;
@@ -110,8 +125,12 @@ try {
       assert.match(publishedRedis, /^127\.0\.0\.1:\d+$/);
       redisUrl = `redis://:${password}@127.0.0.1:${publishedRedis.split(':')[1]}/15`;
     }
-    const fixture = runHttp ? 'auth-http-database-tests.ts' : 'account-terms-database-tests.ts';
-    const result = spawnSync(process.execPath, [path.join(root, 'apps/api/node_modules/ts-node/dist/bin.js'), '--project', path.join(root, 'apps/api/tsconfig.json'), path.join(root, 'apps/api/src/scripts', fixture)], {
+    const fixture = runHttp
+      ? [path.join(httpBuild, 'scripts/auth-http-database-tests.js')]
+      : [path.join(root, 'apps/api/node_modules/ts-node/dist/bin.js'), '--project',
+        path.join(root, 'apps/api/tsconfig.json'), path.join(root, 'apps/api/src/scripts/account-terms-database-tests.ts')];
+    const started = performance.now();
+    const result = spawnSync(process.execPath, fixture, {
       cwd: root, encoding: 'utf8', windowsHide: true, timeout: runBrowser ? 180000 : 60000, maxBuffer: 1024 * 1024,
       env: { ...process.env, DATABASE_URL: `postgresql://${runtimeRole}:${password}@127.0.0.1:${port}/${database}?connection_limit=2&pool_timeout=10`,
         DRAPIXAI_DISPOSABLE_DB_APPROVAL: 'I_ACKNOWLEDGE_DISPOSABLE_DATABASE', DRAPIXAI_TERMS_FIXTURE_APPROVAL: 'I_ACKNOWLEDGE_DISPOSABLE_TERMS_FIXTURE',
@@ -119,6 +138,7 @@ try {
           DRAPIXAI_DISPOSABLE_HTTP_APPROVAL: 'I_ACKNOWLEDGE_DISPOSABLE_HTTP_FIXTURE', DRAPIXAI_DASHBOARD_PROXY_TOKEN: crypto.randomBytes(48).toString('hex'), DRAPIXAI_AUDIT_LOG_SECRET: crypto.randomBytes(48).toString('hex'),
           DRAPIXAI_TERMS_BROWSER_FIXTURE: runBrowser ? 'I_ACKNOWLEDGE_DISPOSABLE_TERMS_BROWSER' : '' } : {}) },
     });
+    report.fixtureMs = Math.round(performance.now() - started);
     assert.equal(result.status, 0, clean(result.error?.message || result.stderr || result.stdout));
     const body = JSON.parse(result.stdout.trim().split('\n').at(-1));
     assert.equal(body.passed, true);
@@ -158,6 +178,17 @@ finally {
   if (owned.status !== 0) { report.cleanupFailure = 'Cannot inspect owned fixture containers'; process.exitCode = 1; report.passed = false; }
   else for (const cid of owned.stdout.trim().split(/\s+/).filter(Boolean)) {
     if (!/^[a-f0-9]{12,64}$/.test(cid) || invoke(['rm', '-fv', cid]).status !== 0) { report.cleanupFailure = 'Owned fixture removal failed'; process.exitCode = 1; report.passed = false; }
+  }
+  if (httpBuild) {
+    try {
+      assert.equal(path.dirname(httpBuild), path.join(root, 'apps/api'));
+      assert.match(path.basename(httpBuild), /^\.terms-http-[A-Za-z0-9]{6}$/);
+      fs.rmSync(httpBuild, { recursive: true, maxRetries: 3 });
+    } catch {
+      report.cleanupFailure = 'Private HTTP fixture build cleanup failed';
+      process.exitCode = 1;
+      report.passed = false;
+    }
   }
   report.finishedAt = new Date().toISOString();
   fs.mkdirSync(path.dirname(reportPath), { recursive: true });

@@ -256,10 +256,22 @@ const main = async () => {
     pass('HTTP protected Google sync never infers acceptance; explicit authenticated acceptance promotes the same credential and logout revokes it');
 
     const statuses: number[] = [];
-    for (let i=0;i<6;i++) {
-      const response = await login(`${marker}-unknown@example.invalid`,'E5!e'+ 'x'.repeat(20),4);
-      statuses.push(response.status);
-      if(i===5) assert.ok(Number(response.headers['retry-after'])>0);
+    // The six attempts must share one 15-minute identity bucket even if
+    // the host crosses a quarter hour while hashing. Redis TTLs remain real.
+    const wallNow = Date.now;
+    const windowStart = Math.floor(wallNow() / 900000) * 900000;
+    try {
+      Date.now = () => windowStart;
+      for (let i=0;i<6;i++) {
+        const response = await login(`${marker}-unknown@example.invalid`,'E5!e'+ 'x'.repeat(20),4);
+        statuses.push(response.status);
+        if(i===5) {
+          assert.ok(Number(response.headers['retry-after'])>0);
+          assert.equal(Number(response.headers['ratelimit-reset']), windowStart / 1000 + 900);
+        }
+      }
+    } finally {
+      Date.now = wallNow;
     }
     assert.deepEqual(statuses,[401,401,401,401,401,429]);
     let expiring = 0;
