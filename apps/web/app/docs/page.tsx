@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
 import { DISCOVERY_PAGES } from '@/app/lib/discovery-pages';
 import Link from 'next/link';
-import { catalog as planCatalog, monthlyPlans as apiPlans, monthlyNames, inr, garmentSummary, garmentReview, garmentFamilies, uploadCategories, singleSetup, shopifySetup } from '../lib/product-info';
+import { catalog as planCatalog, monthlyPlans as apiPlans, monthlyNames, inr, garmentSummary, garmentReview, garmentFamilies, uploadCategories, singleSetup } from '../lib/product-info';
+import ShopifySetupSteps from '../components/ShopifySetupSteps';
 import { ArrowRight, Check, Code2, ExternalLink, Store, Upload } from 'lucide-react';
 import MarketingFooter from '@/app/components/MarketingFooter';
 import MarketingNav from '@/app/components/MarketingNav';
@@ -163,11 +164,8 @@ export default function DocsPage() {
               </div>
               <span className="w-fit border border-[#9bb6a8] px-3 py-1 text-xs font-bold text-[#183f32]">Private testing</span>
             </div>
-            <ol className="mt-7 space-y-5 text-sm leading-7 text-[#536057]">
-              <li><strong className="mr-2 text-[#172019]">01</strong> Install the test app. Check the store name and approve product access and the storefront connection.</li>
-              <li><strong className="mr-2 text-[#172019]">02</strong> {shopifySetup}</li>
-              <li><strong className="mr-2 text-[#172019]">03</strong> Check the approved top and its SKU. Preview the try-on block in a draft theme before deciding to publish.</li>
-            </ol>
+            <ShopifySetupSteps page="docs" />
+            <p className="text-sm leading-6">Look under <strong>Apps</strong> on the product template. This version uses a block, so there’s no separate switch under App embeds. Keep your edits in a draft theme until your store is approved for shopper access.</p>
             <Link prefetch={false} href="/sdk-install" className="mt-8 inline-flex h-12 items-center gap-2 bg-[#183f32] px-5 text-sm font-bold text-white hover:bg-[#245a48]">
               Open Shopify setup <ArrowRight className="h-4 w-4" />
             </Link>

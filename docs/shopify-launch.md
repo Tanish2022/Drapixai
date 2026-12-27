@@ -8,6 +8,20 @@ ID-token owner verification and explicit workspace confirmation now have local
 tests; these do not constitute a Shopify review. See
 [Task 13 evidence](merchant-integration-task13-2026-10-27.md).
 
+## From Shopify to storefront try-on
+
+For invited test stores, open Shopify setup at `/sdk-install`. The [connection guide](../apps/web/app/shopify/connect/ShopifyConnectClient.tsx) at `/shopify/connect` explains the steps. Only a valid installation link can connect a store.
+
+1. **Connect Shopify.** Install the app, check the store name and confirm the workspace. Open a draft product template in Shopify’s Theme Editor. Choose **Add block → Apps → DrapixAI Try-On**. This is a [product block](../apps/shopify/extensions/drapixai-tryon/blocks/tryon-button.liquid). There is no separate App embeds toggle.
+2. **Auto-sync eligible garments.** DrapixAI imports eligible Tops, Bottoms and Full Body / One-Pieces, including variants. Bottoms and one-pieces stay catalog only on Shopify until preparation and quality are approved. We save their details without downloading photos. We skip sarees, dupattas, shawls, other draped or multi-wrap items, complex layers and outerwear.
+3. **Auto-cache for try-on.** If preparation is available and no tops are ready, the setup page asks to check up to five queued tops when you connect. The encrypted garment cache keeps prepared photos for reuse. Choose **Prepare next batch** for more tops. If preparation is paused, your catalog stays saved.
+
+After photo review, confirm the product, color and photo. Review a private preview. Only publish the theme after you approve the result and your store has shopper access. Nothing goes live automatically.
+
+Syncing and caching garments does not use try-on credits—credits are only used when a shopper runs a virtual try-on. A successful result counts once delivery is confirmed.
+
+**Not on Shopify? Upload garments manually** in `/onboarding` or import a CSV in `/dashboard#catalog-import`. Follow the [merchant checklist](brand_launch_package.md#onboarding-checklist).
+
 ## What is implemented
 
 - Shopify OAuth authorization with signed query and state validation.
@@ -18,7 +32,7 @@ tests; these do not constitute a Shopify review. See
 - One-time, expiring linkage between an authorized store and a signed-in DrapixAI account.
 - Separate domain-bound storefront API keys.
 - Automatic product and variant catalog synchronization.
-- Persistent preparation queue for eligible base-product images; variants synchronize without duplicating GPU preparation work.
+- Only eligible top photos enter the preparation queue. Variants sync without duplicating preparation work.
 - Secure Shopify CDN image ingestion with HTTPS host allowlisting, byte limits, pixel limits, file-signature checks, and no redirect following.
 - Product create, update, and delete webhook recovery sync.
 - App uninstall, customer data request, customer redact, and shop redact webhook handling.
@@ -53,7 +67,7 @@ SHOPIFY_API_SECRET=<partner app client secret>
 SHOPIFY_API_VERSION=2026-07
 SHOPIFY_SCOPES=read_products,write_app_proxy
 SHOPIFY_USE_LEGACY_INSTALL_FLOW=0
-DRAPIXAI_SHOPIFY_AUTO_PREPARE=1
+DRAPIXAI_SHOPIFY_AUTO_PREPARE=0
 DRAPIXAI_SHOPIFY_PREPARE_BATCH_SIZE=3
 DRAPIXAI_SHOPIFY_PREPARE_MAX_ATTEMPTS=3
 DRAPIXAI_SHOPIFY_IMAGE_HOSTS=cdn.shopify.com,*.shopifycdn.com
@@ -121,7 +135,7 @@ Automatic URL changes are disabled; no public tunnel is authorized by this guide
 
 ## GPU-off workflow
 
-Keep `DRAPIXAI_SHOPIFY_AUTO_PREPARE=0` while the AI worker is offline. Shopify catalog synchronization will continue and eligible base products remain queued without consuming retry attempts. Set it to `1` only after `/ready` confirms the AI service is healthy, then restart the API or use the protected **Prepare next batch** action.
+Keep `DRAPIXAI_SHOPIFY_AUTO_PREPARE=0` while the AI worker is offline. This default controls the scheduled worker. The setup page’s first batch and **Prepare next batch** use a separate protected request. Both require open preparation. With intake closed, sync still saves catalog details and queues eligible tops without processing photos.
 
 ## External steps still required
 

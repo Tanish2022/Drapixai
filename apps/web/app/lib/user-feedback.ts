@@ -52,6 +52,7 @@ const messages: Record<string, string> = {
   GARMENT_NOT_READY: 'This garment is not ready yet. Check its preparation status.',
   GARMENT_NOT_FOUND: 'This garment is no longer available. Refresh your products before trying again.',
   PRODUCT_NOT_FOUND: 'This product is no longer available. Refresh your products before trying again.',
+  PRODUCT_CATALOG_ONLY: 'This product is saved in the catalog only. Choose an eligible top to match a photo.',
   GARMENT_CACHE_MISS: 'This garment needs to be prepared again. Check its preparation status.',
   GARMENT_CACHE_STALE: 'The product image changed. Prepare and review the garment again.',
   GARMENT_PRODUCT_TYPE_MISMATCH: 'Choose a product and garment of the same supported type.',

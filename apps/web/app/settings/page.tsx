@@ -791,7 +791,7 @@ export default function SettingsPage() {
               ) : (
                 <p className={`text-sm ${mutedTextClass}`}>
                   {storeSyncSource === 'shopify'
-                    ? 'Use the Shopify-native install from the SDK setup page. Products and variants sync automatically; eligible base-product images are prepared and held for review before publishing.'
+                    ? 'Open Shopify setup to connect your store. Products and variants sync automatically. Only eligible tops can be prepared for review. Syncing and caching use no try-on credits.'
                     : 'Manual dashboard import and feed URL import remain available. WooCommerce native installation is not part of the current launch scope.'}
                 </p>
               )}

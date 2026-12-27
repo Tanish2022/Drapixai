@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import type { ReactNode } from 'react';
-import { capabilityRows } from './lib/product-info';
+import { capabilityRows, garmentCredits, shopifySync, shopifyCatalogOnly } from './lib/product-info';
 import { pilot, pilotSummary, trialSummary } from './lib/launch-info';
 import HomeNavigation, { HomeAction, HomeSdkScriptUrl } from './components/HomeNavigation';
 import MarketingFooter from './components/MarketingFooter';
@@ -224,9 +224,15 @@ export default function Home() {
               <div>
                 <p className="text-xs font-bold uppercase text-[#2b654f]">Integration</p>
                 <h2 className="mt-5 font-serif text-4xl font-normal leading-tight sm:text-5xl">Add try-on to your store.</h2>
-                <p className="mt-6 text-lg leading-8 text-[#59645c]">Use the web SDK for a custom storefront or the REST API for your own app. Shopify installation is still in testing.</p>
+                <h3 className="mt-6 text-lg font-bold">Shopify · Private testing</h3>
+                <p className="mt-2 leading-7 text-[#48594e]">{shopifySync} {shopifyCatalogOnly}</p>
+                <p className="mt-3 leading-7 text-[#48594e]">When available, setup checks and caches the first eligible tops for reuse. You review the match and approve the preview before publishing.</p>
+                <p className="mt-3 text-sm leading-6">{garmentCredits}</p>
+                <Link className="mt-2 inline-flex min-h-11 items-center font-semibold underline underline-offset-4" href="/docs#shopify-test">See the three Shopify steps</Link>
               </div>
               <div className="min-w-0">
+                <h3 className="mb-2 text-lg font-bold">Not on Shopify? Upload garments manually</h3>
+                <p className="mb-4 leading-7 text-[#48594e]">Follow these steps for a custom storefront or app. Use the web SDK or REST API to connect your store.</p>
                 <div className="border-t border-black/15">
                   {[
                     ['01', 'Add a product', 'Choose a garment family, enter your store SKU and upload a clear photo of the garment on its own.'],

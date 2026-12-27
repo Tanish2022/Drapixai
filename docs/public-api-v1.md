@@ -8,7 +8,9 @@ The public REST API and storefront SDK use the same Standard stock FASHN v1.5 tr
 
 ## Prepare products in your workspace
 
-Enter the product name and store ID or SKU, choose the garment and product types, then upload one photo. Keep the page open for up to a minute. When the photo is approved, Onboarding matches it to that SKU automatically. If it takes longer, refresh progress and check the match. After connecting Shopify, open Shopify setup. The first sync imports eligible tops. When preparation is available, the guide starts up to five queued tops if none are ready. Review the matches and add the theme button yourself.
+Enter the product name and store ID or SKU, choose the garment and product types, then upload one photo. Keep the page open for up to a minute. When the photo is approved, Onboarding matches it to that SKU automatically. If it takes longer, refresh progress and check the match.
+
+[Shopify setup](shopify-launch.md#from-shopify-to-storefront-try-on) imports eligible tops, bottoms and one-pieces. Shopify bottoms and one-pieces have `status: catalog_only` and no photo URL. Only eligible tops can enter preparation. The guide requests up to five queued tops when available and none are ready. Syncing and caching use no try-on credits. Check the product match and approve the preview before publishing.
 
 CSV uploads accept `upper`, `lower` and `one-piece` in `garmentType`. See [supported garments and exclusions](brand_launch_package.md#supported-garments). The public try-on endpoint still requires a ready photo, a confirmed product match and an approved preview category.
 

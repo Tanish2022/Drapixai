@@ -25,7 +25,7 @@ export const queueShopifyCatalogPreparation = async (tx: Prisma.TransactionClien
   const [lock] = await tx.$queryRaw<Array<{acquired: boolean}>>`SELECT pg_try_advisory_xact_lock(hashtext('drapixai-shopify-prep-admit'), ${userId}::integer) AS acquired`;
   if (!lock?.acquired) throw new DatabaseLockBusy();
   let count = await tx.catalogProduct.count({where: {userId, source: {startsWith: 'shopify:'}, preparationStatus: {in: pending}}});
-  const products = await tx.catalogProduct.findMany({where: {userId, productId: {in: productIds}, source: {startsWith: 'shopify:'}, isVariant: false, status: {not: 'archived'}}, orderBy: {id: 'asc'}});
+  const products = await tx.catalogProduct.findMany({where: {userId, productId: {in: productIds}, source: {startsWith: 'shopify:'}, isVariant: false, garmentType: 'upper', status: 'discovered'}, orderBy: {id: 'asc'}});
   let queued = 0, alreadyPrepared = 0, missingImage = 0, deferred = 0;
   const queuedIds: number[] = [], deferredIds: number[] = [];
   for (const product of products) {
@@ -58,7 +58,7 @@ export const retryShopifyPreparation = async (prisma: PrismaClient, userId: numb
   const installations = await tx.shopifyInstallation.findMany({where: {userId, status: 'active'}, orderBy: {shopDomain: 'asc'}});
   for (const installation of installations) await lockShopifyLifecycle(tx, installation.shopDomain);
   const products = await tx.catalogProduct.findMany({where: {userId, source: {in: installations.map(i => `shopify:${i.shopDomain}`)},
-    ...(productId ? {productId} : {}), preparationStatus: {in: onlyDeferred ? ['capacity_wait'] : ['failed', 'retry', 'capacity_wait']}, status: {not: 'archived'}, isVariant: false}, take: 1000, select: {productId: true}});
+    ...(productId ? {productId} : {}), preparationStatus: {in: onlyDeferred ? ['capacity_wait'] : ['failed', 'retry', 'capacity_wait']}, garmentType: 'upper', status: 'discovered', isVariant: false}, take: 1000, select: {productId: true}});
   return queueShopifyCatalogPreparation(tx, userId, products.map(p => p.productId), !onlyDeferred);
 });
 
@@ -72,7 +72,7 @@ const claimNext = async (prisma: PrismaClient, requestedUser?: number) => runDat
   const rows = await tx.$queryRaw<Array<{id: number; userId: number}>>`SELECT p."id", p."userId" FROM "CatalogProduct" p
     JOIN "ShopifyInstallation" s ON p."source" = 'shopify:' || s."shopDomain" AND p."userId" = s."userId" AND s."status" = 'active'
     LEFT JOIN "CatalogPreparationLease" l ON l."id" = 'shopify-preparation:user:' || p."userId"::text
-    WHERE p."isVariant" = false AND p."status" <> 'archived' AND p."preparationAttempts" < ${MAX_ATTEMPTS}
+    WHERE p."isVariant" = false AND p."status" = 'discovered' AND p."garmentType" = 'upper' AND p."preparationAttempts" < ${MAX_ATTEMPTS}
       AND (p."preparationStatus" = 'queued' OR (p."preparationStatus" = 'retry' AND p."preparationNextAttemptAt" <= CURRENT_TIMESTAMP))
       AND (l."id" IS NULL OR l."expiresAt" <= CURRENT_TIMESTAMP)
       AND NOT EXISTS (SELECT 1 FROM "ShopifyPreparationJob" j WHERE j."userId" = p."userId" AND j."status" IN ('cleanup_pending','ambiguous'))
@@ -105,7 +105,7 @@ const assertJob = async (tx: Prisma.TransactionClient, job: ShopifyPreparationJo
   const lease = await tx.catalogPreparationLease.findUnique({where: {id: tenantLeaseId(job.userId)}});
   const product = await tx.catalogProduct.findUnique({where: {id: job.catalogProductId}});
   if (!current || current.status !== 'processing' || current.expiresAt <= new Date() || lease?.ownerToken !== job.id || lease.expiresAt <= new Date()
-    || !product || product.userId !== job.userId || product.source !== `shopify:${shop}` || product.status === 'archived'
+    || !product || product.userId !== job.userId || product.source !== `shopify:${shop}` || product.status !== 'discovered' || product.garmentType !== 'upper'
     || product.isVariant || product.preparationStatus !== 'processing' || product.preparationStartedAt?.getTime() !== job.createdAt.getTime() || shopifyPreparationSourceHash(product) !== job.sourceHash) throw new Error('SHOPIFY_PREPARATION_STATE_CHANGED');
   return product;
 };

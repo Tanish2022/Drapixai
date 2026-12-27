@@ -1,4 +1,4 @@
-import { garmentSummary, garmentReview, singleSetup, shopifySetup } from '../lib/product-info';
+import { garmentSummary, garmentReview, singleSetup, shopifySetup, garmentCredits } from '../lib/product-info';
 import Link from 'next/link';
 import MarketingNav from '../components/MarketingNav';
 import MarketingFooter from '../components/MarketingFooter';
@@ -11,7 +11,7 @@ const questions = [
   { id: 'what-is-virtual-try-on', question: 'What is virtual try-on?', answer: 'A shopper selects a product and supplies a photo. AI generates a preview of the person wearing the item. Shoppers still need your size chart to choose a size.' },
   { id: 'supported-garments', question: 'Which garments can my store evaluate?', answer: garmentSummary + ' ' + garmentReview },
   { id: 'first-product', question: 'How do I add my first product?', answer: singleSetup },
-  { id: 'shopify', question: 'How will a Shopify store connect?', answer: 'Shopify is in private testing. ' + shopifySetup },
+  { id: 'shopify', question: 'How does Shopify sync my catalog?', answer: shopifySetup + ' ' + garmentCredits },
   { id: 'custom-store', question: 'Can a custom website integrate DrapixAI?', answer: 'Yes. Verify the domain and confirm each product photo. Your server keeps the API key and gives the web widget a short-lived token for the selected product.' },
   { id: 'garment-images', question: 'How should a brand prepare its garment images?', answer: 'Use a photo you have permission to publish. Show the entire garment on a plain background without a model or other items.' },
   { id: 'quality', question: 'Does a quality score guarantee an accurate result?', answer: 'No. A check can miss a changed print or a missing cuff. Compare the preview with both photos and check the wearer’s face, hands and pose.' },
@@ -53,6 +53,7 @@ export default function MerchantGuide() {
             <section id={id} key={id} className="border-b border-black/15 py-8">
               <h2 className="text-2xl font-semibold leading-snug">{question}</h2>
               <p className="mt-4 max-w-3xl leading-8 text-[#48594e]">{answer}</p>
+              {id === 'shopify' && <Link className="inline-flex min-h-11 items-center font-semibold underline" href="/docs#shopify-test">See Shopify setup and caching steps</Link>}
               {id === 'supported-garments' && <Link className="inline-flex min-h-11 items-center font-semibold underline" href="/docs#garment-guide">Check product types and CSV examples</Link>}
               {id === 'first-product' && <Link className="inline-flex min-h-11 items-center font-semibold underline" href="/onboarding">Open guided setup</Link>}
               {id === 'examples' && <Link className="inline-flex min-h-11 items-center font-semibold underline" href="/demo#examples">Compare saved examples</Link>}

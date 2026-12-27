@@ -1,6 +1,6 @@
 'use client';
 
-import { garmentSummary, singleSetup, shopifySetup, unsupportedGarmentNotice } from '../lib/product-info';
+import { garmentCredits, garmentSummary, singleSetup, shopifySetup, unsupportedGarmentNotice } from '../lib/product-info';
 import Link from 'next/link';
 import { useState } from 'react';
 import { ArrowRight, Mail, MessageSquare, Send, Sparkles } from 'lucide-react';
@@ -34,6 +34,16 @@ type ChatMessage =
 
 const supportTopics: SupportTopic[] = [
   {
+    id: 'shopify-setup',
+    title: 'Shopify sync and caching',
+    summary: shopifySetup + ' ' + garmentCredits,
+    keywords: ['shopify', 'auto sync', 'auto cache', 'caching', 'cache credits'],
+    links: [
+      { href: '/docs#shopify-test', label: 'See Shopify setup steps' },
+      { href: '/sdk-install', label: 'Open Shopify setup' },
+    ],
+  },
+  {
     id: 'garment-upload',
     title: 'Garment upload help',
     summary:
@@ -48,7 +58,7 @@ const supportTopics: SupportTopic[] = [
     id: 'catalog-discovery',
     title: 'Catalog discovery help',
     summary:
-      'For one item, start in Onboarding. For several, import your CSV in the dashboard. Check the product ID, name, category and garment type for each row.',
+      'For one item, start in Onboarding. For several, import your CSV in the dashboard. Check the product ID, name, category and garment type for each row. ' + garmentCredits,
     keywords: ['catalog', 'discovery', 'feed', 'products', 'import', 'csv', 'discover', 'sync'],
     links: [
       { href: '/dashboard#catalog-import', label: 'Import a catalog' },
@@ -92,7 +102,7 @@ const supportTopics: SupportTopic[] = [
     id: 'sdk-install',
     title: 'SDK installation help',
     summary:
-      shopifySetup + ' For a custom site, choose your platform in the installation guide.',
+      'For a custom site, choose your platform in the installation guide. Use the Shopify app block for an approved Shopify test store.',
     keywords: ['sdk', 'install', 'script', 'button', 'widget', 'auto attach', 'single product', 'storefront', 'docs'],
     links: [
       { href: '/sdk-install', label: 'Open the installation guide' },
@@ -115,7 +125,7 @@ const supportTopics: SupportTopic[] = [
     id: 'getting-started',
     title: 'Best first steps',
     summary:
-      'The easiest path is: upload garments, validate them, discover products, review suggested matches, confirm the right pairings, then run one believable preview before any live storefront setup.',
+      'Connect Shopify to sync your catalog, or add one product manually in Onboarding. Check the product and photo together and approve a private preview before publishing.',
     keywords: ['start', 'onboarding', 'begin', 'first', 'setup', 'how do i start', 'quick', 'easy'],
     links: [
       { href: '/dashboard', label: 'Open guided dashboard' },

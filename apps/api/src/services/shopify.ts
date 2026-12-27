@@ -317,7 +317,9 @@ export const syncShopifyCatalog = async (
     const source = `shopify:${installation.shopDomain}`;
     const result = await upsertCatalogProductsForUser(tx, userId, sourceItems, source, false);
     const discoveredIds = result.discovered.map((item) => item.productId);
-    const preparation = await queueShopifyCatalogPreparation(tx, userId, discoveredIds);
+    // Keep the full catalog for sync/archive, but never offer catalog-only IDs to preparation.
+    const topIds = result.discovered.filter(item => item.garmentType === 'upper').map(item => item.productId);
+    const preparation = await queueShopifyCatalogPreparation(tx, userId, topIds);
     await tx.catalogProduct.updateMany({
       where: {
         userId,
@@ -332,7 +334,7 @@ export const syncShopifyCatalog = async (
         data: {
           status: 'completed',
           productsSeen: sourceItems.length,
-          productsReady: result.discovered.length,
+          productsReady: topIds.length,
           productsSkipped: result.skipped.length,
           productsQueued: preparation.queued,
           productsPrepared: preparation.alreadyPrepared,

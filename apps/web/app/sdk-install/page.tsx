@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSetupPolling } from '@/app/lib/use-setup-polling';
-import { garmentSummary, unsupportedGarmentNotice, singleSetup, shopifySetup } from '../lib/product-info';
+import { garmentSummary, unsupportedGarmentNotice, singleSetup } from '../lib/product-info';
+import ShopifySetupSteps from '../components/ShopifySetupSteps';
 import { claimShopifyStep, shopifyStepRequested } from '@/app/lib/shopify-setup';
 import { readCatalogPages } from '@/app/lib/catalog-pages';
 import WorkspaceHeader from '@/app/components/WorkspaceHeader';
@@ -137,7 +138,7 @@ function ShopifyGuide() {
             notify('');
           } else if (typeof result.eligible === 'number' && typeof result.queued === 'number') {
             setPendingSync(null);
-            notify(`Catalog sync finished. ${result.eligible} eligible, ${result.queued} queued for preparation.`, 'success');
+            notify(`Catalog sync finished. ${result.eligible} imported, ${result.queued} queued for preparation.`, 'success');
           } else throw new Error('Invalid catalog sync response');
         } else {
           notify('Preparing product photos…');
@@ -218,7 +219,7 @@ function ShopifyGuide() {
     description = store.lastSyncStatus === 'FAILED' ? 'The last sync failed. Retry it to import eligible products.' : 'Your store is connected. We haven’t confirmed a completed catalog sync yet.';
     action = <button className={secondary} onClick={sync} disabled={locked}>Sync now</button>;
   } else {
-    title = 'Choose a shirt or top to import';
+    title = counts.catalog_only ? 'Your products are saved in the catalog' : 'Choose a shirt or top to import';
     description = 'No products are currently queued or ready. Check that your Shopify catalog has a supported top with a clear garment-only photo, then sync again.';
     action = <button className={secondary} onClick={sync} disabled={locked}>Sync now</button>;
   }
@@ -226,6 +227,7 @@ function ShopifyGuide() {
     <p className="mb-3 text-sm font-semibold text-[#245540]">{store.shopName || store.shopDomain} is connected</p>
     <h2 className="font-serif text-3xl">{title}</h2>
     <p className={body}>{description}</p>
+    {counts.catalog_only > 0 && <p className={body}>Catalog only · {counts.catalog_only} {counts.catalog_only === 1 ? 'product' : 'products'} saved without photo preparation. Try-on is unavailable for these items.</p>}
     <div className="mt-5 flex flex-wrap gap-3">
       {action}
       {expired && syncing && <button className={secondary} onClick={sync} disabled={locked}>Sync again</button>}
@@ -233,7 +235,6 @@ function ShopifyGuide() {
       <button className={secondary} onClick={refresh} disabled={locked}>Refresh product status</button>
     </div>
     <FeedbackMessage feedback={progress} />
-    {counts.ready > 0 && setup?.canInstall && <p className={body}>To place the block manually, open a theme in Shopify, select the product template, choose <strong>Add block → Apps → DrapixAI Try-On</strong>, and preview the product.</p>}
     <details className="mt-6 border-t border-black/10 pt-4"><summary className="cursor-pointer font-semibold">Catalog details</summary>
       <p className={body}>{store.lastSyncedAt ? `Last completed sync: ${new Date(store.lastSyncedAt).toLocaleString()}.` : 'Awaiting the first completed sync.'}</p>
       {Object.keys(counts).length > 0 && <p className={body}>Queued {counts.queued || 0} · In progress or waiting {waiting} · Awaiting review or confirmation {counts.review_required || 0} · Confirmed {counts.ready || 0} · Need help {problems}</p>}
@@ -308,13 +309,13 @@ export default function SdkInstallPage() {
         <summary className="cursor-pointer font-semibold">Which products can I add?</summary>
         <p className="mt-3">{garmentSummary}</p>
         <p className="mt-3">{unsupportedGarmentNotice}</p>
-        <p className="mt-3">{platform === 'Shopify' ? shopifySetup : singleSetup}</p>
+        {platform !== 'Shopify' && <p className="mt-3">{singleSetup}</p>}
         <Link href="/docs#garment-guide" className="inline-flex min-h-11 items-center font-semibold underline">Check product types</Link>
       </details>
       <fieldset className="my-6"><legend className="mb-2 text-sm font-semibold">Choose your store platform</legend>
         <div className="flex flex-wrap gap-2">{platforms.map(item => <button type="button" key={item} aria-pressed={item === platform} onClick={() => setPlatform(item)} className={item === platform ? primary : secondary}>{item}</button>)}</div>
       </fieldset>
-      {platform === 'Shopify' ? <ShopifyGuide /> : <CustomGuide platform={platform} />}
+      {platform === 'Shopify' ? <><ShopifyGuide /><ShopifySetupSteps page="setup" /></> : <CustomGuide platform={platform} />}
     </div>
   </main>;
 }

@@ -1,8 +1,9 @@
 'use client';
 
-import { catalogOnlyMessage, garmentFamilies, garmentSummary, uploadCategories, unsupportedGarmentNotice, readyTops, type GarmentFamily } from '../lib/product-info';
+import { canMatchProduct, catalogOnlyMessage, garmentFamilies, garmentSummary, uploadCategories, unsupportedGarmentNotice, readyTops, type GarmentFamily } from '../lib/product-info';
 import { getMerchantSetup } from '../lib/merchant-onboarding';
 import CatalogProductSelect from './CatalogProductSelect';
+import ShopifySetupSteps from '../components/ShopifySetupSteps';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -542,6 +543,7 @@ export default function Dashboard() {
   }
 
   const hasDomain = Boolean(usage.domain && usage.domain !== '*');
+  const matchableProducts = catalogProducts.filter(canMatchProduct);
   const hasVerifiedStore = Boolean(usage.storeVerified);
   const hasCatalogSynced = (usage.discoveredProductCount || 0) > 0;
   const familyOptions = Object.entries(garmentFamilies).map(([key, name]) => <option key={key} value={key}>{name}</option>);
@@ -1057,6 +1059,7 @@ export default function Dashboard() {
               </span>
             ) : null}
           </div>
+          <ShopifySetupSteps page="dashboard" />
           <p className={`mb-4 ${mutedTextClass}`}>
             {garmentSummary} For one SKU, <Link href="/onboarding" className="font-semibold underline">use guided setup</Link> to match the photo automatically after approval.
           </p>
@@ -1389,13 +1392,13 @@ export default function Dashboard() {
                     ) : null}
                     {g.matchReason ? <p className={`text-xs mt-2 ${mutedTextClass}`}>{g.matchReason}</p> : null}
                     <div className="mt-4 flex flex-col gap-3">
-                      <CatalogProductSelect products={catalogProducts.filter(p => (p.garmentType ?? 'upper') === (g.garmentType ?? 'upper'))} value={selectedProducts[g.garmentId] || ''}
+                      <CatalogProductSelect products={matchableProducts.filter(p => (p.garmentType ?? 'upper') === (g.garmentType ?? 'upper'))} value={selectedProducts[g.garmentId] || ''}
                         className={inputClass} onChange={productId =>
                           setSelectedProducts(current => ({ ...current, [g.garmentId]: productId }))} />
                       <div className="flex flex-wrap gap-3">
                         <button
                           onClick={() => handleConfirmMatch(g.garmentId)}
-                          disabled={g.status !== 'ready' || !g.cacheKey || !catalogProducts.some(p => (p.garmentType ?? 'upper') === (g.garmentType ?? 'upper') && p.productId === selectedProducts[g.garmentId]) || activeMatchGarmentId === g.garmentId}
+                          disabled={g.status !== 'ready' || !g.cacheKey || !matchableProducts.some(p => (p.garmentType ?? 'upper') === (g.garmentType ?? 'upper') && p.productId === selectedProducts[g.garmentId]) || activeMatchGarmentId === g.garmentId}
                           className={actionClass}
                         >
                           {activeMatchGarmentId === g.garmentId ? 'Saving...' : 'Confirm Mapping'}

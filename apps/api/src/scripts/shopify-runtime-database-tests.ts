@@ -73,7 +73,14 @@ async function main() {
       if(catalogMode==='failure')return new Response('{}',{status:503});
       if(catalogMode==='oversize')return new Response('{}',{headers:{'content-length':String(5*1024*1024)}});
       const nodes=catalogMode==='deleted'?[]:[product('101','Fixture Shirt'),product('201','Fixture Shirt - Blue')];
-      if(nodes.length){nodes[0].variants.nodes=[{legacyResourceId:'1001',title:'Blue',image:{url:'https://cdn.shopify.com/s/files/synthetic/blue.png'}}] as any;nodes.push(product('301','Fixture Jeans','Jeans'));}
+      if(nodes.length){
+        nodes[0].variants.nodes=[{legacyResourceId:'1001',title:'Blue',image:{url:'https://cdn.shopify.com/s/files/synthetic/blue.png'}}] as any;
+        if (catalogMode === 'reclassified') nodes[1] = product('201','Fixture Dress','Dress');
+        const jeans = product('301','Fixture Jeans','Jeans');
+        jeans.variants.nodes = [{legacyResourceId:'3001',title:'Black',image:null}] as any;
+        nodes.push(jeans,product('401','Fixture Dress','Dress'),
+          ...['Saree','Dupatta','Shawl','Multi-wrap'].map((name,i)=>product('blocked-'+i,name,'Shirt')));
+      }
       return new Response(JSON.stringify({data:{products:{nodes,pageInfo:{hasNextPage:catalogMode==='cursor-loop',endCursor:catalogMode==='cursor-loop'?'same-cursor':null}}}}));
     }) as typeof fetch;
     const remote=await import('../lib/remote-fetch');let feedMode='normal', proofMode='normal'; let proofOwner=b.id;
@@ -116,15 +123,37 @@ async function main() {
     const installation=await prisma.shopifyInstallation.findUniqueOrThrow({where:{id:installationId}});assert.notEqual(installation.encryptedAccessToken,'synthetic-offline-token');assert.equal(decryptShopifySecret(installation.encryptedAccessToken),'synthetic-offline-token');assert.equal(installation.status,'pending_link');
     pass('Actual OAuth routes bind cookie/state and signed shop, refuse wrong browser, exchange synthetic code and store only encrypted offline token');
     const connected=await request('/shopify/link',{installationId,token},auth(dashboardA));assert.equal(connected.status,200);
-    const catalog=await prisma.catalogProduct.findMany({where:{userId:a.id,source:'shopify:fixture-store.myshopify.com'}});assert.equal(catalog.length,3);assert.equal(catalog.filter(p=>p.isVariant).length,1);assert.equal(catalog.filter(p=>p.preparationStatus==='queued').length,2);assert.equal(catalog.some(p=>p.productId==='301'),false);
+    const shopCatalog = () => prisma.catalogProduct.findMany({where:{userId:a.id,source:'shopify:fixture-store.myshopify.com'},orderBy:{productId:'asc'}});
+    const catalog = await shopCatalog();
+    assert.equal(catalog.length,6);
+    assert.equal(catalog.filter(p=>p.isVariant).length,2);
+    assert.deepEqual(catalog.filter(p=>p.preparationStatus==='queued').map(p=>p.productId),['101','201']);
+    assert.equal(catalog.some(p=>p.productId.startsWith('blocked-')),false);
+    const listed = catalog.filter(p=>p.status==='catalog_only');
+    assert.deepEqual(listed.map(p=>[p.productId,p.garmentType]),[['3001','lower'],['301','lower'],['401','one-piece']]);
+    assert.ok(listed.every(p=>p.preparationStatus==='catalog_only' && !p.imageUrl && !p.preparedGarmentId));
+    const {confirmGarmentMatch}=await import('../lib/catalog-matching');
+    await assert.rejects(confirmGarmentMatch(prisma,a.id,'synthetic-garment','301'),/PRODUCT_CATALOG_ONLY/);
+    assert.equal(await prisma.garmentMatch.count({where:{userId:a.id}}),0);
+    pass('Shopify sync saves bottoms and one-pieces as catalog details only, skips draped products and queues only base tops');
+    catalogMode='reclassified';
+    await syncShopifyCatalog(prisma,installationId,'fixture-reclassified');
+    const changed=(await shopCatalog()).find(p=>p.productId==='201')!;
+    assert.equal(changed.status,'catalog_only');
+    assert.equal(changed.preparationStatus,'catalog_only');
+    assert.equal(changed.imageUrl,null);
+    catalogMode='normal';
+    await syncShopifyCatalog(prisma,installationId,'fixture-restored');
+    assert.deepEqual((await shopCatalog()).filter(p=>p.preparationStatus==='queued').map(p=>p.productId),['101','201']);
+    pass('A top reclassified as a dress leaves the queue and can re-enter only after becoming an eligible top again');
     assert.equal((await request('/shopify/link',{installationId,token},auth(dashboardB))).status,400);
     const foreignStatus=await request('/shopify/status',undefined,auth(dashboardB));assert.ok(!JSON.stringify(foreignStatus.body).includes('fixture-store.myshopify.com'));
     assert.equal((await request('/shopify/prepare',{},auth(dashboardA))).status,503);assert.equal(await prisma.garment.count(),0);
-    pass('Actual link/catalog routes isolate tenant data, sync product/variant without duplicate preparation, exclude lower-body and keep GPU intake disabled');
+    pass('Actual link/catalog routes isolate tenant data, sync variants without duplicate preparation, exclude lower-body preparation and keep GPU intake disabled');
     catalogMode='failure';await assert.rejects(syncShopifyCatalog(prisma,installationId,'fixture-failure'));assert.equal(await prisma.catalogProduct.count({where:{userId:a.id,status:'archived'}}),0);
     catalogMode='oversize';await assert.rejects(syncShopifyCatalog(prisma,installationId,'fixture-oversize'),/SHOPIFY_RESPONSE_TOO_LARGE/);
     catalogMode='cursor-loop';const before=productRequests;await assert.rejects(syncShopifyCatalog(prisma,installationId,'fixture-loop'),/SHOPIFY_.*PAGINATION/);assert.ok(productRequests-before<=3);
-    catalogMode='deleted';await syncShopifyCatalog(prisma,installationId,'fixture-deleted');assert.equal(await prisma.catalogProduct.count({where:{userId:a.id,source:'shopify:fixture-store.myshopify.com',status:'archived'}}),3);
+    catalogMode='deleted';await syncShopifyCatalog(prisma,installationId,'fixture-deleted');assert.equal(await prisma.catalogProduct.count({where:{userId:a.id,source:'shopify:fixture-store.myshopify.com',status:'archived'}}),6);
     pass('Failed or repeating-cursor sync preserves catalog; complete empty sync archives only the owning shop catalog');
     const webhook=(id:string,topic:string,shop='fixture-store.myshopify.com',valid=true)=>{
       const bytes=Buffer.from('{"id":123}');

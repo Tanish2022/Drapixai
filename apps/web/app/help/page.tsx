@@ -1,4 +1,4 @@
-import { catalog, garmentSummary, garmentReview, singleSetup, shopifySetup, monthlyNames, bottomsBeta } from '../lib/product-info';
+import { catalog, garmentSummary, garmentReview, singleSetup, shopifySetup, garmentCredits, monthlyNames, bottomsBeta } from '../lib/product-info';
 import type { Metadata } from 'next';
 import { DISCOVERY_PAGES } from '@/app/lib/discovery-pages';
 import Link from 'next/link';
@@ -79,11 +79,15 @@ const garmentHelp = [
   },
   {
     title: 'What does Catalog only mean?',
-    body: 'We saved this photo, but this garment is not available for preparation yet. Upload it again when preparation opens.',
+    body: 'The product is listed without a try-on preview. Shopify saves just the product details for these items. If you uploaded a photo manually, upload it again when preparation opens.',
   },
   {
     title: 'What happens when I connect Shopify?',
     body: shopifySetup,
+  },
+  {
+    title: 'Does syncing or caching cost credits?',
+    body: garmentCredits + ' Use Prepare next batch in Shopify setup when more tops are queued and preparation is available.',
   },
   {
     title: 'My thumbnail is missing',
@@ -259,7 +263,7 @@ export default function HelpPage() {
               <p className="mb-4 text-xs font-bold uppercase text-[#31725b]">Help Center</p>
               <h1 className="mb-5 max-w-4xl break-words font-serif text-4xl leading-[1.05] text-[#101712] sm:text-5xl md:text-6xl">Merchant help</h1>
               <p className="max-w-4xl text-lg leading-8 text-[#5d6961]">
-                For your first product, use <Link prefetch={false} href="/onboarding" className="font-semibold underline">guided setup</Link>. Check the <Link href="/docs#garment-guide" className="font-semibold underline">garment guide</Link> before uploading.
+                Start with the <Link href="/docs#shopify-test" className="font-semibold underline">Shopify setup guide</Link> or use <Link prefetch={false} href="/onboarding" className="font-semibold underline">guided setup</Link> to upload a product yourself. Check the <Link href="/docs#garment-guide" className="font-semibold underline">garment guide</Link> before uploading.
               </p>
 
               <div className="mt-10 grid grid-cols-1 border-y border-black/10 md:grid-cols-2 md:divide-x md:divide-black/10">
@@ -292,7 +296,8 @@ export default function HelpPage() {
               </div>
 
               <div className="space-y-4 text-[#5d6961]">
-                <p>Start with one product you have permission to use.</p>
+                <p>For Shopify, <Link prefetch={false} href="/sdk-install" className="font-semibold underline">open Shopify setup</Link> to sync products you have permission to use.</p>
+                <p className="font-semibold">Not on Shopify? Upload garments manually</p>
                 {[
                   'Create your workspace and save the store domain in Settings.',
                   'Add the product ID or import your catalog.',

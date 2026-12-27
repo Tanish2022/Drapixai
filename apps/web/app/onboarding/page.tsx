@@ -1,7 +1,8 @@
 'use client';
 
 import { isPublicPlan } from '../../../api/src/lib/product-catalog';
-import { catalog, shopifySetup, catalogOnlyMessage, garmentFamilies, garmentSummary, uploadCategories, unsupportedGarmentNotice, topInstructions, type GarmentFamily } from '../lib/product-info';
+import { catalog, canMatchProduct, catalogOnlyMessage, garmentFamilies, garmentSummary, uploadCategories, unsupportedGarmentNotice, topInstructions, type GarmentFamily } from '../lib/product-info';
+import ShopifySetupSteps from '../components/ShopifySetupSteps';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -14,7 +15,7 @@ import { getMerchantSetup, type SetupGarment, type SetupSummary } from '@/app/li
 import FeedbackMessage from '@/app/components/FeedbackMessage';
 import { requestJson, userError, WebsiteError, type FeedbackTone } from '@/app/lib/user-feedback';
 
-type Product = { productId: string; productName?: string | null; garmentType?: string | null };
+type Product = { productId: string; productName?: string | null; garmentType?: string | null; status?: string };
 type Pair = { garmentId: string; productId: string; family: GarmentFamily };
 const familyOf = (item: Product | SetupGarment) => item.garmentType ?? 'upper';
 const preparedPhoto = (item: SetupGarment) => Object.hasOwn(garmentFamilies, familyOf(item)) &&
@@ -203,7 +204,7 @@ export default function MerchantOnboarding() {
       : 'Photo saved. Waiting for approval. We’ll check every 3 seconds for up to a minute and match it to your SKU when ready.'
     : '';
   const selected = garments.find((item) => item.garmentId === selectedGarment);
-  const matchingProducts = products.filter(item => selected && familyOf(item) === familyOf(selected));
+  const matchingProducts = products.filter(item => selected && canMatchProduct(item) && familyOf(item) === familyOf(selected));
   const canConfirm = prepared.some((item) => item.garmentId === selectedGarment) && matchingProducts.some((item) => item.productId === selectedProduct);
 
   return (
@@ -248,13 +249,10 @@ export default function MerchantOnboarding() {
           )}
           {setup.stage === 0 ? <section className="border border-black/10 bg-white p-5 sm:p-8">
             <h2 className="font-serif text-3xl">Start with one product.</h2>
+            <ShopifySetupSteps page="onboarding" />
             <p className="mt-3 text-sm leading-6">{garmentSummary}</p>
             <p className="mt-3 border-l-4 border-amber-700 bg-amber-50 p-3 text-sm leading-6 text-amber-950">{unsupportedGarmentNotice}</p>
 
-            <details className="mt-3 text-sm leading-6">
-              <summary className="cursor-pointer font-semibold">Connecting a Shopify store?</summary>
-              <p className="mt-2">{shopifySetup}</p>
-            </details>
             {prepared.length > 0 ? <form onSubmit={confirm} className="mt-6 space-y-4 border border-[#9bb6a8] bg-[#f4f6f2] p-5">
               <h3 className="text-lg font-bold">Confirm the right product and photo</h3>
               <label className="block text-sm font-semibold">Prepared photo<select required value={selectedGarment} onChange={(event) => { setSelectedGarment(event.target.value); setSelectedProduct(''); }} className={field}><option value="">Choose a photo</option>{prepared.map((item) => <option key={item.garmentId} value={item.garmentId}>{item.productName || item.displayName || item.garmentId}</option>)}</select></label>

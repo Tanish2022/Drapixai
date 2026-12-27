@@ -1,6 +1,6 @@
 import { trialAvailability } from '@/app/lib/trial-offer';
 import { deliveryRule, developer, founders, pilot, pilotSummary, publicTrial, topUp } from '../lib/launch-info';
-import { catalog as planCatalog, monthlyPlans, monthlyNames, qualityName, pricePair, inr, garmentSummary, unsupportedGarmentNotice, singleSetup, shopifySetup } from '../lib/product-info';
+import { catalog as planCatalog, monthlyPlans, monthlyNames, qualityName, pricePair, inr, garmentSummary, unsupportedGarmentNotice, singleSetup, shopifySetup, garmentCredits } from '../lib/product-info';
 import Link from 'next/link';
 import { Check, Mail } from 'lucide-react';
 import MarketingFooter from '../components/MarketingFooter';
@@ -154,9 +154,12 @@ export default function PricingPage() {
               <h2 className="font-serif text-4xl font-normal">Which garments can I try?</h2>
               <p className="mt-5 max-w-xl text-lg leading-8 text-[#59645c]">{garmentSummary}</p>
               <p className="mt-4 max-w-xl text-sm leading-6">{unsupportedGarmentNotice}</p>
+              <p className="mt-4 max-w-xl text-sm font-semibold leading-6">{garmentCredits}</p>
               <details className="mt-5 max-w-xl text-sm leading-6">
                 <summary className="cursor-pointer font-semibold underline">How do I add my first product?</summary>
-                <p className="mt-3">{singleSetup}</p><p className="mt-3">{shopifySetup}</p>
+                <p className="mt-3">{shopifySetup}</p>
+                <Link className="inline-flex min-h-11 items-center font-semibold underline" href="/docs#shopify-test">See Shopify setup steps</Link>
+                <p className="mt-3">{singleSetup}</p>
                 <Link className="mt-2 inline-flex min-h-11 items-center font-semibold underline" href="/docs#garment-guide">See the garment guide</Link>
               </details>
             </div>

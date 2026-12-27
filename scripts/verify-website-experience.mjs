@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {setTimeout as delay} from 'node:timers/promises';
+import {checkMerchantGuideLinks,merchantGuides} from './lib/merchant-guide-links.mjs';
 const root=process.cwd(), web=path.join(root,'apps/web'), id=crypto.randomBytes(6).toString('hex');
 const out = process.env.DRAPIXAI_ISOLATED_WEB_TEST === '1'
   ? fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'drapixai-web-'))
@@ -337,6 +338,27 @@ const run = async () => {
     }
     throw error;
   } finally { await mobile.close(); }
+  const verifyShopifyCopy = async (route, steps) => {
+    const main = page.locator('main').first();
+    if (steps) {
+      const flow = main.getByRole('list',{name:'From Shopify to storefront try-on'});
+      await flow.waitFor();
+      assert.deepEqual(await flow.locator('li > strong').allTextContents(),
+        ['Connect Shopify','Auto-sync eligible garments','Auto-cache for try-on'],route);
+      const instructions = await flow.innerText();
+      for (const text of ['Add block → Apps → DrapixAI Try-On','up to five queued tops','encrypted garment cache','Prepare next batch']) {
+        assert.ok(instructions.includes(text), route + ' missing ' + text);
+      }
+      assert.equal(await main.getByRole('link',{name:'Import a CSV in the dashboard'}).getAttribute('href'),'/dashboard#catalog-import');
+      await main.getByText('Not on Shopify? Upload garments manually',{exact:true}).waitFor();
+    }
+    const copy = await main.innerText();
+    for (const text of ['automatically imports eligible Tops, Bottoms, Full Body / One-Pieces','sarees, dupattas, shawls',
+      'multi-wrap','catalog only','before publishing','Syncing and caching garments does not use try-on credits',
+      'A successful result counts once delivery is confirmed.']) {
+      assert.ok(copy.includes(text), route + ' missing ' + text);
+    }
+  };
   for(const route of publicRoutes){
     await go(route);
     if (route === '/auth/terms') {
@@ -348,6 +370,13 @@ const run = async () => {
       pass('Expired terms session offers immediate sign-in without an inactive checkbox');
     }
     await scan(route);
+    if (['/','/docs','/virtual-try-on','/help','/pricing'].includes(route)) {
+      if (route === '/pricing') {
+        await page.locator('summary').filter({hasText:'How do I add my first product?'}).click();
+        await scan('/pricing [product setup]');
+      }
+      await verifyShopifyCopy(route, route === '/docs');
+    }
     if (route === '/privacy' || route === '/contact') {
       const officer = page.locator('article p').filter({hasText:'Tanish Patel — Designated Partner & Grievance Officer'});
       assert.equal(await officer.count(), 1);
@@ -364,6 +393,7 @@ const run = async () => {
     }
   }
   pass('All public pages, archived/current terms, account forms and 404 states scanned');
+  pass('Public Shopify guidance distinguishes sync, catalog-only families, approval and credit use');
   await go('/changelog');
   assert.ok((await page.locator('main').innerText()).includes('Merchant preview and billing guide'));
   await go('/help');
@@ -685,9 +715,13 @@ const run = async () => {
   assert.deepEqual(matchCalls().slice(1).map(r=>r.path),['/sdk/matches/'+delayed.garmentId+'/confirm']);
   pass('Polling matches the approved upload to its exact SKU once and leaves the unrelated bulk photo alone');
 
+  overrides.set('GET /sdk/catalog',{body:{items:[firstProduct,
+    {...firstProduct,productId:'unavailable',status:'catalog_only'},
+    {...firstProduct,productId:'removed',status:'archived'}]}});
   overrides.set('GET /sdk/garments',{body:{items:[photo]}});
   await go('/onboarding');
   await page.getByLabel('Prepared photo').selectOption(photo.garmentId);
+  assert.deepEqual(await page.getByLabel('Store product').locator('option').evaluateAll(options=>options.map(o=>o.value)),['',firstProduct.productId]);
   await page.getByLabel('Store product').selectOption(firstProduct.productId);
   assert.ok(await confirmPhoto.isEnabled());
   assert.ok(await page.getByRole('button',{name:'Add product and check photo'}).isDisabled());
@@ -742,8 +776,30 @@ const run = async () => {
   assert.equal(await page.evaluate(async () => (await fetch('/api/dashboard/session', {method:'DELETE'})).status), 200);
   await go('/auth/login');await page.getByLabel('Email',{exact:true}).fill('merchant@fixture.invalid');await page.getByLabel('Password',{exact:true}).fill('synthetic-fixture-password');
   loginStatus=200;loginError='INVALID_CREDENTIALS';await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.waitForURL('**/onboarding');
-  for(const route of ['/onboarding','/dashboard','/settings','/subscription','/sdk-install','/shopify/connect']){await go(route);await page.locator('h1').first().waitFor();await scan(route);assert.ok(!page.url().includes('/auth/login'),'Valid session was redirected: '+route);}
+  for(const route of ['/onboarding','/dashboard','/settings','/subscription','/sdk-install','/shopify/connect']){
+    await go(route);
+    await page.locator('h1').first().waitFor();
+    if (['/onboarding','/dashboard','/sdk-install','/shopify/connect'].includes(route)) await verifyShopifyCopy(route,true);
+    await scan(route);
+    assert.equal(new URL(page.url()).pathname,route,'Unexpected merchant redirect');
+  }
   pass('Genuine encrypted BFF session opens every merchant page; SDK install does not require exposing its key');
+  const followSetupLink = async (name, path) => {
+    await page.getByRole('link',{name,exact:true}).click();
+    await page.waitForURL(origin+path);
+    if (path.includes('#')) await page.locator('#'+path.split('#')[1]).waitFor();
+  };
+  const linkAttempts = countCalls('POST','/shopify/link');
+  await followSetupLink('Open Shopify setup','/sdk-install');
+  await followSetupLink('Add one product','/onboarding');
+  await followSetupLink('Import a CSV in the dashboard','/dashboard#catalog-import');
+  await followSetupLink('Shopify connection guide','/shopify/connect');
+  await page.getByRole('heading',{name:'How to connect Shopify'}).waitFor();
+  await go('/shopify/connect?error=SHOPIFY_LINK_EXPIRED');
+  await page.getByText(/This secure connection link has expired/).waitFor();
+  await followSetupLink('Open Shopify setup','/sdk-install');
+  assert.equal(countCalls('POST','/shopify/link'),linkAttempts);
+  pass('Shopify guide, manual upload, CSV anchor and expired-link recovery navigate without linking a store');
   await go('/dashboard');
   await page.getByText('Do not upload these',{exact:true}).waitFor();
   assert.ok(await page.getByText(notice).count() >= 2);
@@ -815,6 +871,8 @@ const run = async () => {
   const beforeLink=countCalls('POST','/shopify/sync');
   overrides.set('/shopify/status',{body:{installation:{id:1,shopDomain:'fixture.myshopify.com',shopName:'Synthetic Store',status:'active',lastSyncedAt:null}}});
   await go('/shopify/connect?installation=1&token=synthetic-fixture');
+  await verifyShopifyCopy('/shopify/connect [confirm]',true);
+  await scan('/shopify/connect [confirm]');
   await page.getByRole('button',{name:'Connect this store to my workspace'}).click();
   await page.waitForURL(origin+'/sdk-install');
   await page.getByText('Synthetic Store is connected').waitFor();
@@ -849,6 +907,15 @@ const run = async () => {
   const prepareCalls=()=>countCalls('POST','/shopify/prepare');
   const refreshStore=page.getByRole('button',{name:'Refresh product status'});
   const syncBefore=syncCalls(),prepareBefore=prepareCalls();
+  overrides.set('/shopify/status',{body:{installation:{...synced,id:17}}});
+  overrides.set('/shopify/preparation',{body:{counts:{catalog_only:2},failures:[]}});
+  await go('/sdk-install');
+  await page.getByText(/2 products saved without photo preparation/).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Prepare next batch'}).count(),0);
+  await scan('/sdk-install [catalog only]');
+  assert.equal(prepareCalls(),prepareBefore);
+  overrides.delete('/shopify/preparation');
+  pass('Catalog-only Shopify products are listed without preparing or publishing them');
   overrides.set('/shopify/status',{body:{installation:connected}});
   await go('/sdk-install');
   await page.getByRole('status').filter({hasText:'sync request is pending'}).waitFor();
@@ -1006,6 +1073,13 @@ const run = async () => {
   for(const route of [...publicRoutes,'/onboarding','/dashboard','/settings','/subscription','/sdk-install','/shopify/connect','/admin']){await page.setViewportSize({width:320,height:800});await go(route);const width=await page.evaluate(()=>({viewport:innerWidth,document:document.documentElement.scrollWidth,overflow:[...document.querySelectorAll('body *')].filter(el=>el.getBoundingClientRect().right>innerWidth+1&&!el.closest('pre,nav')).slice(0,12).map(el=>({tag:el.tagName,class:el.className,text:el.textContent?.slice(0,80),right:el.getBoundingClientRect().right}))}));report.reflow.push({route,...width});}
   pass('All reviewed routes measured at 320px reflow');
   const broken = [];
+  const guides = checkMerchantGuideLinks(root);
+  for (const route of guides.routes) {
+    const { pathname: to, hash } = new URL(route,origin);
+    assert.ok(anchors.has(to) && (!hash || anchors.get(to).has(hash.slice(1))), 'Broken merchant guide route ' + route);
+  }
+  report.merchantGuides = guides;
+  pass(`Checked ${guides.checked} links including ${guides.anchors} anchors and ${guides.routes.length} website targets in ${guides.guides} Markdown guides`);
   for (const [label,{to,hash}] of internalLinks) {
     if (to.startsWith('/_next/static/media/') && !hash) {
       const asset = await context.request.get(origin+to,{maxRedirects:0});
@@ -1054,6 +1128,6 @@ finally{
   api.closeAllConnections();await new Promise(r=>api.close(r));
   for(const[name,bytes]of before){const file=path.join(web,name);if(generated&&fs.readFileSync(file).equals(generated.get(name)))fs.writeFileSync(file,bytes);}
   const websiteSources=[];const inventory=dir=>{for(const entry of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);if(entry.isDirectory())inventory(file);else if(/\.(tsx?|css)$/.test(file))websiteSources.push(path.relative(root,file).replaceAll('\\','/'));}};inventory(path.join(web,'app'));
-  for(const file of ['scripts/verify-website-experience.mjs','scripts/measure-website-speed.mjs',...websiteSources,'apps/api/src/lib/launch-offers.json','apps/api/src/lib/public-plan-catalog.json','apps/api/src/lib/product-catalog.ts','apps/web/proxy.ts','apps/web/next.config.js','apps/web/package.json','apps/web/package-lock.json','apps/api/src/legal/terms-metadata.json'])if(fs.existsSync(path.join(root,file)))report.sourceSha256[file]=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex');
+  for(const file of ['scripts/verify-website-experience.mjs','scripts/measure-website-speed.mjs','scripts/lib/merchant-guide-links.mjs',...merchantGuides,...websiteSources,'apps/api/src/lib/launch-offers.json','apps/api/src/lib/public-plan-catalog.json','apps/api/src/lib/product-catalog.ts','apps/web/proxy.ts','apps/web/next.config.js','apps/web/package.json','apps/web/package-lock.json','apps/api/src/legal/terms-metadata.json'])if(fs.existsSync(path.join(root,file)))report.sourceSha256[file]=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex');
   report.completedAt=new Date().toISOString();fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify({passed:report.passed,checks:report.checks.length,auditedStates:report.accessibility.length,violations:report.accessibility.flatMap(r=>r.violations).length,evidence:path.relative(root,path.join(out,'report.json')),failure:report.failure}));
 }

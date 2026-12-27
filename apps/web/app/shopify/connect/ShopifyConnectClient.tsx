@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { LoaderCircle, Store, TriangleAlert } from 'lucide-react';
 import BrandLogo from '@/app/components/BrandLogo';
+import ShopifySetupSteps from '@/app/components/ShopifySetupSteps';
 import { claimShopifyStep } from '@/app/lib/shopify-setup';
 
 type Props = { installation: string; token: string; error: string };
@@ -34,6 +35,7 @@ export default function ShopifyConnectClient({ installation, token, error }: Pro
   const router = useRouter();
   const requests = useRef<AbortController | null>(null);
   const initialError = error || (!installation || !token ? 'SHOPIFY_LINK_MISSING' : '');
+  const guide = !installation && !token && !error;
   const returnPath = `/shopify/connect?installation=${encodeURIComponent(installation)}&token=${encodeURIComponent(token)}`;
   const loginHref = `/auth/login?next=${encodeURIComponent(returnPath)}`;
   const [state, setState] = useState<ConnectState>(
@@ -114,18 +116,18 @@ export default function ShopifyConnectClient({ installation, token, error }: Pro
         </div>
       </header>
       <section className="mx-auto max-w-2xl px-5 py-14 sm:px-8 lg:py-20">
-        {state.step === 'error' ? <TriangleAlert aria-hidden="true" className="h-7 w-7 text-[#9a6a1d]" /> :
-          state.step === 'confirm' ? <Store aria-hidden="true" className="h-7 w-7 text-[#31725b]" /> :
+        {guide || state.step === 'confirm' ? <Store aria-hidden="true" className="h-7 w-7 text-[#31725b]" /> :
+          state.step === 'error' ? <TriangleAlert aria-hidden="true" className="h-7 w-7 text-[#9a6a1d]" /> :
           <LoaderCircle aria-hidden="true" className="h-7 w-7 animate-spin text-[#31725b]" />}
         <h1 className="mt-5 font-serif text-4xl leading-tight text-[#101712] sm:text-5xl">{{
           checking: 'Checking your Shopify store…',
           confirm: 'Connect your Shopify store',
           linking: 'Connecting your store…',
-          error: 'Check your Shopify connection',
+          error: guide ? 'How to connect Shopify' : 'Check your Shopify connection',
         }[state.step]}</h1>
         <div role="status" className="mt-5 leading-7 text-[#515e55]">
-          {state.step === 'error' && connectionMessageFor(state.code)}
-          {state.step === 'confirm' && <p>Connect <strong className="break-all text-[#172019]">{state.shopDomain}</strong> to your signed-in DrapixAI workspace? We’ll sync your catalog and prepare up to five eligible tops for review when available. You choose when to add the try-on button to your theme.</p>}
+          {state.step === 'error' && (guide ? 'Open Shopify setup to check access or install the app for private testing.' : connectionMessageFor(state.code))}
+          {state.step === 'confirm' && <p>Connect <strong className="break-all text-[#172019]">{state.shopDomain}</strong> to your signed-in DrapixAI workspace? This starts catalog sync. You decide when to publish.</p>}
           {state.step === 'linking' && 'Shopify setup will open when your store is connected.'}
         </div>
         {state.step === 'confirm' && <>
@@ -133,6 +135,7 @@ export default function ShopifyConnectClient({ installation, token, error }: Pro
           <p className="mt-4 text-sm">Wrong workspace? <Link prefetch={false} href="/dashboard" className="underline">Return to your dashboard</Link>.</p>
         </>}
         {state.step === 'error' && <Link prefetch={false} href="/sdk-install" className="mt-6 inline-flex min-h-12 items-center justify-center bg-[#183f32] px-5 text-sm font-bold text-white hover:bg-[#245a48]">Open Shopify setup</Link>}
+        {(state.step === 'error' || state.step === 'confirm') && <ShopifySetupSteps page="connect" />}
       </section>
     </main>
   );

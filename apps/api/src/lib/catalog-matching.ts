@@ -2,7 +2,7 @@ import { unsupportedGarmentNotice, type GarmentFamily } from './product-catalog'
 import { stockSkuApproved } from './stock-fashn-receipt';
 import { Prisma, PrismaClient } from '@prisma/client';
 import crypto from 'crypto';
-import { CatalogSyncInputItem, detectCatalogCategory, isSupportedUpperBodyItem, normalizeCatalogItem } from './catalog-feed';
+import { CatalogSyncInputItem, detectCatalogCategory, normalizeCatalogItem } from './catalog-feed';
 
 type MatchCandidate = {
   productId: string;
@@ -109,7 +109,7 @@ const scoreMatch = (
 export const recomputeGarmentMatchesForUser = async (prisma: Prisma.TransactionClient, userId: number) => {
   const [garments, products, existingMatches] = await Promise.all([
     listActualGarments(prisma, userId),
-    prisma.catalogProduct.findMany({ where: { userId, status: { not: 'archived' } }, orderBy: { updatedAt: 'desc' } }),
+    prisma.catalogProduct.findMany({ where: { userId, status: { notIn: ['archived', 'catalog_only'] } }, orderBy: { updatedAt: 'desc' } }),
     prisma.garmentMatch.findMany({ where: { userId } }),
   ]);
 
@@ -183,18 +183,20 @@ export const upsertCatalogProductsForUser = async (
   for (const item of uniqueItems) {
     const detectedCategory = detectCatalogCategory(item);
     const garmentType = detectedCategory?.family;
-    // Shopify's automatic preparation queue is still scoped to eligible tops.
-    if (!garmentType || (source.startsWith('shopify:') && !isSupportedUpperBodyItem(item))) {
+    if (!garmentType) {
       skipped.push({ productId: item.productId, reason: 'UNSUPPORTED_GARMENT_CATEGORY',
-        message: garmentType ? 'Shopify preparation currently accepts eligible tops only.' : unsupportedGarmentNotice });
+        message: unsupportedGarmentNotice });
       continue;
     }
 
     // Shopify commits a complete snapshot in one short transaction. Batch its
     // parameterized writes instead of one database round trip per catalog row.
-    if (!recompute) {
-      snapshotRows.push(Prisma.sql`(${userId}, ${item.productId}, ${item.parentProductId}, ${item.isVariant}, ${item.productName}, ${detectedCategory.label}, ${garmentType}, ${item.imageUrl}, ${source}, 'discovered', CURRENT_TIMESTAMP)`);
-      discovered.push({productId: item.productId, status: 'discovered', category: detectedCategory.label, garmentType});
+    if (!recompute || source.startsWith('shopify:')) {
+      // Keep gated Shopify families as metadata only, even for variants.
+      const catalogOnly = source.startsWith('shopify:') && garmentType !== 'upper';
+      const status = catalogOnly ? 'catalog_only' : 'discovered';
+      snapshotRows.push(Prisma.sql`(${userId}, ${item.productId}, ${item.parentProductId}, ${item.isVariant}, ${item.productName}, ${detectedCategory.label}, ${garmentType}, ${catalogOnly ? null : item.imageUrl}, ${source}, ${status}, ${catalogOnly ? 'catalog_only' : 'not_queued'}, CURRENT_TIMESTAMP)`);
+      discovered.push({productId: item.productId, status, category: detectedCategory.label, garmentType});
       continue;
     }
 
@@ -229,12 +231,16 @@ export const upsertCatalogProductsForUser = async (
 
   for (let start = 0; start < snapshotRows.length; start += 200) {
     await prisma.$executeRaw(Prisma.sql`INSERT INTO "CatalogProduct"
-      ("userId", "productId", "parentProductId", "isVariant", "productName", "category", "garmentType", "imageUrl", "source", "status", "updatedAt")
+      ("userId", "productId", "parentProductId", "isVariant", "productName", "category", "garmentType", "imageUrl", "source", "status", "preparationStatus", "updatedAt")
       VALUES ${Prisma.join(snapshotRows.slice(start, start + 200))}
       ON CONFLICT ("userId", "productId") DO UPDATE SET "parentProductId" = EXCLUDED."parentProductId",
         "isVariant" = EXCLUDED."isVariant", "productName" = EXCLUDED."productName", "category" = EXCLUDED."category",
         "garmentType" = EXCLUDED."garmentType", "imageUrl" = EXCLUDED."imageUrl", "source" = EXCLUDED."source",
-        "status" = EXCLUDED."status", "updatedAt" = EXCLUDED."updatedAt"`);
+        "status" = EXCLUDED."status", "updatedAt" = EXCLUDED."updatedAt",
+        "preparationStatus" = CASE
+          WHEN "CatalogProduct"."preparationStatus" IN ('processing', 'reconciliation_required') THEN "CatalogProduct"."preparationStatus"
+          WHEN EXCLUDED."status" = 'catalog_only' OR "CatalogProduct"."preparationStatus" = 'catalog_only' THEN EXCLUDED."preparationStatus"
+          ELSE "CatalogProduct"."preparationStatus" END`);
   }
   if (recompute) await recomputeGarmentMatchesForUser(prisma, userId);
   return { discovered, skipped };
@@ -246,25 +252,19 @@ export const confirmGarmentMatch = async (
   garmentId: string,
   productId: string
 ) => {
-  const [garment, product] = await Promise.all([
-    prisma.garment.findUnique({ where: { userId_garmentId: { userId, garmentId } } }),
-    prisma.catalogProduct.findUnique({ where: { userId_productId: { userId, productId } } }),
-  ]);
-
-  if (!garment) {
-    throw new Error('GARMENT_NOT_FOUND');
-  }
-  if (!product) {
-    throw new Error('PRODUCT_NOT_FOUND');
-  }
-  if ((garment.garmentType || 'upper') !== (product.garmentType || 'upper')) {
-    throw new Error('GARMENT_PRODUCT_TYPE_MISMATCH');
-  }
-  if (!stockSkuApproved(garment)) {
-    throw new Error('GARMENT_NOT_APPROVED');
-  }
-
   return prisma.$transaction(async (transaction) => {
+    // Serialize confirmation with a sync that can reclassify this SKU.
+    const [product] = await transaction.$queryRaw<Array<{garmentType: string | null; status: string}>>`
+      SELECT "garmentType", "status" FROM "CatalogProduct"
+      WHERE "userId" = ${userId} AND "productId" = ${productId} FOR UPDATE`;
+    if (!product || product.status === 'archived') throw new Error('PRODUCT_NOT_FOUND');
+    if (product.status === 'catalog_only') throw new Error('PRODUCT_CATALOG_ONLY');
+    const garment = await transaction.garment.findUnique({ where: { userId_garmentId: { userId, garmentId } } });
+    if (!garment) throw new Error('GARMENT_NOT_FOUND');
+    if ((garment.garmentType || 'upper') !== (product.garmentType || 'upper')) {
+      throw new Error('GARMENT_PRODUCT_TYPE_MISMATCH');
+    }
+    if (!stockSkuApproved(garment)) throw new Error('GARMENT_NOT_APPROVED');
     await transaction.garmentMatch.updateMany({
       where: { userId, confirmedProductId: productId, NOT: { garmentId } },
       data: { confirmedProductId: null, status: 'suggested' },

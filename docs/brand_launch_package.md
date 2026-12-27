@@ -15,9 +15,9 @@ This is the non-GPU launch pack for introducing DrapixAI try-on to fashion brand
 
 1. Brand account created and plan selected.
 2. Production domain saved and API key domain locked.
-3. Enter the product name and store ID or SKU, choose the garment and product types, then upload one photo. Keep the page open for up to a minute. When the photo is approved, Onboarding matches it to that SKU automatically. If it takes longer, refresh progress and check the match.
-4. After connecting Shopify, open Shopify setup. The first sync imports eligible tops. When preparation is available, the guide starts up to five queued tops if none are ready. Review the matches and add the theme button yourself.
-5. For several items, open the Dashboard, import a CSV and upload photos by garment type. Check and confirm each prepared photo against the right product.
+3. **Shopify** — [Install the app and confirm your store](shopify-launch.md#from-shopify-to-storefront-try-on). All three eligible families sync. Shopify bottoms and one-pieces are catalog only. When preparation is available and no tops are ready, setup checks and caches up to five queued tops. Check the match and approve a draft preview before publishing.
+4. **Not on Shopify? Upload garments manually** in Onboarding. Enter the name, store ID or SKU and product type. Upload one photo. Keep the page open for up to a minute for automatic matching after approval. For several items, import a CSV in the Dashboard and confirm the photos yourself.
+5. Syncing and caching use no try-on credits. A successful shopper try-on counts once delivery is confirmed.
 6. At least five internal try-ons reviewed in admin quality review.
 7. Average warm latency checked against the 10-12 second target.
 8. Any warnings reviewed before sending public traffic.
