@@ -2235,6 +2235,11 @@ try {
 }
 console.log('PASS catalog cursor boundaries and production public-file, environment and debug checks');
 
+// These browser fixtures run separately from the production web build.
+for (const journey of ['verify-website-experience.mjs', 'verify-browser-session-journey.cjs']) {
+  execFileSync(process.execPath, ['--check', path.join(repoRoot, 'scripts', journey)], { stdio: 'inherit' });
+}
+
 // Exercise the actual browser preference/tracking modules, including failure
 // cases; these controls must not rely only on source-string assertions.
 execFileSync(process.execPath, [path.join(repoRoot, 'scripts/test-website-privacy.cjs')], { stdio: 'inherit' });

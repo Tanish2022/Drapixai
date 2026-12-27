@@ -1008,8 +1008,8 @@ const run = async () => {
   overrides.set('/ready',{status:503,body:{status:'not_ready',checks:{database:false,redis:true,ai:false,inferenceEnabled:false}}});
   assert.equal(await page.evaluate(async()=>(await fetch('/api/ready')).status),503);
   const probeStart=requests.length;
-  const live=await page.evaluate(async()=>{const res=await fetch('/api/health');return {status:res.status,body:await res.json()};});
-  assert.deepEqual(live,{status:200,body:{status:'ok'}});
+  const liveProbe=await page.evaluate(async()=>{const res=await fetch('/api/health');return {status:res.status,body:await res.json()};});
+  assert.deepEqual(liveProbe,{status:200,body:{status:'ok'}});
   assert.deepEqual(requests.slice(probeStart).filter(r=>['/ready','/health'].includes(r.path)).map(r=>r.path),['/health']);
   overrides.delete('/ready');pass('Paused inference preserves healthy CPU readiness and still reports dependency failures');
   ready=false;await go('/demo');await page.getByRole('status').filter({hasText:'Generation is offline'}).waitFor();await page.locator('label:has-text("Person image") input[type="file"]:visible').setInputFiles({name:'synthetic.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic invalid image')});await page.locator('[role="alert"]:not(#__next-route-announcer__)').filter({hasText:'JPEG, PNG, or WebP'}).waitFor();await page.getByRole('checkbox').check();assert.equal(await page.getByRole('button',{name:'Try-on unavailable',exact:true}).isDisabled(),true);assert.equal(requests.filter(r=>r.path==='/demo/tryon').length,0);await scan('/demo [unavailable and invalid file]');ready=true;
