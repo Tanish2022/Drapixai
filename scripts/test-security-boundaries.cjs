@@ -694,7 +694,7 @@ for (const expired of [true, false]) test(`Dashboard preview ${expired ? 'cannot
   assert.equal(Boolean(result), !expired); assert.equal(f.key.lastUsedAt.getTime(), last);
 });
 
-function browserSessionFixture(purpose = 'admin', mode = 'production') {
+function browserSessionFixture(purpose = 'admin', mode = 'production', jwt) {
   const values = new Map(), writes = [], calls = [];
   const env = { NODE_ENV: mode, NEXT_PUBLIC_WEB_BASE_URL: 'https://app.example.test', ADMIN_SESSION_SECRET: 'synthetic-admin-browser-cookie-secret-32-plus', DASHBOARD_SESSION_SECRET: 'synthetic-dashboard-browser-cookie-secret-32-plus', DRAPIXAI_DASHBOARD_PROXY_TOKEN: 'synthetic-proxy-fixture' };
   const store = { has: (name) => values.has(name), get: (name) => values.has(name) ? { value: values.get(name) } : undefined,
@@ -703,10 +703,14 @@ function browserSessionFixture(purpose = 'admin', mode = 'production') {
   const load = loader({
     'next/headers': { cookies: async () => store },
     '@/app/lib/server-env': { SERVER_API_BASE_URL: 'https://internal-api.example.test' },
-    'next-auth/jwt': { getToken: async () => ({ apiKey: 'synthetic-browser-key' }) },
+    'next-auth/jwt': jwt || { getToken: async () => ({ apiKey: 'synthetic-browser-key' }) },
   }, { process: { env }, fetch: async (url, init = {}) => {
     calls.push({ url: String(url), init });
-    if (String(url).endsWith('/auth/terms')) return Response.json({ accepted: true, ...termsMetadata }, { status: fixture.status });
+    if (String(url).endsWith('/auth/terms')) {
+      const rejected = fixture.revoked && init.headers.get('Authorization') === 'Bearer ' + fixture.revoked;
+      if (rejected) return Response.json({ error: 'ACCOUNT_SESSION_REQUIRED' }, { status: 401 });
+      return Response.json({ accepted: fixture.accepted ?? true, ...termsMetadata }, { status: fixture.status });
+    }
     if (String(url).endsWith('/auth/login')) {
       const payload = JSON.parse(init.body);
       if (fixture.loginStatus !== 200) return Response.json({ error: 'AUTHENTICATION_BUSY' }, { status: fixture.loginStatus });
@@ -829,6 +833,120 @@ test('Google dashboard bridge uses the same protected cookie and legacy retireme
   assert.equal(result.status, 200);
   assert.ok(f.writes.some((cookie) => cookie.name === '__Host-drapixai_dashboard_session' && cookie.secure && cookie.httpOnly && cookie.path === '/' && cookie.maxAge > 0 && !cookie.domain));
   assert.ok(f.writes.some((cookie) => cookie.name === f.legacy && cookie.maxAge === 0));
+});
+
+async function termsFixture(key = 'fresh-merchant') {
+  const web = createRequire(path.join(root, 'apps/web/package.json'));
+  const { NextRequest } = web('next/server');
+  const jwt = web('next-auth/jwt');
+  const f = browserSessionFixture('dashboard', 'production', jwt);
+  f.env.NEXTAUTH_SECRET = require('node:crypto').randomBytes(32).toString('hex');
+  const token = key && await jwt.encode({ secret: f.env.NEXTAUTH_SECRET, token: { apiKey: key } });
+  f.config.revoked = 'previous-merchant';
+  f.values.set(f.name, await f.create(f.config.revoked));
+  const route = f.load('apps/web/app/api/dashboard/terms/route.ts');
+  const bridge = f.load('apps/web/app/api/dashboard/oauth-session/route.ts');
+  const body = JSON.stringify({ accepted: true, ...termsMetadata });
+  const request = (method, path = 'terms') => new NextRequest('https://app.example.test/api/dashboard/' + path, {
+    method, body: method === 'POST' ? body : undefined,
+    headers: { origin: 'https://app.example.test', 'content-type': 'application/json',
+      ...(token && { cookie: 'next-auth.session-token=' + token + '; __Secure-next-auth.session-token=' + token }) },
+  });
+  return { ...f, body, get: (path) => route.GET(request('GET', path)), post: () => route.POST(request('POST')),
+    sync: () => bridge.POST(request('POST', 'oauth-session')) };
+}
+
+test('Terms GET replaces a revoked dashboard cookie using the fresh NextAuth JWT before redirect', async () => {
+  const f = await termsFixture();
+  const res = await f.get();
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { accepted: true, ...termsMetadata });
+  assert.match(res.headers.get('cache-control'), /no-store/);
+  assert.equal(f.calls.length, 2);
+  const cookie = f.writes.find(c => c.name === f.name);
+  assert.ok(cookie.secure && cookie.httpOnly && cookie.sameSite === 'strict' && cookie.path === '/' && !cookie.domain);
+  assert.equal((await f.read(cookie.value)).apiKey, 'fresh-merchant');
+  assert.equal((await f.get()).status, 200);
+  assert.equal(f.calls.length, 3, 'refresh uses the repaired cookie on the first attempt');
+  assert.equal(f.writes.filter(c => c.name === f.name).length, 1);
+});
+
+test('Terms POST retries only a rejected key and reuses the exact bounded acceptance body', async () => {
+  const f = await termsFixture();
+  f.config.accepted = false;
+  assert.equal((await (await f.get()).json()).accepted, false);
+  assert.equal(f.writes.length, 0);
+  const res = await f.post();
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true });
+  assert.equal((await f.read(f.values.get(f.name))).apiKey, 'fresh-merchant');
+  assert.equal(f.calls.length, 4);
+  for (const { init } of f.calls.slice(2)) {
+    assert.equal(init.method, 'POST');
+    assert.equal(init.redirect, 'error');
+    assert.equal(new TextDecoder().decode(init.body), f.body);
+  }
+});
+
+test('Terms hard 401 retires both cookie names without replaying missing, identical or rejected credentials', async () => {
+  for (const key of ['', 'previous-merchant', 'also-revoked']) {
+    const f = await termsFixture(key);
+    f.config.status = 401;
+    assert.equal((await f.get()).status, 401);
+    assert.equal(f.calls.length, key === 'also-revoked' ? 2 : 1);
+    for (const name of [f.name, f.legacy]) assert.ok(f.writes.some(c => c.name === name && c.maxAge === 0));
+  }
+});
+
+test('Terms never switches credentials on outage, rate limit or validation error', async () => {
+  for (const status of [503, 429, 400]) {
+    const f = await termsFixture();
+    f.config.revoked = undefined;
+    f.config.status = status;
+    assert.equal((await f.post()).status, status);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.writes.length, 0);
+  }
+});
+
+test('Pending logout blocks terms until the OAuth bridge completes revocation and verifies the new session', async () => {
+  const f = await termsFixture();
+  const retry = f.session.dashboardRevocation;
+  f.values.set(retry.name, await retry.seal(f.config.revoked));
+  assert.equal((await f.get()).status, 401);
+  assert.equal((await f.post()).status, 401);
+  assert.equal(f.calls.length, 0);
+  f.config.status = 503;
+  assert.equal((await f.sync()).status, 503);
+  assert.ok(f.values.has(retry.name));
+  f.config.status = 200;
+  assert.equal((await f.sync()).status, 200);
+  assert.equal(f.values.has(retry.name), false);
+  assert.equal((await f.get()).status, 200);
+  assert.equal((await f.read(f.values.get(f.name))).apiKey, 'fresh-merchant');
+});
+
+test('OAuth bridge waits for acceptance and only removes a cookie whose own key failed verification', async () => {
+  const f = await termsFixture();
+  f.config.accepted = false;
+  assert.deepEqual(await (await f.sync()).json(), { ok: true, termsRequired: true });
+  assert.equal(f.writes.length, 0);
+  f.config.status = 401;
+  assert.equal((await f.sync()).status, 401);
+  assert.equal(f.writes.length, 0);
+  f.values.set(f.name, await f.create('fresh-merchant'));
+  assert.equal((await f.sync()).status, 401);
+  assert.equal(f.values.has(f.name), false);
+});
+
+test('Rejected admin terms cannot use the merchant JWT or clear its dashboard session', async () => {
+  const f = await termsFixture();
+  const admin = f.load('apps/web/app/lib/admin-session.ts');
+  f.values.set(admin.ADMIN_SESSION_COOKIE, await admin.createAdminSessionToken(f.config.revoked));
+  const response = await f.get('terms?scope=admin');
+  assert.equal(response.status, 401);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.writes.length, 0);
 });
 
 test('Terms browser endpoint rejects cross-origin and oversized acceptance before forwarding', async () => {

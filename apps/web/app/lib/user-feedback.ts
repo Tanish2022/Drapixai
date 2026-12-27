@@ -30,6 +30,7 @@ const messages: Record<string, string> = {
   INVALID_NEW_EMAIL_OTP: 'The code for your new email is invalid or expired. Use the latest code.',
   EMAIL_AND_BOTH_OTPS_REQUIRED: 'Enter the new email address and both verification codes.',
   TERMS_ACCEPTANCE_REQUIRED: 'Review and accept the current terms before continuing.',
+  DASHBOARD_REVOCATION_PENDING: 'Your previous sign-out is still being confirmed. Please try again.',
   TERMS_VERSION_CHANGED: 'The terms have changed. Reload this page before accepting.',
   TERMS_ACCEPTANCE_UNAVAILABLE: 'We could not confirm your acceptance. Choose Check again before retrying.',
   TRYON_INTAKE_PAUSED: 'Try-on and image preparation are temporarily paused. Please try again later.',

@@ -8,9 +8,10 @@ import {
   dashboardRevocation,
   LEGACY_DASHBOARD_SESSION_COOKIE,
   DASHBOARD_SESSION_MAX_AGE_SECONDS,
+  readDashboardSessionToken,
 } from '@/app/lib/dashboard-session';
 import { noStoreJson, rejectCrossOriginRequest } from '@/app/lib/request-guard';
-import { sessionCookie, retireLegacySessionCookie } from '@/app/lib/session-cookie';
+import { clearSessionCookies, sessionCookie, retireLegacySessionCookie } from '@/app/lib/session-cookie';
 import { readAccountTermsState } from '@/app/lib/account-terms-server';
 
 export async function POST(request: NextRequest) {
@@ -28,9 +29,19 @@ export async function POST(request: NextRequest) {
   }
 
   const terms = await readAccountTermsState(apiKey);
-  if (!terms.state) return noStoreJson({ error: 'OAUTH_DASHBOARD_SESSION_UNAVAILABLE' }, { status: terms.status });
+  if (!terms.state) {
+    if (terms.status === 401) {
+      // A rejected OAuth key does not invalidate a different password session.
+      const session = await readDashboardSessionToken(cookieStore.get(DASHBOARD_SESSION_COOKIE)?.value);
+      if (session?.apiKey === apiKey) {
+        clearSessionCookies(cookieStore, DASHBOARD_SESSION_COOKIE, LEGACY_DASHBOARD_SESSION_COOKIE);
+      }
+    }
+    return noStoreJson({ error: 'OAUTH_DASHBOARD_SESSION_UNAVAILABLE' }, { status: terms.status });
+  }
+  if (!terms.state.accepted) return noStoreJson({ ok: true, termsRequired: true });
   cookieStore.set(sessionCookie(DASHBOARD_SESSION_COOKIE, await createDashboardSessionToken(apiKey), DASHBOARD_SESSION_MAX_AGE_SECONDS));
   retireLegacySessionCookie(cookieStore, LEGACY_DASHBOARD_SESSION_COOKIE);
 
-  return noStoreJson({ ok: true, termsRequired: !terms.state.accepted });
+  return noStoreJson({ ok: true, termsRequired: false });
 }

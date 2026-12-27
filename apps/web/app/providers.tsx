@@ -25,7 +25,9 @@ function ThemeSync() {
 function SessionSync() {
   const { status } = useSession();
   useEffect(() => {
-    if (status === 'authenticated') {
+    // The terms page validates and binds the session itself. A parallel bridge
+    // response here can race its cookie update or retry a pending logout twice.
+    if (status === 'authenticated' && window.location.pathname !== '/auth/terms') {
       fetch('/api/dashboard/oauth-session', { method: 'POST' }).catch(() => undefined);
     }
   }, [status]);

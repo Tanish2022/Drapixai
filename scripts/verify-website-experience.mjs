@@ -46,6 +46,10 @@ const api=http.createServer(async(req,res)=>{
     overrides.set('GET /analytics/summary',{body:{...summary,selectedPlan,planType:'none',planName:'No plan',quota:0,quotaRemaining:0,planAccessActive:false,productPreparationEnabled:false}});
   }
   const custom=overrides.get(`${req.method} ${pathname}`)||overrides.get(pathname);
+  if (pathname === '/auth/terms' && req.headers.authorization === 'Bearer rotated-fixture-session') {
+    res.writeHead(401, {'Content-Type':'application/json'}).end(JSON.stringify({error:'ACCOUNT_SESSION_REQUIRED'}));
+    return;
+  }
   // Use the actual multipart ID and check the exact SKU at the synthetic API boundary.
   if (productRequest && custom?.upload) {
     const form=await new Response(Buffer.concat(registration),{headers:{'Content-Type':req.headers['content-type']}}).formData();
@@ -210,6 +214,38 @@ const run = async () => {
     assert.deepEqual(report.errors, []);
     return;
   }
+  // Exercise the real BFF, encrypted dashboard cookie and NextAuth JWT locally.
+  // The provider callback itself is outside this synthetic browser test.
+  const {encode} = createRequire(path.join(web,'package.json'))('next-auth/jwt');
+  overrides.set('POST /auth/login',{body:{apiKey:'rotated-fixture-session'}});
+  const login = await page.evaluate(async email => (await fetch('/api/dashboard/session', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({mode:'login',email,password:'synthetic-fixture-password'}),
+  })).status, summary.email);
+  overrides.delete('POST /auth/login');
+  assert.equal(login,200);
+  const dashboardCookie = async () => (await context.cookies()).find(c => c.name==='__Host-drapixai_dashboard_session');
+  const stale = await dashboardCookie();
+  assert.ok(stale?.httpOnly);
+  const jwtName = 'next-auth.session-token';
+  await context.addCookies([{name:jwtName,url:origin,httpOnly:true,sameSite:'Lax',
+    value:await encode({secret:env.NEXTAUTH_SECRET,token:{apiKey:'fresh-fixture-session',sub:'synthetic-merchant'}})}]);
+  const [termsRead] = await Promise.all([
+    page.waitForResponse(r=>r.url()===origin+'/api/dashboard/terms' && r.request().method()==='GET'),
+    go('/auth/terms?next=%2Fdashboard'),
+  ]);
+  assert.equal(termsRead.status(),200);
+  await page.waitForURL(origin+'/dashboard');
+  await page.getByText(summary.customerId,{exact:true}).waitFor();
+  const fresh = await dashboardCookie();
+  assert.ok(fresh?.httpOnly && fresh.secure && fresh.sameSite==='Strict' && fresh.value!==stale.value);
+  await context.clearCookies({name:jwtName});
+  await page.reload();
+  await page.getByText(summary.customerId,{exact:true}).waitFor();
+  assert.equal(new URL(page.url()).pathname,'/dashboard');
+  await context.clearCookies();
+  await go('/');
+  pass('Rotated dashboard cookie recovers from a fresh synthetic NextAuth JWT and survives refresh without it');
   const mobile = await browser.newContext({
     viewport:{width:390,height:844}, deviceScaleFactor:2, isMobile:true, hasTouch:true,
   });
@@ -303,6 +339,14 @@ const run = async () => {
   } finally { await mobile.close(); }
   for(const route of publicRoutes){
     await go(route);
+    if (route === '/auth/terms') {
+      await page.locator('#terms-feedback[role="alert"]').filter({hasText:'Your session has expired. Sign in again to continue.'}).waitFor();
+      const again = page.getByRole('link',{name:'Sign in again',exact:true});
+      assert.equal(await again.getAttribute('href'),'/auth/login?next=%2Fonboarding');
+      assert.equal(await page.locator('main input[type=checkbox]').count(),0);
+      assert.ok(await again.evaluate(link=>link.getBoundingClientRect().bottom<=innerHeight));
+      pass('Expired terms session offers immediate sign-in without an inactive checkbox');
+    }
     await scan(route);
     if (route === '/privacy' || route === '/contact') {
       const officer = page.locator('article p').filter({hasText:'Tanish Patel — Designated Partner & Grievance Officer'});
