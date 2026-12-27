@@ -26,7 +26,7 @@ export default function StatusClient() {
     setChecking(true);
     const next: Record<string, ServiceState> = { storefront: 'degraded', api: 'degraded', data: 'degraded', ai: 'degraded' };
     try {
-      const response = await fetch('/api/health', { cache: 'no-store' });
+      const response = await fetch('/api/ready', { cache: 'no-store' });
       const payload = (await response.json().catch(() => null)) as PublicReadiness | null;
       const reportedStatus = response.ok || response.status === 503;
       next.storefront = reportedStatus && payload?.services?.storefront === true ? 'operational' : 'degraded';

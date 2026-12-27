@@ -46,6 +46,78 @@ function loader(mocks = {}, globals = {}) {
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
 const response = () => ({ statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; }, setHeader() {} });
+
+test('Recurring web and API liveness probes make zero database or Redis calls, while readiness checks both', async () => {
+  // Run both real API handlers in isolation. No sockets, timers or credentials.
+  const source = fs.readFileSync(path.join(root, 'apps/api/src/server.ts'), 'utf8');
+  const handlers = new Map();
+  const routes = source.slice(source.indexOf("app.get('/health'"), source.indexOf("app.get('/internal/metrics'"));
+  const js = ts.transpileModule(routes, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  let queries = 0, pings = 0, dbUp = true, redisUp = true;
+  const query = async () => { queries++; if (!dbUp) throw Error('private database error'); };
+  vm.runInNewContext(js, {
+    app: { get: (route, handler) => handlers.set(route, handler) },
+    process: { env: { NODE_ENV: 'production', DRAPIXAI_TRYON_INTAKE_ENABLED: '0' } },
+    isTryOnIntakeEnabled: () => false, emailDeliveryEnabled: false,
+    withOperationTimeout: promise => promise,
+    prisma: { $queryRaw: query, apiKey: { findFirst: query }, verificationCode: { findFirst: query } },
+    redis: { run: fn => fn({ ping: async () => { pings++; return redisUp ? 'PONG' : 'unavailable'; } }) },
+  });
+  const requests = [];
+  async function upstream(url, options) {
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.redirect, 'error');
+    const route = new URL(url).pathname;
+    requests.push(route);
+    const res = response();
+    await handlers.get(route)({ headers: {} }, res);
+    return Response.json(res.body, { status: res.statusCode });
+  }
+  const load = loader({}, { fetch: upstream });
+  const live = load('apps/web/app/api/health/route.ts').GET;
+  const ready = load('apps/web/app/api/ready/route.ts').GET;
+  // Twelve 30-second probe cycles, accelerated. Both backend sets are polled.
+  for (let i = 0; i < 12; i++) {
+    const direct = response();
+    await handlers.get('/health')({}, direct);
+    assert.equal(direct.statusCode, 200);
+    assert.equal(direct.body.status, 'ok');
+    const web = await live();
+    assert.equal(web.status, 200);
+    assert.equal(web.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await web.json(), { status: 'ok' });
+  }
+  assert.deepEqual(requests, Array(12).fill('/health'));
+  assert.equal(queries, 0);
+  assert.equal(pings, 0);
+  const healthy = await ready();
+  assert.equal(healthy.status, 200);
+  assert.equal((await healthy.json()).inferenceDisabled, true);
+  assert.ok(queries > 0 && pings > 0);
+  dbUp = false;
+  const failed = await ready();
+  assert.equal(failed.status, 503);
+  assert.equal((await failed.json()).services.data, false);
+  dbUp = true;
+  redisUp = false;
+  assert.equal((await ready()).status, 503);
+  assert.deepEqual(requests.slice(12), ['/ready', '/ready', '/ready']);
+  assert.equal((await live()).status, 200);
+});
+
+test('Web liveness fails closed on a bad API response or transport failure', async () => {
+  for (const fetch of [
+    async () => Response.json({ status: 'ok' }, { status: 500 }),
+    async () => Response.json({ status: 'ready' }),
+    async () => new Response('<html>error</html>'),
+    async () => { throw Error('private transport error'); },
+  ]) {
+    const res = await loader({}, { fetch })('apps/web/app/api/health/route.ts').GET();
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { status: 'unavailable' });
+  }
+});
+
 // Small general Prisma adapter; real PostgreSQL concurrency is checked separately.
 const matchesWhere = (record, where) => Object.entries(where).every(([name, condition]) => {
   if (condition === undefined) return true;

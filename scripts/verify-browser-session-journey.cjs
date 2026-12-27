@@ -77,6 +77,7 @@ cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_ke
     api = http.createServer(async (req, res) => {
       const url = new URL(req.url, 'http://fixture.invalid');
       const json = (data, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+      if (url.pathname === '/health') return json({ status: 'ok' });
       if (url.pathname === '/ready') return json({ status: 'ready', checks: { database: true, redis: true, ai: false, inferenceEnabled: false } });
       if (url.pathname === '/auth/login') {
         let body = ''; for await (const chunk of req) body += chunk;

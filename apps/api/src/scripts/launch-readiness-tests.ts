@@ -1487,6 +1487,10 @@ assertIncludes(proveLiveShell, '"checks.ai.status" \'"ready"\'', 'Live proof she
 assertIncludes(proveLivePowerShell, 'Database ready through API', 'Live proof PowerShell must verify DB');
 assertIncludes(proveLivePowerShell, 'Redis ready through API', 'Live proof PowerShell must verify Redis');
 assertIncludes(proveLivePowerShell, 'AI ready through API', 'Live proof PowerShell must verify AI');
+for (const check of [proveLiveShell, proveLivePowerShell, localPreflight]) {
+  assertIncludes(check, '/api/health', 'Deployment checks must confirm web liveness');
+  assertIncludes(check, '/api/ready', 'Web liveness cannot substitute for dependency readiness');
+}
 assertIncludes(proveLiveShell, '"services.storefront" \'true\'', 'Live proof shell must verify the storefront through web health');
 assertIncludes(proveLiveShell, '"services.ai" \'true\'', 'Live proof shell must verify AI through web health');
 assertIncludes(proveLivePowerShell, '$webHealth.status -eq "operational"', 'Live proof PowerShell must match the web health contract');
@@ -1831,11 +1835,16 @@ assertIncludes(runpodSdkApiSetup, 'setup_22.x', 'RunPod API setup must install s
 assertIncludes(runpodSdkApiSetup, '[[ "$major" -ge 22 ]]', 'RunPod API setup must reject EOL Node runtimes');
 assertIncludes(apiDockerfile, 'npm ci --include=dev', 'API build stage must install compiler dependencies before pruning them');
 assertIncludes(webDockerfile, 'npm ci --include=dev', 'Web build stage must install compiler dependencies before pruning them');
+assertIncludes(webDockerfile, 'ARG NEXT_PUBLIC_SHOPIFY_APP_INSTALL_URL', 'The storefront install URL must be available at build time');
 assertIncludes(apiDockerfile, 'apt-get install -y --no-install-recommends openssl', 'API container must include the OpenSSL runtime required by Prisma');
 for (const dockerfile of [apiDockerfile, webDockerfile]) {
   assertIncludes(dockerfile, 'node:22-trixie-slim@sha256:', 'Native dependencies must build on the same Debian release as the runtime');
   assertIncludes(dockerfile, 'apt-get install -y --no-install-recommends libssl3t64', 'Edge runtimes must overlay the Debian 13 security-patched OpenSSL library');
   assertIncludes(dockerfile, "ge '3.5.7-1~deb13u3'", 'Edge builds must refuse OpenSSL versions before the CVE-2026-84782 Debian fix');
+  assertIncludes(dockerfile, 'dpkg --print-architecture', 'Select the target Debian architecture when building the OpenSSL layer');
+  assertIncludes(dockerfile, 'amd64) triplet=x86_64-linux-gnu ;; arm64) triplet=aarch64-linux-gnu ;; *) exit 1', 'Use the matching library directory and reject unsupported architectures');
+  assertIncludes(dockerfile, 'libssl3t64:$arch.md5sums', 'Ship package checksums for the selected architecture');
+  assertIncludes(dockerfile, 'COPY --from=patched-openssl /opt/patch/usr/lib/ /usr/lib/', 'Copy the architecture-specific OpenSSL overlay');
   assertNotIncludes(dockerfile, 'debian12', 'Edge runtimes must not retain the vulnerable Debian 12 OpenSSL ABI layer');
 }
 assertIncludes(launchWorkflow, 'node scripts/verify-edge-container-runtime.mjs', 'CI must exercise native dependencies and authenticated page protection inside the built edge containers');

@@ -188,6 +188,13 @@ function compose() {
             defaults[k] === env[k]), 'idle cron and Shopify opt-ins must be independent of other backend settings');
       }
       console.log('PASS Oracle idle crons unset/0/1 with private registration and independent Shopify opt-in');
+    } else {
+      const arm = { ...inputs, DRAPIXAI_ORACLE_WEB_PLATFORM: 'linux/arm64' };
+      run('docker', [...layers, '--quiet'], arm);
+      const { web } = JSON.parse(run('docker', [...layers, '--format', 'json'], arm)).services;
+      check(web.platform === 'linux/arm64' && profile.web.platform === 'linux/amd64' &&
+        JSON.stringify({ ...web, platform: profile.web.platform }) === JSON.stringify(profile.web),
+        'ARM64 frontend override must change only the platform');
     }
     check(Object.keys(profile).sort().join(',') === (host === 'backend' ? 'api,redis' : 'web'), 'unexpected services');
     const app = profile.api || profile.web;
@@ -233,7 +240,7 @@ function compose() {
     web.volumes.some(m => m.read_only && m.target === w.NODE_EXTRA_CA_CERTS && m.bind.create_host_path !== true) &&
     web.volumes.some(m => m.read_only && w.NODE_OPTIONS === '--require=' + m.target) &&
     web.volumes.length === 2, 'split frontend settings');
-  console.log('PASS frontend config --quiet, AMD64, private HTTPS, read-only trust mount and missing Google client denial');
+  console.log('PASS frontend config --quiet, AMD64 and ARM64, private HTTPS, read-only trust mount and missing Google client denial');
 }
 
 async function rehearse() {

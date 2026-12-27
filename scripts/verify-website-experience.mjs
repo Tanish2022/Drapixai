@@ -93,6 +93,7 @@ const api=http.createServer(async(req,res)=>{
   else if(pathname==='/shopify/preparation')data={counts:{},failures:[]};
   else if(pathname==='/shopify/sync'){status=202;data={ok:true,status:'pending'};}
   else if(pathname==='/shopify/prepare')data={busy:false,paused:true,items:[]};
+  else if(pathname==='/health')data={status:'ok'};
   else if(pathname==='/ready'){status=ready?200:503;data={status:ready?'ready':'not_ready',checks:{database:true,redis:true,ai:{status:ready?'ready':'not_ready'}}};}
   else if(pathname==='/admin/overview')data={totals:{users:0,activeApiKeys:0,rendersThisMonth:0,pendingGarments:0,emailsSent:0,emailsFailed:0},plans:[],recentUsers:[],dailyUsage:[],signups:[]};
   else if(pathname==='/admin/website')data={pageViewsLast30Days:0,demoStartsLast30Days:0,demoSuccessLast30Days:0,ctaClicksLast30Days:0,topPages:[],eventsByDay:[]};
@@ -996,16 +997,20 @@ const run = async () => {
   pass('Failed sign-out is reported and does not silently send the merchant to the homepage');
   overrides.set('/analytics/summary',{raw:'<html>SYNTHETIC_PRIVATE_DETAILS</html>'});await go('/dashboard');await page.locator('[role="alert"]:not(#__next-route-announcer__)').filter({hasText:'unexpected response'}).waitFor();assert.ok(!await page.locator('body').innerText().then(s=>s.includes('SYNTHETIC_PRIVATE')));overrides.delete('/analytics/summary');
   pass('Malformed successful HTTP data becomes a safe recovery screen rather than a false dashboard');
-  overrides.set('/ready',{status:500,body:{status:'ready',checks:{database:true,redis:true,ai:{status:'ready'}}}});await go('/status');await page.getByRole('heading',{name:'One or more services need attention',exact:true}).waitFor();const health=await page.evaluate(async()=>await(await fetch('/api/health')).json());assert.equal(health.services.api,false);assert.equal(health.services.ai,false);overrides.delete('/ready');
+  overrides.set('/ready',{status:500,body:{status:'ready',checks:{database:true,redis:true,ai:{status:'ready'}}}});await go('/status');await page.getByRole('heading',{name:'One or more services need attention',exact:true}).waitFor();const health=await page.evaluate(async()=>await(await fetch('/api/ready')).json());assert.equal(health.services.api,false);assert.equal(health.services.ai,false);overrides.delete('/ready');
   overrides.set('/ready',{status:200,body:{status:'ready',checks:{database:true,redis:true,ai:false,inferenceEnabled:false}}});
   await scan('/status [degraded]');
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
   await page.getByRole('heading', { name: 'All checked services operational', exact: true }).waitFor();
   await scan('/status [operational]');
-  const paused=await page.evaluate(async()=>{const res=await fetch('/api/health');return {status:res.status,body:await res.json()};});
+  const paused=await page.evaluate(async()=>{const res=await fetch('/api/ready');return {status:res.status,body:await res.json()};});
   assert.equal(paused.status,200);assert.equal(paused.body.inferenceDisabled,true);assert.equal(paused.body.services.ai,false);
   overrides.set('/ready',{status:503,body:{status:'not_ready',checks:{database:false,redis:true,ai:false,inferenceEnabled:false}}});
-  assert.equal(await page.evaluate(async()=>(await fetch('/api/health')).status),503);
+  assert.equal(await page.evaluate(async()=>(await fetch('/api/ready')).status),503);
+  const probeStart=requests.length;
+  const live=await page.evaluate(async()=>{const res=await fetch('/api/health');return {status:res.status,body:await res.json()};});
+  assert.deepEqual(live,{status:200,body:{status:'ok'}});
+  assert.deepEqual(requests.slice(probeStart).filter(r=>['/ready','/health'].includes(r.path)).map(r=>r.path),['/health']);
   overrides.delete('/ready');pass('Paused inference preserves healthy CPU readiness and still reports dependency failures');
   ready=false;await go('/demo');await page.getByRole('status').filter({hasText:'Generation is offline'}).waitFor();await page.locator('label:has-text("Person image") input[type="file"]:visible').setInputFiles({name:'synthetic.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic invalid image')});await page.locator('[role="alert"]:not(#__next-route-announcer__)').filter({hasText:'JPEG, PNG, or WebP'}).waitFor();await page.getByRole('checkbox').check();assert.equal(await page.getByRole('button',{name:'Try-on unavailable',exact:true}).isDisabled(),true);assert.equal(requests.filter(r=>r.path==='/demo/tryon').length,0);await scan('/demo [unavailable and invalid file]');ready=true;
   pass('An HTTP 500 readiness body cannot claim healthy service; unavailable demo and invalid files send no generation request');

@@ -81,9 +81,11 @@ if [[ -n "${AI_URL:-}" ]]; then
 fi
 
 if [[ -n "${WEB_URL:-}" ]]; then
-  echo "==> Web health"
-  web_health="$(fetch_json "${WEB_URL%/}/api/health")"
-  printf '%s' "$web_health" | json_assert "web /api/health status" "status" '"operational"'
+  echo "==> Web liveness and readiness"
+  web_live="$(fetch_json "${WEB_URL%/}/api/health")"
+  printf '%s' "$web_live" | json_assert "web /api/health status" "status" '"ok"'
+  web_health="$(fetch_json "${WEB_URL%/}/api/ready")"
+  printf '%s' "$web_health" | json_assert "web /api/ready status" "status" '"operational"'
   printf '%s' "$web_health" | json_assert "web storefront ready" "services.storefront" 'true'
   printf '%s' "$web_health" | json_assert "web api ready" "services.api" 'true'
   printf '%s' "$web_health" | json_assert "web data ready" "services.data" 'true'

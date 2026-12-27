@@ -247,7 +247,9 @@ try {
   )
   Add-Check "AI model and worker ready" $aiWorkerReady "http://127.0.0.1:$aiApiPort/ready"
 
-  $webHealth = Get-JsonEndpoint "http://127.0.0.1:$webPort/api/health"
+  $webLive = Get-JsonEndpoint "http://127.0.0.1:$webPort/api/health"
+  Add-Check "Web live" ($null -ne $webLive -and $webLive.status -eq "ok") "http://127.0.0.1:$webPort/api/health"
+  $webHealth = Get-JsonEndpoint "http://127.0.0.1:$webPort/api/ready"
   $webOperational = (
     $null -ne $webHealth -and
     $webHealth.status -eq "operational" -and
@@ -256,7 +258,7 @@ try {
     $webHealth.services.data -eq $true -and
     $webHealth.services.ai -eq $true
   )
-  Add-Check "Web operational" $webOperational "http://127.0.0.1:$webPort/api/health"
+  Add-Check "Web operational" $webOperational "http://127.0.0.1:$webPort/api/ready"
 
   Write-Host "DrapixAI local preflight"
   Write-Host "======================="

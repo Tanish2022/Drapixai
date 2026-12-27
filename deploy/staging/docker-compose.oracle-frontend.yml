@@ -5,7 +5,7 @@ services:
   api: !reset null
   redis: !reset null
   web:
-    platform: linux/amd64
+    platform: ${DRAPIXAI_ORACLE_WEB_PLATFORM:-linux/amd64}
     depends_on: !reset {}
     ports: !override
       - "127.0.0.1:13000:3000"

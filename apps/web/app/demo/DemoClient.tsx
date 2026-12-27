@@ -84,7 +84,7 @@ export default function DemoClient() {
   const demoVideoKind = getDemoVideoKind(DEMO_VIDEO_URL);
   useEffect(() => {
     let active = true;
-    fetch('/api/health', { cache: 'no-store' }).then(async response => {
+    fetch('/api/ready', { cache: 'no-store' }).then(async response => {
       const data = await response.json().catch(() => null);
       if (active) setAvailable(response.ok && data?.services?.api === true && data?.services?.data === true && data?.services?.ai === true);
     }).catch(() => { if (active) setAvailable(false); });
