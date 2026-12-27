@@ -352,16 +352,9 @@ app.use((req, res, next) => {
 app.use(helmet());
 // Keep signed bytes outside the general JSON parser and browser CORS path.
 mountEmailWebhook(app, prisma);
-if (emailDeliveryEnabled) {
-  cron.schedule('*/15 * * * *', withMaintenanceLease('email-event-retention', () => purgeExpiredEmailEvents(prisma)));
-}
 app.use('/billing/webhooks/stripe', express.raw({ type: 'application/json', limit: '1mb' }), stripeWebhookRouter);
 app.use('/billing/webhooks/razorpay', express.raw({ type: 'application/json', limit: '128kb', inflate: false }), razorpayWebhookRouter);
 if (shopifyEnabled) {
-  // Cleanup/recovery must continue with intake paused or auto-preparation off.
-  cron.schedule('* * * * *', async () => {
-    await recoverShopifyPreparationJobs(prisma).catch(error => console.error('Shopify preparation recovery failed:', formatLogError(error)));
-  });
   app.use('/shopify', shopifyEmbeddedRoutes);
   app.use('/shopify', shopifyStorefrontRoutes);
   app.use('/shopify/webhooks', express.raw({ type: 'application/json', limit: '2mb' }), shopifyWebhookRoutes);
@@ -543,32 +536,76 @@ app.use((error: Error & { status?: number; statusCode?: number; type?: string },
   res.status(status).json({ error: code });
 });
 
-// Catch up after downtime. Each nonempty India calendar month is issued once.
-cron.schedule('* * * * *', withMaintenanceLease('monthly-api-bills', () => issueMonthlyApiBills(prisma)));
-cron.schedule('* * * * *', withMaintenanceLease('unconfirmed-deliveries', () => releaseMissedDeliveries(prisma)));
-cron.schedule('* * * * *', withMaintenanceLease('tryon-reconciliation', () => reconcileTryOns(prisma)));
-
-cron.schedule('* * * * *', withMaintenanceLease('catalog-feed-imports', () => processFeedImports(prisma)));
-
-cron.schedule('0 0 * * *', withMaintenanceLease('trial-expiry', () => prisma.$executeRaw`
-  UPDATE "User" SET "planType" = 'expired',
-    "subscriptionStatus" = CASE WHEN "subscriptionStatus" = 'trialing' THEN 'trial_expired' ELSE "subscriptionStatus" END
-  WHERE "planType" IN ('trial', 'trial_public_v1') AND "trialExpiresAt" < ${new Date()}
-`));
-
-cron.schedule('*/15 * * * *', withMaintenanceLease('tryon-retention', async () => {
-  const summary = await runTryOnReviewRetention(prisma, {
-    retentionDays: reviewRetentionDays,
-    batchSize: reviewRetentionBatchSize,
-  }).catch((error) => {
-    console.error('Scheduled try-on review retention failed:', formatLogError(error));
-    return null;
-  });
-  if (summary?.failures.length) {
-    console.error('Scheduled try-on review retention completed with failures:', summary.failures.length);
+// Only private sandbox APIs may pause database maintenance. Live APIs keep
+// their schedules even if registration is temporarily closed.
+const idleCronsDisabled = process.env.DRAPIXAI_DISABLE_IDLE_CRONS === '1' && process.env.DRAPIXAI_PUBLIC_REGISTRATION_ENABLED !== '1';
+if (idleCronsDisabled && process.env.DRAPIXAI_API_ENVIRONMENT === 'sandbox') {
+  console.log('Idle database crons disabled for private staging scale-to-zero.');
+} else {
+  if (emailDeliveryEnabled) {
+    cron.schedule('*/15 * * * *', withMaintenanceLease('email-event-retention', () => purgeExpiredEmailEvents(prisma)));
   }
-}));
 
+  // Catch up after downtime. Each nonempty India calendar month is issued once.
+  cron.schedule('* * * * *', withMaintenanceLease('monthly-api-bills', () => issueMonthlyApiBills(prisma)));
+  cron.schedule('* * * * *', withMaintenanceLease('unconfirmed-deliveries', () => releaseMissedDeliveries(prisma)));
+  cron.schedule('* * * * *', withMaintenanceLease('tryon-reconciliation', () => reconcileTryOns(prisma)));
+
+  cron.schedule('* * * * *', withMaintenanceLease('catalog-feed-imports', () => processFeedImports(prisma)));
+
+  cron.schedule('0 0 * * *', withMaintenanceLease('trial-expiry', () => prisma.$executeRaw`
+    UPDATE "User" SET "planType" = 'expired',
+      "subscriptionStatus" = CASE WHEN "subscriptionStatus" = 'trialing' THEN 'trial_expired' ELSE "subscriptionStatus" END
+    WHERE "planType" IN ('trial', 'trial_public_v1') AND "trialExpiresAt" < ${new Date()}
+  `));
+
+  cron.schedule('*/15 * * * *', withMaintenanceLease('tryon-retention', async () => {
+    const summary = await runTryOnReviewRetention(prisma, {
+      retentionDays: reviewRetentionDays,
+      batchSize: reviewRetentionBatchSize,
+    }).catch((error) => {
+      console.error('Scheduled try-on review retention failed:', formatLogError(error));
+      return null;
+    });
+    if (summary?.failures.length) {
+      console.error('Scheduled try-on review retention completed with failures:', summary.failures.length);
+    }
+  }));
+
+  cron.schedule('* * * * *', async () => {
+    await processPendingWebhookDeliveries(prisma).catch((error) => {
+      console.error('Scheduled webhook delivery failed:', formatLogError(error));
+    });
+  });
+
+  cron.schedule('35 2 * * *', withMaintenanceLease('idempotency-retention', () =>
+    prisma.apiIdempotencyRecord.deleteMany({ where: { expiresAt: { lt: new Date() } } })));
+
+  if (deliveryRetention.emailDays || deliveryRetention.webhookDays) {
+    cron.schedule('*/15 * * * *', withMaintenanceLease('delivery-retention', () => purgeDeliveryMetadata(prisma, deliveryRetention)));
+  }
+
+  if (shopifyEnabled) {
+    // Cleanup/recovery must continue with intake paused or auto-preparation off.
+    cron.schedule('* * * * *', async () => {
+      await recoverShopifyPreparationJobs(prisma).catch(error => console.error('Shopify preparation recovery failed:', formatLogError(error)));
+    });
+    cron.schedule('*/15 * * * *', async () => {
+      await processPendingShopifySyncs(prisma).catch(error => console.error('Scheduled Shopify sync failed:', formatLogError(error)));
+    });
+    if (shopifyAutoPrepare) {
+      cron.schedule('* * * * *', async () => {
+        await processShopifyCatalogPreparationBatch(prisma, shopifyPreparationBatchSize).catch((error) => {
+          console.error('Scheduled Shopify preparation failed:', formatLogError(error));
+        });
+      });
+    }
+  }
+
+  if (!stagingMailDisabled()) startTrialNotifications();
+}
+
+// Local upload cleanup and one-time bootstrap must also run on idle staging.
 cron.schedule('*/5 * * * *', () => {
   try {
     cleanupExpiredUploadFiles();
@@ -577,33 +614,6 @@ cron.schedule('*/5 * * * *', () => {
   }
 });
 
-cron.schedule('* * * * *', async () => {
-  await processPendingWebhookDeliveries(prisma).catch((error) => {
-    console.error('Scheduled webhook delivery failed:', formatLogError(error));
-  });
-});
-
-cron.schedule('35 2 * * *', withMaintenanceLease('idempotency-retention', () =>
-  prisma.apiIdempotencyRecord.deleteMany({ where: { expiresAt: { lt: new Date() } } })));
-
-if (deliveryRetention.emailDays || deliveryRetention.webhookDays) {
-  cron.schedule('*/15 * * * *', withMaintenanceLease('delivery-retention', () => purgeDeliveryMetadata(prisma, deliveryRetention)));
-}
-
-if (shopifyEnabled) {
-  cron.schedule('*/15 * * * *', async () => {
-    await processPendingShopifySyncs(prisma).catch(error => console.error('Scheduled Shopify sync failed:', formatLogError(error)));
-  });
-  if (shopifyAutoPrepare) {
-    cron.schedule('* * * * *', async () => {
-      await processShopifyCatalogPreparationBatch(prisma, shopifyPreparationBatchSize).catch((error) => {
-        console.error('Scheduled Shopify preparation failed:', formatLogError(error));
-      });
-    });
-  }
-}
-
-if (!stagingMailDisabled()) startTrialNotifications();
 ensureAdminUser().catch((error) => {
   console.error('Admin bootstrap failed:', formatLogError(error));
 });

@@ -18,6 +18,7 @@ services:
       # The loopback host proxy replaces the entire forwarded client chain.
       DRAPIXAI_TRUST_PROXY: "1"
       DRAPIXAI_API_ENVIRONMENT: sandbox
+      DRAPIXAI_DISABLE_IDLE_CRONS: ${DRAPIXAI_DISABLE_IDLE_CRONS:-0}
       DRAPIXAI_NEON_INTEGRATION: "1"
       DRAPIXAI_REQUIRE_NEON_STAGING: "0"
       DRAPIXAI_PRIVATE_AUTH_CLIENTS: "1"

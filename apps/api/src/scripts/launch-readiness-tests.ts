@@ -1,4 +1,5 @@
 import { tmpdir } from 'node:os';
+import { runInNewContext } from 'node:vm';
 import { productionBillingErrors } from '../lib/billing-enrollment';
 import { readCatalogCursor, catalogPage } from '../lib/catalog-page';
 import assert from 'assert';
@@ -1340,6 +1341,47 @@ assertIncludes(reviewRetentionService, "action: 'retention.tryon_review.complete
 assertIncludes(securityHelpers, 'removeLocalStoredFile', 'Security helper must support guarded local retention deletion');
 assertIncludes(securityHelpers, 'cleanupExpiredUploadFiles', 'Interrupted Multer uploads must have a bounded failsafe cleanup');
 assertIncludes(apiServer, "cron.schedule('*/5 * * * *'", 'Transient upload cleanup must run every five minutes');
+// Exercise the real registration block without starting a listener, timer or database client.
+{
+  const start = apiServer.indexOf('const idleCronsDisabled =');
+  const end = apiServer.indexOf('const PORT =', start);
+  assert.ok(start >= 0 && end > start);
+  const startup = apiServer.slice(start, end);
+  assert.ok(!apiServer.replace(startup, '').includes('cron.schedule('), 'Keep timers in the tested startup block');
+  function checkCrons(flag: string | undefined, registration: string, environment: string, paused: boolean) {
+    const env = {
+      DRAPIXAI_API_ENVIRONMENT: environment,
+      DRAPIXAI_PUBLIC_REGISTRATION_ENABLED: registration,
+      ...(flag === undefined ? {} : { DRAPIXAI_DISABLE_IDLE_CRONS: flag }),
+    };
+    const timers: { pattern: string, tick: () => void }[] = [];
+    const logs: string[] = [];
+    let reminders = 0, cleanups = 0, bootstraps = 0;
+    runInNewContext(startup, {
+      process: { env }, console: { log: (line: string) => logs.push(line) },
+      cron: { schedule: (pattern: string, tick: () => void) => timers.push({ pattern, tick }) },
+      withMaintenanceLease: (_name: string, tick: () => void) => tick,
+      emailDeliveryEnabled: true, deliveryRetention: { emailDays: 1 }, stagingMailDisabled: () => false,
+      shopifyEnabled: true, shopifyAutoPrepare: true,
+      startTrialNotifications: () => reminders++,
+      cleanupExpiredUploadFiles: () => cleanups++,
+      ensureAdminUser: async () => { bootstraps++; },
+    }, { timeout: 1000 });
+    assert.equal(bootstraps, 1);
+    assert.equal(reminders, paused ? 0 : 1);
+    assert.deepEqual(logs, paused ? ['Idle database crons disabled for private staging scale-to-zero.'] : []);
+    const disk = timers.filter(t => t.pattern === '*/5 * * * *');
+    assert.equal(disk.length, 1);
+    disk[0].tick();
+    assert.equal(cleanups, 1);
+    assert.equal(timers.length, paused ? 1 : 14, 'Only local cleanup may run during the sandbox pause');
+  }
+  checkCrons(undefined, '0', 'sandbox', false);
+  checkCrons('0', '0', 'sandbox', false);
+  checkCrons('1', '0', 'sandbox', true);
+  checkCrons('1', '1', 'sandbox', false);
+  checkCrons('1', '0', 'live', false);
+}
 assertIncludes(privacyPage, 'instead of a persistent shopper-image library', 'Privacy page must explain transient shopper photo/result processing');
 assertIncludes(privacyPage, '15-minute file-age threshold', 'Privacy page must explain the interrupted-job cleanup age threshold');
 assertIncludes(privacyPage, 'not a guaranteed deletion deadline', 'Privacy page must not turn a scheduler threshold into an unsupported deadline');

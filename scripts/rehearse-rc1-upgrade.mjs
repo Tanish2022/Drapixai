@@ -162,7 +162,7 @@ function compose() {
 
   const inputs = { ...vars, DRAPIXAI_S3_KMS_KEY_ID: key,
     DRAPIXAI_STAGING_GOOGLE_CLIENT_ID: '000000000000-local.apps.googleusercontent.com',
-    INTEGRATION_STRIPE: '1', INTEGRATION_RAZORPAY: '1', INTEGRATION_SHOPIFY: '1' };
+    INTEGRATION_STRIPE: '1', INTEGRATION_RAZORPAY: '1' };
   function render(host) {
     const file = 'docker-compose.oracle-' + host + '.yml';
     fs.writeFileSync(path.join(dir,file), read(file));
@@ -176,6 +176,19 @@ function compose() {
     run('docker', [...layers,'--quiet'], missing, undefined,
       host === 'backend' ? 'set the approved staging KMS key ARN' : 'set the drapixai-staging Google web client ID');
     const profile = JSON.parse(run('docker', [...layers,'--format','json'], inputs)).services;
+    if (host === 'backend') {
+      const defaults = profile.api.environment;
+      check(defaults.DRAPIXAI_DISABLE_IDLE_CRONS === '0' && defaults.DRAPIXAI_SHOPIFY_AUTO_PREPARE === '0',
+        'backend must run maintenance by default and keep auto-preparation closed');
+      for (const [idle, shopify] of [['0', '1'], ['1', '0'], ['1', '1']]) {
+        const options = { ...inputs, INTEGRATION_SHOPIFY: shopify, DRAPIXAI_DISABLE_IDLE_CRONS: idle };
+        const env = JSON.parse(run('docker', [...layers,'--format','json'], options)).services.api.environment;
+        check(env.DRAPIXAI_DISABLE_IDLE_CRONS === idle && env.DRAPIXAI_SHOPIFY_ENABLED === shopify &&
+          Object.keys(defaults).every(k => ['DRAPIXAI_DISABLE_IDLE_CRONS', 'DRAPIXAI_SHOPIFY_ENABLED'].includes(k) ||
+            defaults[k] === env[k]), 'idle cron and Shopify opt-ins must be independent of other backend settings');
+      }
+      console.log('PASS Oracle idle crons unset/0/1 with private registration and independent Shopify opt-in');
+    }
     check(Object.keys(profile).sort().join(',') === (host === 'backend' ? 'api,redis' : 'web'), 'unexpected services');
     const app = profile.api || profile.web;
     const health = app.healthcheck?.test;

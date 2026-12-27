@@ -41,6 +41,14 @@ Keep the original provisioning scripts and the original role verifier away from 
 - The frontend maps `staging-api.drapixai.com` to `10.83.0.4` inside its container. Supply one current public issuer certificate in `private/oracle-backend-ca.pem`. Keep its private key off this VM. Node checks the DNS name and trust chain. The read-only preload fails on invalid CA data or incomplete login configuration. No public DNS change is needed for this internal hop.
 - The frontend also maps the private alias `drapixai-api.staging.internal` to the same address. Keep the API and OAuth origins above unchanged.
 
+#### Pausing scheduled queries between private tests
+
+The Oracle backend runs all configured jobs by default. For an idle sandbox with registration closed, set `DRAPIXAI_DISABLE_IDLE_CRONS=1` in the backend Compose inputs and recreate the API during an approved change. Look for `Idle database crons disabled for private staging scale-to-zero.` at startup. Live APIs and APIs open for registration ignore the opt-out.
+
+Drain pending work first. This pauses scheduled retention, reconciliation, billing, trial reminders, webhook retries and catalog processing, including Shopify recovery. Manual routes, startup admin setup and five-minute local upload cleanup stay active. Restore `0` and recreate the API before tests that depend on background work. Check for overdue jobs and retention work.
+
+The flag alone cannot guarantee Neon suspension. API `/health` is database-free, but the frontend and load balancer probe `/api/health` every 30 seconds. That calls API `/ready`, which queries PostgreSQL. Account for those probes and any other clients when checking for idle time.
+
 #### Private HTTPS behind drapixai-staging-edge
 
 Host Nginx owns private port 443 on each VM. Compose keeps the application ports on loopback and checks the same health paths internally. Require the HTTP realip and geo modules. After separate deployment approval, use the matching include in the host's HTTP context in place of the old listener. Never add a competing default listener.
