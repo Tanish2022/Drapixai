@@ -98,9 +98,14 @@ async function main() {
       return {response:{ok:true,headers:new Headers({'content-type': proofMode==='json'?'application/json':'text/html; charset=UTF-8'})},
         text:html[proofMode] || `<html><head>${tag}</head></html>`};
     }) as any;
-    const {default:shopify}=await import('../routes/shopify');const {default:webhooks}=await import('../routes/shopify-webhooks');const {default:account}=await import('../routes/account');const {default:storefront}=await import('../routes/shopify-storefront');
+    const {default:shopify,disabledShopifyStatus}=await import('../routes/shopify');const {default:webhooks}=await import('../routes/shopify-webhooks');const {default:account}=await import('../routes/account');const {default:storefront}=await import('../routes/shopify-storefront');
     const {default:embedded}=await import('../routes/shopify-embedded');
-    const app=express();app.use(helmet());app.use('/shopify',embedded);app.use('/shopify/webhooks',express.raw({type:'application/json',limit:'64kb'}),webhooks);app.use(express.json({limit:'16kb'}));app.use('/shopify',shopify);app.use('/shopify',storefront);app.use('/account',account);
+    const app=express();
+    // Exercise both production status handlers without changing the process environment.
+    let shopifyEnabled=true;
+    app.use(helmet());
+    app.get('/shopify/status',(_req,_res,next)=>shopifyEnabled ? next('route') : next(),...disabledShopifyStatus);
+    app.use('/shopify',embedded);app.use('/shopify/webhooks',express.raw({type:'application/json',limit:'64kb'}),webhooks);app.use(express.json({limit:'16kb'}));app.use('/shopify',shopify);app.use('/shopify',storefront);app.use('/account',account);
     app.use((_e:unknown,_q:express.Request,res:express.Response,_n:express.NextFunction)=>res.status(500).json({error:'FIXTURE_ROUTE_ERROR'}));
     server=await new Promise<http.Server>((resolve,reject)=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));s.once('error',reject);});const address=server.address();assert.ok(address&&typeof address!=='string');const port=address.port;
     async function request(route:string,body?:unknown,headers:Record<string,string>={},method=body===undefined?'GET':'POST') {
@@ -123,6 +128,23 @@ async function main() {
     const installation=await prisma.shopifyInstallation.findUniqueOrThrow({where:{id:installationId}});assert.notEqual(installation.encryptedAccessToken,'synthetic-offline-token');assert.equal(decryptShopifySecret(installation.encryptedAccessToken),'synthetic-offline-token');assert.equal(installation.status,'pending_link');
     pass('Actual OAuth routes bind cookie/state and signed shop, refuse wrong browser, exchange synthetic code and store only encrypted offline token');
     const connected=await request('/shopify/link',{installationId,token},auth(dashboardA));assert.equal(connected.status,200);
+    const linkedStatus=await request('/shopify/status',undefined,auth(dashboardA));
+    assert.equal(linkedStatus.status,200);
+    assert.equal(linkedStatus.headers['cache-control'],'no-store');
+    assert.equal(linkedStatus.body.enabled,true);
+    assert.equal(linkedStatus.body.installation.id,installationId);
+    assert.equal(linkedStatus.body.installation.shopDomain,'fixture-store.myshopify.com');
+    assert.equal(linkedStatus.body.installation.status,'active');
+    assert.ok(!('encryptedAccessToken' in linkedStatus.body.installation));
+    pass('Enabled status identifies the linked store without caching or disclosing its access token');
+    shopifyEnabled=false;
+    const disabledStatus=await request('/shopify/status',undefined,auth(dashboardA));
+    assert.equal(disabledStatus.status,200);
+    assert.equal(disabledStatus.headers['cache-control'],'no-store');
+    assert.deepEqual(disabledStatus.body,{enabled:false,installation:null});
+    assert.equal((await request('/shopify/status',undefined,auth(manual))).status,403);
+    shopifyEnabled=true;
+    pass('Disabled status hides an existing installation and still requires a dashboard key');
     const shopCatalog = () => prisma.catalogProduct.findMany({where:{userId:a.id,source:'shopify:fixture-store.myshopify.com'},orderBy:{productId:'asc'}});
     const catalog = await shopCatalog();
     assert.equal(catalog.length,6);
@@ -147,7 +169,10 @@ async function main() {
     assert.deepEqual((await shopCatalog()).filter(p=>p.preparationStatus==='queued').map(p=>p.productId),['101','201']);
     pass('A top reclassified as a dress leaves the queue and can re-enter only after becoming an eligible top again');
     assert.equal((await request('/shopify/link',{installationId,token},auth(dashboardB))).status,400);
-    const foreignStatus=await request('/shopify/status',undefined,auth(dashboardB));assert.ok(!JSON.stringify(foreignStatus.body).includes('fixture-store.myshopify.com'));
+    const foreignStatus=await request('/shopify/status',undefined,auth(dashboardB));
+    assert.equal(foreignStatus.status,200);
+    assert.deepEqual(foreignStatus.body,{enabled:true,installation:null});
+    pass('An unlinked merchant sees Shopify enabled with no other tenant’s installation');
     assert.equal((await request('/shopify/prepare',{},auth(dashboardA))).status,503);assert.equal(await prisma.garment.count(),0);
     pass('Actual link/catalog routes isolate tenant data, sync variants without duplicate preparation, exclude lower-body preparation and keep GPU intake disabled');
     catalogMode='failure';await assert.rejects(syncShopifyCatalog(prisma,installationId,'fixture-failure'));assert.equal(await prisma.catalogProduct.count({where:{userId:a.id,status:'archived'}}),0);

@@ -207,7 +207,8 @@ router.get('/status', authMiddleware, requireDashboardProxy, async (req: any, re
       installedAt: true, linkedAt: true, lastSyncedAt: true, lastSyncStatus: true,
     },
   });
-  return res.json({
+  return res.set('Cache-Control', 'no-store').json({
+    enabled: true,
     installation: installation
       ? { ...installation, themeEditorUrl: buildShopifyThemeEditorUrl(installation.shopDomain) }
       : null,
