@@ -151,6 +151,7 @@ def run_group(pipe, engine, tasks, condition, index, send):
                    caseHash=item["caseHash"], photoType=item["photoType"], croppedCorrectly=True,
                    candidates=1, score=score.score, warnings=score.warnings, completed=passed,
                    shown=False, status="rendered" if passed else "withheld",
+                   billable=receipt["billable"], rgbSha256=receipt["rgb_sha256"],
                    outputSha256=receipt["output_sha256"]), png if passed else None))
 
     original = pipe.stages
@@ -261,6 +262,8 @@ def serve(config, emit):
 
 def process_round(jobs, pipes, index, vault, watch, emit, task):
     require(len(jobs) in (1, 4))
+    if task == "parity":
+        require(len(jobs) == 1 and os.environ.get("DRAPIXAI_PRIVATE_QUALIFICATION_ENABLED") == "1")
     pending = {}
     index.value = 0
     watch.sample(begin=True)
@@ -285,7 +288,7 @@ def process_round(jobs, pipes, index, vault, watch, emit, task):
             require(receipt["store"] == job["store"] and receipt["id"] == job["id"])
             receipt.update(peak=watch.high(), transientOnly=True)
             if png is not None:
-                if task == "matrix":
+                if task in ("matrix", "parity"):
                     receipt["png"] = base64.b64encode(png).decode()
                 elif len(jobs) > 1:
                     receipt["resultId"] = vault.put(receipt, png)
@@ -314,7 +317,9 @@ def main():
             require(result["identity_sha256"] == config["packages"][mode] and result["public_ready"] is False)
         emit({"verified": True})
     else:
-        require(config["op"] == "execute" and config["task"] in ("matrix", "burst", "soak")
+        if config["task"] == "parity":
+            require(os.environ.get("DRAPIXAI_PRIVATE_QUALIFICATION_ENABLED") == "1")
+        require(config["op"] == "execute" and config["task"] in ("matrix", "burst", "soak", "parity")
                 and os.environ.get("DRAPIXAI_STEP3_EXECUTE") == config["task"]+"@"+config["releaseCommit"])
         serve(config, emit)
 

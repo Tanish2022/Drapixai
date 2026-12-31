@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createClient } from 'redis';
-import { DeletionAlerts } from '../lib/deletion-alerts';
+import { alertDeliveryAdapters, DeletionAlerts } from '../lib/deletion-alerts';
 import * as admission from '../lib/tryon-concurrency';
 const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 
@@ -23,6 +23,55 @@ async function main() {
     await assert.rejects(admission.acknowledgeTryOnWorkersIdle(control,'0'.repeat(40),'owned-fixture-idle'));
     await admission.acknowledgeTryOnWorkersIdle(control,runId,'owned-fixture-idle');
     pass('Missing or wrong restart identity fails closed until an explicit idle-worker acknowledgement');
+    for (const failed of ['email','whatsapp','dashboard'] as const) {
+      let now = 0;
+      const delivered = new Set<string>(), attempts: string[] = [];
+      const port = (channel: string): Parameters<typeof alertDeliveryAdapters>[0]['email'] =>
+        async (message, signal) => {
+          assert.equal(signal.aborted,false);
+          assert.equal(message.channel,channel);
+          assert.equal(message.minute,0);
+          attempts.push(message.deliveryId);
+          if (channel===failed && message.recipient==='technicalLead') {
+            if (now===0) return {deliveryId:message.deliveryId,status:'queued'};
+            if (now===30000) return {deliveryId:'wrong-request',status:'delivered'};
+          }
+          assert(!delivered.has(message.deliveryId));
+          delivered.add(message.deliveryId);
+          return {deliveryId:message.deliveryId,status:'delivered'};
+        };
+      const send = alertDeliveryAdapters({email:port('email'),whatsapp:port('whatsapp'),dashboard:port('dashboard')});
+      const worker = () => new DeletionAlerts(control,{founder:11,technicalLead:12},send,()=>now);
+      const event={id:'early-'+failed,due:0,detected:0,reason:'failed' as const};
+      const id = await worker().raise(event);
+      assert.equal(delivered.size,5);
+      assert(await worker().acknowledge(id,{userId:11,mfaVerified:true}));
+      now=29999; await worker().tick(); assert.equal(attempts.length,6);
+      now=30000; await worker().tick(); assert.equal(delivered.size,5);
+      // Resume past a reminder boundary. Retry initial slot 0, never slot 15.
+      now=900000; await Promise.all([worker().tick(),worker().tick()]);
+      assert.equal(delivered.size,6);
+      assert.equal(await control.zScore('drapixai:{deletion-alerts}:due',id),null);
+      now=5400000; await worker().raise({...event,reason:'deadline'}); await worker().tick();
+      assert.equal(attempts.length,8);
+      assert.equal(attempts.filter(a=>a===id+':technicalLead:'+failed+':0').length,3);
+      pass('Early MFA acknowledgement preserves first '+failed+' retries across worker changes and stops reminders');
+    }
+    {
+      let now=0, sends=0;
+      const worker = new DeletionAlerts(control,{founder:11,technicalLead:12},async m=>{
+        if (m.channel==='email' && m.recipient==='founder' && !now) {
+          assert(await worker.acknowledge(m.incident,{userId:12,mfaVerified:true}));
+          throw Error('simulated provider interruption');
+        }
+        sends++;
+      },()=>now);
+      await worker.raise({id:'in-flight',due:0,detected:0,reason:'failed'});
+      assert.equal(sends,5);
+      now=30000; await worker.tick(); assert.equal(sends,6);
+      now=300000; await worker.tick(); assert.equal(sends,6);
+      pass('Acknowledgement during dispatch does not drop an in-flight failure');
+    }
     {
     let minute=0, retry=true;
     const sent = new Set<string>();

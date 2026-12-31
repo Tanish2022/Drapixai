@@ -7,6 +7,7 @@ import { check, checkProfile, checkQuality, checkSafety, digest, families, profi
   sha, writeNew, modes } from './core.mjs';
 import { readPair } from './matrix.mjs';
 import { external, repo, takeExecution, validWindow } from './bindings.mjs';
+import { requirePrivateWindow } from './qualification-auth.mjs';
 
 const random = () => randomBytes(32).toString('hex');
 const maxImage = 10 * 1024 * 1024;
@@ -59,6 +60,8 @@ function bridge(plan,op,principals) {
       U2NET_HOME:join(c.paths.support,'garment-preprocessing'), DRAPIXAI_OFFLINE_SCRATCH:c.paths.scratch,
       DRAPIXAI_ENV:'offline-evaluation', NODE_ENV:'test',DRAPIXAI_TRYON_INTAKE_ENABLED:'0',
       DRAPIXAI_DRAP_CPU_OVERLAP:'1',HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1',
+      DRAPIXAI_PRIVATE_QUALIFICATION_ENABLED:plan.task==='parity' &&
+        process.env.DRAPIXAI_PRIVATE_QUALIFICATION_ENABLED==='1'?'1':'0',
       CUDA_VISIBLE_DEVICES:op==='execute'?'0':'-1',LC_ALL:'C',
       DRAPIXAI_STEP3_EXECUTE:op==='execute'?process.env.DRAPIXAI_STEP3_EXECUTE:''}
   });
@@ -127,6 +130,37 @@ function bridge(plan,op,principals) {
 export async function preflight(plan) {
   const worker=bridge(plan,'preflight',{});
   try {await worker.init();}finally{await worker.close();}
+}
+
+// Separate process for approved paired measurements. No shared result vault,
+// staging credentials, network client, or application billing dependencies.
+export async function openQualificationWorker(plan) {
+  takeExecution(plan,'staging');
+  requirePrivateWindow(process.env,plan.config);
+  await preflight(plan);
+  requirePrivateWindow(process.env,plan.config);
+  const capability=random(), store=random();
+  const worker=bridge(plan,'execute',{[capability]:store,[random()]:random(),[random()]:random()});
+  try {await worker.init();}
+  catch(error){await worker.close().catch(()=>{});throw error;}
+  return {
+    close:worker.close,
+    async render({row,person,profile:p,id,signal}) {
+      requirePrivateWindow(process.env,plan.config);
+      check(plan.pairs.includes(row) && p.family===row.family &&
+        plan.scope.fineTunedPackageSha256[row.family+'-'+p.mode]===p.packageSha256 &&
+        p.seed===parseInt(row.case_hash.slice(0,8),16),'SCOPE');
+      const {garment}=readPair(plan.root,row);
+      const item={id,store,person,garment,profile:p,caseHash:row.case_hash,photoType:row.photo_type};
+      let delivery;
+      await worker.group([frame(item,capability)],r=>{
+        check(!delivery,'DUPLICATE_RESULT');
+        delivery=validateDelivery(r,item,true);
+      },signal);
+      check(delivery?.completed,'WITHHELD');
+      return delivery;
+    }
+  };
 }
 
 export async function open(plan,out) {

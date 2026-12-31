@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { authenticateReceipt, checkOperatorKeys } from './qualification-auth.mjs';
 import { execFileSync } from 'node:child_process';
 import { check, checkProfile, checkQuality, checkSafety, digest, sha } from './core.mjs';
 import { browserAdapter } from './speed.mjs';
@@ -64,6 +65,7 @@ function speedConfig(c) {
 function parityConfig({scope,config:c,pairs}) {
   const enabled=Object.entries(scope.fineTunedPackageSha256).filter(([,pin])=>pin);
   const keys=readPrivate(c.serverKeys);
+  checkOperatorKeys(c,scope,keys);
   for(const [cell] of enabled) {
     const mode=cell.endsWith('-hd')?'hd':'standard';
     check(typeof keys[mode]==='string' && /^dpx_[\w-]{43}$/.test(keys[mode]),'SANDBOX_KEY');
@@ -89,7 +91,10 @@ export function checkReceipt({bytes,headers},input,path,plan) {
   const raw=headers.get('x-drapixai-qualification-receipt');
   check(raw && /^[\w-]{1,8192}$/.test(raw) && headers.get('content-type')?.split(';')[0]==='image/png' &&
     bytes.length>0 && bytes.length<=cap && bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a','PARITY_RECEIPT');
+  authenticateReceipt(headers,raw,plan.config);
   const r=JSON.parse(Buffer.from(raw,'base64url').toString('utf8'));
+  check(digest(input.challenge) && r.challenge===input.challenge &&
+    r.run===sha(JSON.stringify(plan.config)),'RECEIPT_BINDING');
   checkProfile(r,input.profile);
   checkSafety(r);
   checkQuality(r);
@@ -114,7 +119,7 @@ async function pixels(response,input,path,plan,wallMs) {
 async function direct(args,key,productId) {
   const {signal,profile:p}=args;
   const {body:auth}=await request('/v1/tokens',{signal,authorization:key,
-    json:{product_ids:[productId],scopes:['api:tryon']}});
+    json:{product_ids:[productId],scopes:['api:tryon'],qualificationNonce:args.challenge}});
   check(auth.environment==='sandbox' && auth.product_ids?.length===1 && auth.product_ids[0]===productId &&
     typeof auth.access_token==='string' && auth.access_token.length>0,'SANDBOX_TOKEN');
   const form=new FormData();
@@ -127,7 +132,7 @@ async function direct(args,key,productId) {
 async function sdk(args,key,productId,browser,sdkHash) {
   const {signal,profile:p}=args;
   const {body:auth}=await request('/sdk/storefront-token',{signal,authorization:key,
-    json:{productIds:[productId],channel:'web'}});
+    json:{productIds:[productId],channel:'web',qualificationNonce:args.challenge}});
   check(auth.productIds?.length===1 && auth.productIds[0]===productId && auth.channel==='web' &&
     typeof auth.token==='string' && auth.token.startsWith('dpxsf_'),'STOREFRONT_TOKEN');
   signal.throwIfAborted();
@@ -156,15 +161,17 @@ async function sdk(args,key,productId,browser,sdkHash) {
       div.id=options.containerId;
       document.body.prepend(div);
       await window.DrapixAI.init(options);
-    },{storefrontToken:auth.token,productId,baseUrl:api,quality:p.mode,
+    },{storefrontToken:auth.token,productId,baseUrl:api,enableDownload:false,
       containerId:'step3-sdk',garmentType:garmentType(p.family),enableLowerBody:p.family==='bottoms'});
     await page.locator('#step3-sdk [data-drapix-launcher]').click();
     await page.locator('#drapix-person').setInputFiles({name:'input.png',mimeType:'image/png',buffer:args.person});
     await page.locator('#drapix-consent').check();
-    const [response]=await Promise.all([
+    const [response,delivery]=await Promise.all([
       page.waitForResponse(r=>r.url()===api+'/sdk/tryon' && r.request().method()==='POST'),
+      page.waitForResponse(r=>r.url()===api+'/sdk/delivery' && r.request().method()==='POST'),
       page.locator('#drapix-run').click(),
     ]);
+    check(delivery.status()===204,'SDK_DELIVERY');
     check(response.status()===200 && Number(response.headers()['content-length']||0)<=cap,'SDK_HTTP');
     await page.locator('#drapix-result').waitFor({state:'visible'});
     return {bytes:await response.body(),headers:new Headers(await response.allHeaders())};
@@ -204,8 +211,9 @@ export async function open(plan) {
       validWindow(c,12000);
       const start=performance.now();
       const key=keys[args.profile.mode], id=c.productIds[args.caseHash];
-      const response=path==='sdk'?await sdk(args,key,id,browser,sdkHash):await direct(args,key,id);
-      return pixels(response,args,path,plan,performance.now()-start);
+      const input={...args,challenge:randomBytes(32).toString('hex')};
+      const response=path==='sdk'?await sdk(input,key,id,browser,sdkHash):await direct(input,key,id);
+      return pixels(response,input,path,plan,performance.now()-start);
     };
     return {...base,approvedManifestSha256:c.inputSha256,blindReviewComplete:c.blindReviewComplete,
       maxDeltaMs:c.maxDeltaMs,sdk:paired('sdk'),direct:paired('direct')};

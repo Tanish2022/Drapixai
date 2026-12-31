@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { signatureInput } from './qualification-auth.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { authorize, external, repo, validWindow } from './bindings.mjs';
@@ -70,17 +72,26 @@ test('no redirect or live HTTP and no credential on the health probes',async()=>
   assert.throws(()=>sessionState({origins:[],cookies:[{secure:true,domain:'.drapixai.com',expires:-1}]}),/SESSION/);
 });
 test('staging parity cannot rely on stock headers or substituted or billable receipts',()=>{
-  const plan={commit,config:{apiImageSha256:sha('api'),productIds:{[item.caseHash]:'product'}}};
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519');
+  const plan={commit,config:{apiImageSha256:sha('api'),productIds:{[item.caseHash]:'product'},
+    receiptPublicKey:publicKey.export({type:'spki',format:'der'}).toString('base64url')}};
+  const challenge=sha('request-nonce');
   const r={...result,environment:'sandbox',path:'direct',cacheHit:false,preDisclosure:true,
+    run:sha(JSON.stringify(plan.config)),challenge,
     requestId:item.id,productId:'product',imageSha256:plan.config.apiImageSha256,releaseCommit:commit,
     billable:false,personSha256:sha(person),garmentSha256:sha(garment),rgbSha256:sha('rgb')};
-  const inspect=changes=>checkReceipt({bytes:png,headers:new Headers({'content-type':'image/png',
-    ...(changes?{'x-drapixai-qualification-receipt':Buffer.from(JSON.stringify({...r,...changes})).toString('base64url')}:{})})},
-    item,'direct',plan);
+  const inspect=changes=>{
+    const raw=Buffer.from(JSON.stringify({...r,...changes})).toString('base64url');
+    return checkReceipt({bytes:png,headers:new Headers({'content-type':'image/png',
+      ...(changes?{'x-drapixai-qualification-receipt':raw,
+        'x-drapixai-qualification-signature':sign(null,signatureInput(raw),privateKey).toString('base64url')}:{})})},
+      {...item,challenge},'direct',plan);
+  };
   assert.deepEqual(inspect({}),r);
   for(const delta of [null,{billable:true},{cacheHit:true},{environment:'live'},{path:'sdk'},
     {productId:'other'},{releaseCommit:'other'},{outputSha256:sha('other')},{personSha256:sha(garment)},
-    {preDisclosure:false},{seed:1},{batchSize:4}])assert.throws(()=>inspect(delta),/STEP3/);
+    {preDisclosure:false},{seed:1},{batchSize:4},{challenge:sha('replay')},{run:sha('different run')}])
+    assert.throws(()=>inspect(delta),/STEP3/);
 });
 test('offline worker sensor, FIFO and tenant controls use mock data only',()=>{
   const proc=spawnSync(process.env.DRAPIXAI_PYTHON || (process.platform==='win32'?'python':'python3'),

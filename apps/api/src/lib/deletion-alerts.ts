@@ -7,16 +7,42 @@ type Recipient = 'founder' | 'technicalLead';
 type Actor = { userId: number; mfaVerified: boolean };
 type Incident = { id: string; due: number; detected: number; reason: 'failed' | 'deadline' };
 type Message = { incident: string; recipient: Recipient; channel: Channel; minute: number; deliveryId: string };
+type DeliveryPort = (message: Readonly<Message>, signal: AbortSignal) =>
+  Promise<{ deliveryId: string; status: 'delivered' | 'queued' | 'failed' }>;
+type Sender = (message: Message, signal: AbortSignal) => Promise<void>;
+
+// Each transport must deduplicate on deliveryId, including ambiguous timeouts.
+// An email/WhatsApp provider accepting a job is not a delivery confirmation.
+export function alertDeliveryAdapters(ports: Record<Channel, DeliveryPort>): Sender {
+  return async (message, signal) => {
+    const receipt = await ports[message.channel](Object.freeze(message), signal);
+    if (receipt?.deliveryId !== message.deliveryId || receipt.status !== 'delivered') {
+      throw Error('ALERT_DELIVERY_UNCONFIRMED');
+    }
+  };
+}
 const index = 'drapixai:{deletion-alerts}:due';
 const channels: Channel[] = ['email','whatsapp','dashboard'];
 const recipients: Recipient[] = ['founder','technicalLead'];
+const fields = recipients.flatMap(who => channels.map(channel => who + ':' + channel));
+// A field exists only after a confirmed first delivery. Test all six atomically
+// both when acknowledging and when a worker finishes its in-flight sends.
+const retireIfAcknowledged = `
+  if redis.call('HEXISTS',KEYS[2],'acknowledgedBy')==1 then
+    for i=4,#ARGV do
+      if redis.call('HEXISTS',KEYS[2],ARGV[i])==0 then return 1 end
+    end
+    redis.call('ZREM',KEYS[1],ARGV[1])
+    return 1
+  end
+`;
 
 // Private rehearsal. The dispatcher must use the delivery ID for idempotency,
 // enforce a network timeout and never attach shopper, file or session details.
 // Only server-authenticated staff identities may be passed to acknowledge().
 export class DeletionAlerts {
   constructor(private db: Client, private staff: Record<Recipient,number>,
-    private send: (message: Message)=>Promise<void>, private now = Date.now) {
+    private send: Sender, private now = Date.now) {
     if (staff.founder === staff.technicalLead ||
         recipients.some(r=>!Number.isSafeInteger(staff[r]) || staff[r]<1)) throw Error('INVALID_RESPONDERS');
   }
@@ -46,9 +72,8 @@ export class DeletionAlerts {
       if redis.call('EXISTS',KEYS[2])==0 then return 0 end
       if redis.call('HSETNX',KEYS[2],'acknowledgedBy',ARGV[2])==0 then return 0 end
       redis.call('HSET',KEYS[2],'acknowledgedAt',ARGV[3])
-      redis.call('ZREM',KEYS[1],ARGV[1])
-      return 1
-    `,{keys:[index,index+':'+id],arguments:[id,String(actor.userId),String(this.now())]}))===1;
+      ${retireIfAcknowledged}
+    `,{keys:[index,index+':'+id],arguments:[id,String(actor.userId),String(this.now()),...fields]}))===1;
   }
 
   private async dispatch(id: string) {
@@ -69,25 +94,29 @@ export class DeletionAlerts {
     const results = await Promise.allSettled(recipients.flatMap(recipient=>channels.map(async channel=>{
       const field = recipient+':'+channel;
       const [ack,owner,last] = await this.db.hmGet(key,['acknowledgedBy','owner',field]);
-      // An immediate acknowledgement must not suppress a sibling first-failure send.
-      if ((ack && minute!==0) || owner!==token || last===String(minute)) return;
+      // Even after a long outage, retry a missing first contact with its original
+      // delivery ID. Acknowledgement cancels only subsequent reminders.
+      if (owner!==token || (last!==null && (ack || Number(last)>=minute))) return;
+      const slot = last===null ? 0 : minute;
       let timer: NodeJS.Timeout | undefined;
+      const controller = new AbortController();
       try {
         await Promise.race([
-          this.send({incident:id,recipient,channel,minute,deliveryId:[id,field,minute].join(':')}),
+          this.send({incident:id,recipient,channel,minute:slot,deliveryId:[id,field,slot].join(':')},controller.signal),
           new Promise<never>((_, reject) => {
             timer=setTimeout(()=>reject(Error('ALERT_SEND_TIMEOUT')),10_000);
           }),
         ]);
-      } finally { clearTimeout(timer); }
+      } finally { clearTimeout(timer); controller.abort(); }
       await this.db.eval("if redis.call('HGET',KEYS[1],'owner')==ARGV[1] then redis.call('HSET',KEYS[1],ARGV[2],ARGV[3]) end",
-        {keys:[key],arguments:[token,field,String(minute)]});
+        {keys:[key],arguments:[token,field,String(slot)]});
     })));
     const nextDue = results.some(r=>r.status==='rejected') ? now+30000 : Number(start)+next*60000;
     await this.db.eval(`
       if redis.call('HGET',KEYS[2],'owner')==ARGV[2] then
         redis.call('ZADD',KEYS[1],'XX',ARGV[3],ARGV[1])
+        ${retireIfAcknowledged}
       end
-    `,{keys:[index,key],arguments:[id,token,String(nextDue)]});
+    `,{keys:[index,key],arguments:[id,token,String(nextDue),...fields]});
   }
 }

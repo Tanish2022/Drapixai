@@ -1,5 +1,6 @@
 import test from 'node:test';
 import './adapters.test.mjs';
+import './qualification.test.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';

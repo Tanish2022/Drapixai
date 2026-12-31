@@ -75,6 +75,7 @@ def validate_integration(overlay: dict, example: dict) -> bool:
     if api["volumes"] != [INTEGRATION_MOUNT_SOURCE + ":/run/secrets/drapixai-api:ro"]:
         return False
     flags = ["DRAPIXAI_REQUIRE_NEON_STAGING", "DRAPIXAI_PUBLIC_REGISTRATION_ENABLED",
+             "DRAPIXAI_PRIVATE_QUALIFICATION_ENABLED",
              "DRAPIXAI_PUBLIC_ENROLLMENT_ENABLED", "DRAPIXAI_TRYON_INTAKE_ENABLED",
              "DRAPIXAI_METERED_API_ENABLED", "DRAPIXAI_STRIPE_LIVE_MODE",
              "DRAPIXAI_SHOPIFY_AUTO_PREPARE", "DRAPIXAI_ALLOW_LOCAL_STORAGE_FALLBACK"]
@@ -285,6 +286,7 @@ def validate(edge: dict, ai: dict, images: dict, api_env: dict, profile: dict) -
         "DRAPIXAI_AI_PRIVATE_NETWORK": "1", "DRAPIXAI_AI_MTLS_ENABLED": "1",
         "DRAPIXAI_ALLOW_LOCAL_STORAGE_FALLBACK": "0", "DRAPIXAI_ALLOW_LEGACY_API_KEYS": "0",
         "DRAPIXAI_ENABLE_LOWER_BODY": "0",
+        "DRAPIXAI_PRIVATE_QUALIFICATION_ENABLED": "0",
     }
     try:
         overrides = environment(api.get("environment"))
