@@ -93,8 +93,14 @@ export function browserAdapter({browser,states,readySelector,slow}) {
       const cdp = await context.newCDPSession(page);
       await cdp.send('Network.enable');
       // CDP interception avoids disabling the browser cache for repeat navigations.
+      let throttled=false;
+      cdp.on('Network.responseReceived',({response})=>{
+        if([429,503].includes(response.status))throttled=true;
+      });
       cdp.on('Fetch.requestPaused',async ({requestId,request})=>{
-        const allowed = [origin,'https://staging-api.drapixai.com'].includes(new URL(request.url).origin);
+        const url=new URL(request.url);
+        const allowed = [origin,'https://staging-api.drapixai.com'].includes(url.origin)
+          && ['GET','HEAD','OPTIONS'].includes(request.method) && !url.username && !url.password;
         await cdp.send(allowed?'Fetch.continueRequest':'Fetch.failRequest',
           allowed?{requestId}:{requestId,errorReason:'BlockedByClient'}).catch(()=>{});
       });
@@ -110,7 +116,7 @@ export function browserAdapter({browser,states,readySelector,slow}) {
           for (const e of list.getEntries()) window.__step3Lcp=e.startTime;
         }).observe({type:'largest-contentful-paint',buffered:true});
       });
-      return {close:()=>context.close(),async measure(){
+      async function measurePage(){
         const response = await page.goto(origin+route,{waitUntil:'load',timeout:20000});
         const status = response.status();
         if(status===429||status===503) return {throttled:true};
@@ -120,7 +126,15 @@ export function browserAdapter({browser,states,readySelector,slow}) {
           await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
           return {content,lcp:window.__step3Lcp,fcp:performance.getEntriesByName('first-contentful-paint')[0]?.startTime};
         });
-        return {...timing,ready:true,destination:new URL(page.url()).pathname,status};
+        return {...timing,ready:true,destination:new URL(page.url()).pathname,status,throttled};
+      }
+      return {close:()=>context.close(),async measure(){
+        if(throttled)return {throttled:true};
+        try { return await measurePage(); }
+        catch(error) {
+          if(throttled)return {throttled:true};
+          throw error;
+        }
       }};
     } catch(error) { await context.close(); throw error; }
   }};

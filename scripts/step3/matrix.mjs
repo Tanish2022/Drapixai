@@ -27,7 +27,7 @@ function verifyProof(root, row, kind) {
 export function readPair(root, row) {
   const result = {};
   for (const kind of ['person','garment']) {
-    const data = readLocal(root, row[kind + '_path'], 64 * 1024 * 1024);
+    const data = readLocal(root, row[kind + '_path'], 10 * 1024 * 1024);
     check(data.subarray(0,8).toString('hex') === '89504e470d0a1a0a' &&
       sha(data) === row[kind + '_sha256'], 'IMAGE');
     result[kind] = data;

@@ -11,19 +11,48 @@ node scripts/step3/cli.mjs speed --dry-run
 node --test scripts/step3/runners.test.mjs
 ~~~
 
-Add `--inputs <absolute-private-folder>` to the matrix or parity dry run to verify actual input files, or to the speed dry run to verify the route template. The empty pair template must fail. Treat a successful dry run as a structural check only.
+Add `--inputs <absolute-private-folder>` on any task to verify all pairs or the speed template. The empty pair template must fail. Treat a successful dry run as a structural check only.
 
 ## Private execution contract
 
-Use a clean serving checkout, a reviewed external ES module and an empty destination **name** under an existing, owner-only encrypted directory outside the checkout. Keep source images, credentials, rights documents and private review media in protected storage. Never hand this CLI an untrusted module. There is no adapter discovery, model installation, automatic approval or launch-record writer.
+Use a clean Linux checkout of the reviewed commit and an empty destination **name** under an existing owner-only encrypted directory outside Git and synced folders. Keep source images, credentials, rights documents and review media private. The CLI accepts only the bundled [local](local.mjs) or [staging](staging.mjs) bindings. Arbitrary executable adapter paths are no longer accepted.
 
-~~~text
-node scripts/step3/cli.mjs <task> --execute --adapter <absolute-host-module> --out <new-private-path> [--inputs <private-folder>]
+Run these commands from the checkout. The example uses a private mount at `/srv/step3`. The launcher supplies the actual image SHA-256 as `DRAPIXAI_STEP3_IMAGE_SHA256` and an operator independently checks and pins each task profile in `approved/<task>.sha256` (one 64-character lowercase digest, no filename). Never auto-generate approvals from the inputs at execution time. A digest binds reviewed bytes. It does not establish consent, license rights or authority by itself.
+
+~~~bash
+bash scripts/step3/child3.sh matrix preflight
+bash scripts/step3/child3.sh matrix execute
+# Stop for blind human review. Use newly approved profiles for the following tasks.
+bash scripts/step3/child3.sh burst execute
+bash scripts/step3/child3.sh soak execute
+# After a separate staging window is authorized, on the private browser host
+bash scripts/step3/child3.sh speed execute
+bash scripts/step3/child3.sh parity execute
 ~~~
 
-Only resume an interrupted soak using its existing destination plus `--resume`. A new independent window starts at zero. Use one operator per campaign. Do not run on a training GPU. A site, credential, browser session or model must never be supplied through command arguments.
+Run one [launcher](child3.sh) command at a time. Each execution starts with an offline dry run and preflight. Replace `execute` with `preflight` to stop there. Only resume an interrupted soak using `bash scripts/step3/child3.sh soak execute --resume`. A new independent window starts at zero. Use one operator per campaign. A site, credential, browser session or model must never be supplied through command arguments.
 
-The trusted module exports async open({task,commit}) and returns an adapter with releaseCommit, imageSha256, privateQualification=true, synthetic=false, liveBilling=false and optional close(). Check actual image attestation, model licences, safety checks, no public intake, staging authorization, host isolation and teardown in the host. Use abort signals to cancel operations. Never log credentials, raw exceptions or image bytes. These are operator bindings, not bundled live integrations. Dry runs and mocks cannot qualify an image.
+### Reviewed operator profiles
+
+Use a private directory (0700) and owner-only files (0600), no symlinks, no application environment or database credentials. [Profile checks](bindings.mjs) run before either binding. All tasks use JSON with these fields.
+
+| Fields | Required values |
+| --- | --- |
+| schema, task, releaseCommit | `drapixai.step3.v1`, exact command name, full clean Git SHA |
+| imageSha256, inputSha256 | Operator-verified worker or web image digest and exact input CSV SHA-256, lowercase hex |
+| expiresAt | ISO UTC approval deadline covering the run and preceding all rights expirations |
+| approved, privateQualification | Both true |
+| synthetic, liveBilling, publicIntake, publicRegistration | All false |
+| All tasks except speed | rightsCleared and unseen true, batchSize 1, packages equal to [both release pins](core.mjs) |
+| Local tasks | exclusiveDevice, offline and encryptedStorage true. paths has absolute standard, hd, support and scratch directories. Use an isolated non-root worker with outbound networking disabled, trusted python3 on PATH, both reviewed wheels, read-only exports and four-file support tree, shared private writable scratch and no other GPU jobs. |
+| Burst and soak | blindReviewComplete true and stores containing three different SHA-256 tenant aliases |
+| Both staging tasks | privateStaging and trafficApproved true, apiImageSha256 bound to the approved API deployment. Install Playwright with Chromium in the trusted runner environment. |
+| Speed | merchantState and adminState point to separate Playwright JSON files containing only secure, host-only staging cookies and no local storage. selectors maps all 32 route paths to CSS selectors proving usable content for that role. Slow mobile uses 2 Mbps, 150 ms and 4× CPU throttling. |
+| Parity | blindReviewComplete, adultConsent and nonBillable true, approved maxDeltaMs below 12000, serverKeys pointing to owner-only JSON mapping mode to the isolated sandbox server credential, productIds mapping each case hash to its unique preapproved cached SKU. Install the API's locked sharp dependency. |
+
+Offline preflight never visits a URL or starts CUDA. It checks both local packages via `verify_drap_package` or the browser dependencies and private profile. Execute repeats these checks. The [worker](offline_worker.py) uses two fresh isolated processes, one per quality, and serializes batch-one denoising. A shared scratch-directory lock excludes another campaign. The dedicated host must have one idle RTX PRO 6000, functioning nvidia-smi, synchronized chronyc and an independent thermal cutoff. The supervisor rejects foreign compute PIDs and stops its own workers on telemetry failure. Only matrix saves safety-checked private review PNGs in review-media. Load testing uses the same approved inputs after review, with process-local, capability-protected, disposable result reads. Those probes establish worker isolation only. They cannot certify the merchant database or deployed HTTP tenant boundary.
+
+Staging checks both HTTPS health routes and the exact SDK asset before using sessions. The API and web image digests are operator attestations. The browser driver makes no approval or publication decisions. Parity additionally requires a separately reviewed deployment with enabled cell pins, no-charge sandbox execution, and real paired receipt support. **The current closed stock service cannot satisfy this requirement.** Do not open intake to run the test. The required private capability on API `/health` is `X-DrapixAI-Private-Parity` with value `<commit>:<apiImageSha256>:sandbox:nonbillable:receipt-v1`. The server must bind the approved SKU to its approved garment bytes, photo type and frozen case seed. The direct route exchanges a scoped token at `/v1/tokens` then posts to `/v1/tryons`. The browser uses `/sdk/storefront-token`, the real SDK and `/sdk/tryon`. The permanent key never enters the browser. Both private responses must return canonical pre-disclosure PNG bytes and a base64url JSON `X-DrapixAI-Qualification-Receipt` satisfying [checkReceipt](staging.mjs). Stock responses or randomized export metadata cannot substitute for canonical bytes. Missing capabilities, unsupported SDK modes and redirects fail closed. Never use real shopper sessions.
 
 ### Matrix and rights
 

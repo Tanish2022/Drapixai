@@ -1,11 +1,12 @@
 import test from 'node:test';
+import './adapters.test.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { caseHash, loadPairs, pairHeader, reviewHeader, runMatrix, checkHumanReview } from './matrix.mjs';
-import { cells, families, packages, sha, table } from './core.mjs';
+import { cells, families, packages, sha, table, writeNew } from './core.mjs';
 import { runParity } from './parity.mjs';
 import { combineCapacity, runBurst, runSoak, soakMs } from './capacity.mjs';
 import { browserAdapter, routePlan, runSpeed, speedHeader } from './speed.mjs';
@@ -16,6 +17,12 @@ function fixture(t) {
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   return root;
 }
+test('even injected test runners cannot write to a launch evidence tree',t=>{
+  const out=join(fixture(t),'launch-evidence','nested');
+  mkdirSync(out,{recursive:true});
+  assert.throws(()=>writeNew(join(out,'report.json'),'{}'),/EVIDENCE_PATH/);
+  assert.deepEqual(readdirSync(out),[]);
+});
 const bytes = Buffer.from([3,2,1]);
 const good = {score:0.97,warnings:[],candidates:1,safe:true,croppedCorrectly:true};
 const scope = { stage:'public', fineTunedPackageSha256:Object.fromEntries(cells.map(c=>

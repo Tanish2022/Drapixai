@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export const families = ['tops', 'bottoms', 'one-piece'];
@@ -75,7 +75,13 @@ export function table(bytes, header, count) {
   });
 }
 export const jsonLine = data => JSON.stringify(data) + '\n';
-export const writeNew = (path, data) => writeFileSync(path, data, { mode: 0o600, flag: 'wx' });
+export function guardOutput(dir) {
+  check(!realpathSync(dir).split(/[\\/]/).some(v=>v.toLowerCase()==='launch-evidence'),'EVIDENCE_PATH');
+}
+export const writeNew = (path, data) => {
+  guardOutput(dirname(path));
+  writeFileSync(path, data, { mode: 0o600, flag: 'wx' });
+};
 
 // The host owns credentials, image lifetime and cancellation. Do not retry a timed-out operation.
 export async function bounded(fn, ms = limitMs) {

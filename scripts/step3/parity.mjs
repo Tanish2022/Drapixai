@@ -15,6 +15,7 @@ export async function runParity({root,commit,adapter,scope}) {
   const {maxDeltaMs} = adapter;
   check(Number.isFinite(maxDeltaMs) && maxDeltaMs>=0 && maxDeltaMs<limitMs, 'DELTA_LIMIT');
   const results = [];
+  const ids = new Set();
   for (const family of families) for (const mode of modes) {
     const cell = family + '-' + mode;
     if(!enabled.includes(cell)) continue;
@@ -33,7 +34,8 @@ export async function runParity({root,commit,adapter,scope}) {
         checkQuality(result);
         check(result.path===path && result.cacheHit===false && result.personSha256===row.person_sha256 &&
           result.garmentSha256===row.garment_sha256 && result.photoType===row.photo_type &&
-          digest(result.requestId), 'PARITY_INPUT');
+          digest(result.requestId) && !ids.has(result.requestId), 'PARITY_INPUT');
+        ids.add(result.requestId);
         check(Number.isFinite(result.wallMs) && result.wallMs>0 &&
           result.wallMs<=limitMs && elapsed<=limitMs, 'LATENCY');
         const {width,height,rgb,bytes} = result;

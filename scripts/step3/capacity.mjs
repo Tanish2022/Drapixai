@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { validateRollout } from '../lib/rollout-evidence.mjs';
 import { bounded, check, checkCommit, checkProfile, checkSafety, checkQuality, clock, digest,
-  families, iso, jsonLine, limitMs, modes, profile, sha, writeNew } from './core.mjs';
+  families, guardOutput, iso, jsonLine, limitMs, modes, profile, sha, writeNew } from './core.mjs';
 
 const interval = 600000;
 export const soakMs = 48 * 3600000;
@@ -121,7 +121,8 @@ export async function runBurst({commit,adapter,out,time=clock}) {
 export async function runSoak({commit,adapter,out,time=clock,resume=false,signal}) {
   checkCommit(commit);
   const journal = join(out,'progress.jsonl');
-  const identity = sha(JSON.stringify([commit,adapter.imageSha256,validateStores(adapter)]));
+  guardOutput(out);
+  const identity = sha(JSON.stringify([commit,adapter.imageSha256,adapter.approvedManifestSha256,validateStores(adapter)]));
   let window = 1;
   function event(type, data={}) {
     appendFileSync(journal,jsonLine({type,identity,window,at:iso(time.now()),...data}),{flush:true});
