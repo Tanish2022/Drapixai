@@ -18,7 +18,7 @@ For invited test stores, open Shopify setup at `/sdk-install`. The [connection g
 
 After photo review, confirm the product, color and photo. Review a private preview. Only publish the theme after you approve the result and your store has shopper access. Nothing goes live automatically.
 
-Syncing and caching garments does not use try-on credits—credits are only used when a shopper runs a virtual try-on. A successful result counts once delivery is confirmed.
+Syncing and caching garments does not use try-on credits. Private previews and shopper try-ons share your allowance. A successful result counts once delivery is confirmed.
 
 **Not on Shopify? Upload garments manually** in `/onboarding` or import a CSV in `/dashboard#catalog-import`. Follow the [merchant checklist](brand_launch_package.md#onboarding-checklist).
 

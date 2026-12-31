@@ -133,8 +133,8 @@ export default function PricingPage() {
                 <dl className="grid sm:grid-cols-2">
                   {[
                     ['Counted once', deliveryRule],
-                    ['Awaiting confirmation', 'An HTTP 200 response alone does not use a credit. A pending result can temporarily reserve part of your allowance.'],
-                    ['Duplicate requests', 'Retries with the same idempotency key are free. They cannot replay the image because shopper preview bytes are not retained.'],
+                    ['Awaiting confirmation', 'We may hold one try-on from your allowance while we wait for delivery confirmation. An HTTP 200 response alone does not use a credit.'],
+                    ['Duplicate requests', 'If your store retries the same API request within 24 hours using the same request ID (idempotency key), you won’t be charged twice. A retry cannot resend the image because shopper preview bytes are not retained.'],
                     ['Free API operations', 'Token exchange, usage reads, webhooks, and OpenAPI access.'],
                   ].map(([title, body]) => (
                     <div key={title} className="border-b border-black/10 py-6 sm:px-7 sm:odd:border-r sm:[&:nth-last-child(-n+2)]:border-b-0">

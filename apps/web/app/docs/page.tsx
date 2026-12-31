@@ -16,7 +16,7 @@ set -euo pipefail
 umask 077
 HEADERS=$(mktemp)
 trap 'rm -f "$HEADERS"' EXIT
-# Set REQUEST_ID to a fresh UUID before each new try-on. Reuse it for retries.
+# Set REQUEST_ID to a fresh UUID before each new try-on. Reuse it for retries within 24 hours.
 : "\${REQUEST_ID:?Set the request UUID}" "\${DRAPIXAI_SERVER_KEY:?Missing server key}"
 TOKEN=$(curl --max-time 15 -fsS -X POST '${PUBLIC_API_BASE_URL}/v1/tokens' \\
   -H "Authorization: Bearer $DRAPIXAI_SERVER_KEY" \\
@@ -179,7 +179,7 @@ export default function DocsPage() {
             <div>
               <p className="text-xs font-bold uppercase text-[#31725b]">API usage pricing</p>
               <h2 className="mt-4 font-serif text-4xl text-[#101712]">Confirm delivery before counting usage.</h2>
-               <p className="mt-5 max-w-md leading-7 text-[#68736b]">{monthlyNames} share one allowance across the SDK and REST API. An HTTP 200 response alone does not settle usage. Confirm the approved result after receiving it. Quality rejections and duplicate retries are free.</p>
+               <p className="mt-5 max-w-md leading-7 text-[#68736b]">{monthlyNames} share one allowance across the SDK and REST API. An HTTP 200 response alone does not settle usage. Confirm the approved result after receiving it. Quality rejections are free. Retrying the same API request with the same ID within 24 hours won’t cost another credit.</p>
                <p className="mt-4 max-w-md leading-7 text-[#49594e]">Planning a standalone app? The estimated Standard rate is {inr(planCatalog.apiMetered.unitAmountMinor)} per confirmed delivery. Production keys will require two-factor authentication. Keep keys on your server, including for mobile apps.</p>
                <Link href="/pricing#pay-as-you-go-api" className="mt-4 inline-block font-semibold underline underline-offset-4">Compare prepaid and postpaid API keys</Link>
               <Link href="/pricing" className="mt-7 inline-flex items-center gap-2 text-sm font-bold text-[#183f32] hover:text-[#31725b]">
@@ -203,7 +203,7 @@ export default function DocsPage() {
         <div className="min-w-0 border border-black/10 bg-[#101712] text-white">
           <div className="border-b border-white/15 px-5 py-4">
             <h2 id="api-example" className="scroll-mt-24 font-semibold">Versioned REST API smoke test</h2>
-            <p className="mt-2 text-sm leading-6 text-[#d3ddd5]">For this private test, use a consenting adult’s photo. Collect the adult declaration and permission before sending it. Save one request ID for each try-on. If the connection drops, retry the same request with that ID so the API can recognize it.</p>
+            <p className="mt-2 text-sm leading-6 text-[#d3ddd5]">For this private test, use a consenting adult’s photo. Collect the adult declaration and permission before sending it. Save one request ID for each try-on. If the connection drops, retry with that ID within 24 hours. After that, the API may treat it as a new try-on.</p>
             <p className="mt-1 text-sm text-[#9fac9f]">Confirm delivery within five minutes. If the confirmation fails, retry just that step. Keep headers and photos private and delete test copies after review.</p>
           </div>
           <pre tabIndex={0} role="region" aria-labelledby="api-example" className="overflow-x-auto p-5 text-sm leading-7 text-[#d3ddd5] focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white"><code className="block w-max min-w-full bg-[#101712] text-[#d3ddd5]">{curlSnippet}</code></pre>

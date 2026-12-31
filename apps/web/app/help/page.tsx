@@ -95,14 +95,14 @@ const garmentHelp = [
   },
   {
     title: 'Can I upload photos before importing my catalog?',
-    body: 'Yes. You’ll see suggested matches once the catalog is available.',
+    body: 'Yes. After you import your catalog, check the suggested matches in your dashboard. If there’s no suggestion, choose the product yourself.',
   },
 ];
 
 const mappingHelp = [
   {
     title: 'What is a suggested match?',
-    body: singleSetup,
+    body: 'A suggested match is the store product we think goes with a garment photo. ' + singleSetup,
   },
   {
     title: 'What if the suggested match is wrong?',
@@ -303,7 +303,7 @@ export default function HelpPage() {
                   'Add the product ID or import your catalog.',
                   'Upload a clear photo of the garment alone.',
                   'Check the automatic match for a single SKU. For bulk uploads, confirm the product and color yourself.',
-                  'Run a private preview and submit it for review.',
+                  'Run a private preview. The DrapixAI team reviews the result. Check Onboarding for approval.',
                   'Verify that you own the store domain.',
                   'After approval, test your widget or API integration before enabling it for shoppers.',
                 ].map((item) => (
@@ -457,7 +457,7 @@ export default function HelpPage() {
 
               <div className="border-t border-black/10 pt-6">
                 <h3 className="text-lg font-semibold mb-3">Python example for your backend</h3>
-                <p className="mb-4 leading-7 text-[#5d6961]">Use a scoped token from the <Link className="underline" href="/docs#api-example">server exchange</Link>, a fresh UUID per try-on and a binary photo file. Collect the adult declaration and photo permission first. Keep the same request ID for retries. After delivery, call confirm with the same token, result ID and proof. If that call times out, retry only the confirmation.</p>
+                <p className="mb-4 leading-7 text-[#5d6961]">Use a scoped token from the <Link className="underline" href="/docs#api-example">server exchange</Link>, a fresh UUID per try-on and a binary photo file. Collect the adult declaration and photo permission first. If you need to retry, use the same request ID within 24 hours. After delivery, call confirm with the same token, result ID and proof within five minutes. If that call times out, retry only the confirmation.</p>
                 <pre tabIndex={0} role="region" aria-label="Code example" className="overflow-x-auto whitespace-pre-wrap border border-black/10 bg-[#101712] p-5 text-sm leading-7 text-[#d3ddd5]">
 {pythonExample}
                 </pre>

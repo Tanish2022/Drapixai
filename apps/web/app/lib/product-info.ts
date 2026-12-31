@@ -36,7 +36,7 @@ export const garmentReview = [
   'Long kurtas are excluded.', unsupportedGarmentNotice,
 ].filter(Boolean).join(' ');
 export const singleSetup = 'In Onboarding, enter the SKU and upload one photo. Keep the page open. We check for a minute and match the photo to that SKU as soon as it’s approved. If review takes longer, refresh progress. Confirm bulk matches yourself.';
-export const garmentCredits = 'Syncing and caching garments does not use try-on credits—credits are only used when a shopper runs a virtual try-on. A successful result counts once delivery is confirmed.';
+export const garmentCredits = 'Syncing and caching garments does not use try-on credits. Private previews and shopper try-ons share your allowance. A successful result counts once delivery is confirmed.';
 export const shopifySync = `DrapixAI automatically imports eligible ${catalogFamilies}. We skip sarees, dupattas, shawls and other draped or multi-wrap items.`;
 export const shopifyCatalogOnly = 'Shopify bottoms and one-pieces stay catalog only until they pass preparation and quality checks.';
 export const shopifyCache = 'If preparation is open and no tops are ready, setup checks up to five queued tops automatically when you connect. We save prepared photos in an encrypted garment cache for reuse.';
