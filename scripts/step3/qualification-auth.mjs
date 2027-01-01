@@ -1,8 +1,15 @@
 import { createPublicKey, verify } from 'node:crypto';
-import { check, digest, sha } from './core.mjs';
+import { cells, check, digest, packages, sha } from './core.mjs';
 import { validWindow } from './bindings.mjs';
 
 export const signatureInput = encoded => Buffer.from('drapixai.private-parity.v1\n' + encoded, 'ascii');
+
+// Apply the same exclusion before the runner sends photos and before the
+// operator listener accepts a product. The pair manifest still needs review.
+const draped = /(?:^|[^a-z0-9])(?:sarees?|saris?|dupattas?|shawls?|multi[\W_]*wrap(?:s|ped)?|drape[ds]?|draping)(?:$|[^a-z0-9])/i;
+export function eligibleSku(id) {
+  return typeof id==='string' && /^[\w.:-]{1,160}$/.test(id) && !draped.test(id);
+}
 
 export function receiptVerifier(config) {
   const key = createPublicKey({format:'der',type:'spki',key:Buffer.from(config.receiptPublicKey, 'base64url')});
@@ -37,10 +44,8 @@ export function checkOperatorKeys(config,scope,keys) {
   const modes = new Set();
   for (const [cell, pin] of Object.entries(scope.fineTunedPackageSha256)) {
     if (!pin) continue;
-    // The shipping SDK cannot submit this family. Do not run a partial matrix
-    // or relabel a one-piece garment to make it through client validation.
-    check(!cell.startsWith('one-piece-'),'SDK_FAMILY_UNSUPPORTED');
     const mode = cell.endsWith('-hd') ? 'hd' : 'standard';
+    check(cells.includes(cell) && pin===packages[mode],'SDK_FAMILY_UNSUPPORTED');
     check(typeof keys[mode]==='string' && /^dpx_[\w-]{43}$/.test(keys[mode]) &&
       sha(keys[mode])===config.operatorKeySha256?.[mode],'OPERATOR_KEY');
     modes.add(mode);

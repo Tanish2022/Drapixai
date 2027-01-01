@@ -42,6 +42,13 @@ function load(products) {
 }
 
 const base = load(actual);
+assert.equal(base.access.storefrontFamily(), 'upper');
+assert.equal(base.access.storefrontFamily('upper'), 'upper');
+for (const family of ['lower','bottoms','one-piece','one_piece','full body','sari','saree','dupatta','shawl','multi-wrap','unknown',null]) {
+  assert.equal(base.access.storefrontFamily(family),null);
+}
+assert.match(base.info.garmentSummary, /Bottoms and one-pieces are catalog only for shoppers/);
+console.log('PASS catalog, private qualification and storefront publication remain separate');
 {
   const { validStandardQuote } = api('./src/lib/trial-terms');
   for (const plan of ['starter','growth']) for (const currency of ['INR','USD']) {
@@ -285,6 +292,8 @@ assert.equal(changed.feed.detectCatalogCategory({ category: 'Shorts' }).family, 
 assert.ok(!changed.access.LOWER_BODY_ALLOWED_CATEGORIES.has('shorts'));
 assert.deepEqual([...changed.access.LOWER_BODY_ALLOWED_CATEGORIES], ['jeans']);
 assert.equal(changed.info.uploadCategories('lower').length, 7);
+assert.equal(changed.access.storefrontFamily('lower'), null);
+assert.equal(changed.access.storefrontFamily('one-piece'), null);
 process.env.DRAPIXAI_RAZORPAY_AMOUNT_STARTER_INR = '123451';
 assert.throws(() => changed.razorpay.getRazorpayOffers(), /CATALOG_PRICE_MISMATCH/);
 fixture.model.bottoms.status = 'development';

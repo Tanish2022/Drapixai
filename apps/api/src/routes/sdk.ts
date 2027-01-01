@@ -1,4 +1,4 @@
-import { ENABLE_LOWER_BODY, LOWER_BODY_ALLOWED_CATEGORIES } from '../lib/garment-access';
+import { ENABLE_LOWER_BODY, LOWER_BODY_ALLOWED_CATEGORIES, storefrontFamily } from '../lib/garment-access';
 import { catalogFetchSize, catalogOrder, catalogPage, readCatalogCursor } from '../lib/catalog-page';
 /**
  * SDK Routes for DrapixAI Virtual Try-On API
@@ -211,6 +211,14 @@ const inventoryOnly = (family: GarmentFamily, key: string) =>
   family === 'one-piece' || (family === 'lower' && (!ENABLE_LOWER_BODY || !LOWER_BODY_ALLOWED_CATEGORIES.has(key)));
 
 const unsupportedUpload = { error: 'GARMENT_CATEGORY_UNSUPPORTED', message: unsupportedGarmentNotice };
+
+function unavailableFamily(value: unknown) {
+  switch (catalogFamily(value)) {
+    case 'lower': return { error: 'LOWER_BODY_NOT_ENABLED' };
+    case 'one-piece': return { error: 'ONE_PIECE_NOT_ENABLED' };
+    default: return { error: 'UNSUPPORTED_GARMENT_TYPE' };
+  }
+}
 
 const resolveLowerCategory = (category: string | undefined | null, profile?: string | undefined | null) => {
   const haystack = `${category || ''} ${profile || ''}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ');
@@ -719,6 +727,13 @@ router.post('/validate', authMiddleware, async (req: any, res: any) => {
     if (!(await enforceSdkRequestDomain(req, res))) return;
     if (!enforceStorefrontProductScope(req, res, req.body?.productId)) return;
     if (apiKey.deliveryPausedAt) return res.status(403).json({ valid:false, error:'DELIVERY_CONFIRMATION_PAUSED' });
+    const { garmentType = req.body?.garment_type ?? 'upper', garmentCategory, productId } = req.body ?? {};
+    if (excludedGarment(garmentType, garmentCategory, req.body?.garment_type, req.body?.garment_category, productId)) {
+      return res.status(422).json({ valid:false, ...unsupportedUpload });
+    }
+    if (!storefrontFamily(garmentType) || !storefrontFamily(req.body?.garment_type)) {
+      return res.status(403).json({ valid:false, ...unavailableFamily(garmentType) });
+    }
     const finalWhitelist = req.sdkDomainWhitelist as string;
 
     // Check subscription status
@@ -832,8 +847,11 @@ router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, p
     // The locked quota transaction chooses monthly units or an eligible top-up.
     // A preliminary monthly-only check would incorrectly deny purchased credits.
 
-    if (excludedGarment(req.body.garment_type, req.body.garment_category, req.body.category, req.body.garment_profile)) {
+    if (excludedGarment(req.body.garment_type, req.body.garment_category, req.body.category, req.body.garment_profile, requestedProductId, explicitGarmentId)) {
       return res.status(422).json(unsupportedUpload);
+    }
+    if (!storefrontFamily(req.body.garment_type)) {
+      return res.status(catalogFamily(req.body.garment_type) ? 403 : 400).json(unavailableFamily(req.body.garment_type));
     }
     const garmentType = normalizeGarmentType(req.body.garment_type || 'upper');
     if (!garmentType) {

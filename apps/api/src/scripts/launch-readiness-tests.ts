@@ -451,6 +451,9 @@ assertIncludes(read('apps/api/src/lib/garment-access.ts'), "process.env.DRAPIXAI
 assertIncludes(sdkRoute, 'stockSkuApproved(garment)', 'All storefront garments require current cache approval');
 assertIncludes(stockReceipt, 'lower-v1-1024x1365', 'Lower-body artifacts must use their own version');
 assertIncludes(sdkRoute, "error: 'LOWER_BODY_NOT_ENABLED'", 'SDK route must reject lower-body when the server flag is off');
+assertIncludes(sdkRoute, '!storefrontFamily(garmentType)', 'Storefront validation must refuse catalog-only families');
+assertIncludes(sdkRoute, '!storefrontFamily(req.body.garment_type)', 'Direct submissions must recheck the public family independently of SDK validation');
+assertIncludes(sdkRoute, "error: 'ONE_PIECE_NOT_ENABLED'", 'Catalog-only dresses require a clear error');
 assertIncludes(sdkRoute, 'GARMENT_TYPE_MISMATCH', 'SDK route must reject upper/lower garment request mismatches');
 assertIncludes(sdkRoute, 'getExpectedCacheVersion(garmentType)', 'SDK route must validate cache version by garment type');
 assertIncludes(sdkRoute, "garment.status === 'pending'", 'Pending garments must be blocked');

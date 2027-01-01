@@ -9,9 +9,10 @@ type DrapixAITryOnProps = {
   productId: string;
   containerId?: string;
   baseUrl?: string;
-  garmentType?: 'upper' | 'lower';
-  garmentCategory?: 'jeans' | 'pants' | 'trousers' | 'shorts' | 'skirt' | 'leggings' | 'joggers';
+  garmentType?: DrapixAIInitOptions['garmentType'];
+  garmentCategory?: DrapixAIInitOptions['garmentCategory'];
   enableLowerBody?: boolean;
+  enableOnePiece?: boolean;
   quality?: 'standard';
   buttonText?: string;
   modalTitle?: string;
@@ -35,6 +36,7 @@ export default function DrapixAITryOn(props: DrapixAITryOnProps) {
     garmentType = 'upper',
     garmentCategory,
     enableLowerBody,
+    enableOnePiece,
     quality = 'standard',
     buttonText,
     modalTitle,
@@ -62,6 +64,7 @@ export default function DrapixAITryOn(props: DrapixAITryOnProps) {
           garmentType,
           garmentCategory,
           enableLowerBody,
+          enableOnePiece,
           quality,
           buttonText,
           modalTitle,
@@ -101,6 +104,7 @@ export default function DrapixAITryOn(props: DrapixAITryOnProps) {
     garmentType,
     garmentCategory,
     enableLowerBody,
+    enableOnePiece,
     quality,
     buttonText,
     modalTitle,

@@ -5,7 +5,7 @@ import { randomBytes, generateKeyPairSync } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { once } from 'node:events';
 import { spawnSync } from 'node:child_process';
-import { cells, packages, profile, sha } from './core.mjs';
+import { cells, garmentType, packages, profile, sha } from './core.mjs';
 import { caseHash } from './matrix.mjs';
 import { qualificationHandler } from './qualification.mjs';
 import { checkReceipt } from './staging.mjs';
@@ -15,14 +15,14 @@ const origin='https://staging.drapixai.com';
 const operator=()=> 'dpx_'+randomBytes(32).toString('base64url');
 const png=rgb=>sharp(rgb,{raw:{width:1,height:1,channels:3}}).png().toBuffer();
 
-async function fixture() {
+async function fixture(family='tops',mode='standard') {
   const {privateKey:signer,publicKey}=generateKeyPairSync('ed25519');
-  const keys={standard:operator()};
+  const keys={[mode]:operator()};
   const commit='c'.repeat(40);
   const person=await png(Buffer.from([8,4,2])),garment=await png(Buffer.from([1,2,3]));
-  const row={person_sha256:sha(person),garment_sha256:sha(garment),family:'tops',photo_type:'flat-lay'};
+  const row={person_sha256:sha(person),garment_sha256:sha(garment),family,photo_type:'flat-lay'};
   row.case_hash=caseHash(row);
-  const pins=Object.fromEntries(cells.map(k=>[k,k==='tops-standard'?packages.standard:null]));
+  const pins=Object.fromEntries(cells.map(k=>[k,k===family+'-'+mode?packages[mode]:null]));
   const scope={stage:'private-staging',audiences:[],billing:[],fineTunedPackageSha256:pins};
   const config={schema:'drapixai.step3.v1',task:'parity',releaseCommit:commit,apiImageSha256:sha('api'),
     inputSha256:sha('mock'),imageSha256:sha('runner'),privateQualification:true,synthetic:false,
@@ -31,7 +31,7 @@ async function fixture() {
     blindReviewComplete:true,adultConsent:true,exclusiveDevice:true,offline:true,encryptedStorage:true,
     maxDeltaMs:200,expiresAt:new Date(Date.now()+90000).toISOString(),productIds:{[row.case_hash]:'tee'},
     receiptPublicKey:publicKey.export({type:'spki',format:'der'}).toString('base64url'),
-    operatorKeySha256:{standard:sha(keys.standard)}};
+    operatorKeySha256:{[mode]:sha(keys[mode])}};
   const env={DRAPIXAI_PRIVATE_QUALIFICATION_ENABLED:'1',DRAPIXAI_API_ENVIRONMENT:'sandbox',
     DRAPIXAI_ENV:'offline-evaluation',DRAPIXAI_STEP3_API_IMAGE_SHA256:config.apiImageSha256,
     DRAPIXAI_TRYON_INTAKE_ENABLED:'0',DRAPIXAI_PUBLIC_REGISTRATION_ENABLED:'0',DRAPIXAI_PUBLIC_ENROLLMENT_ENABLED:'0',
@@ -66,13 +66,14 @@ test('qualification is disabled at startup and rejects live, connected or unappr
   assert.throws(()=>qualificationHandler({...opts,signer:generateKeyPairSync('ed25519').privateKey}),/OPERATOR_KEY/);
   opts.plan.scope.fineTunedPackageSha256['tops-standard']=null;
   assert.throws(()=>qualificationHandler(opts),/NO_ENABLED_CELL/);
-  opts.plan.scope.fineTunedPackageSha256['one-piece-standard']=packages.standard;
+  opts.plan.scope.fineTunedPackageSha256['tops-standard']=packages.standard;
+  opts.plan.scope.fineTunedPackageSha256['saree-standard']=packages.standard;
   assert.throws(()=>qualificationHandler(opts),/SDK_FAMILY_UNSUPPORTED/);
 });
 
 // Force every HTTP connection to loopback, even for requests with the wrong Host.
-export async function local(t) {
-  const f=await fixture();
+export async function local(t,family='tops',mode='standard') {
+  const f=await fixture(family,mode);
   const server=qualificationHandler(f.opts).listen(0,'127.0.0.1');
   await once(server,'listening');
   t.after(()=>server.close());
@@ -98,18 +99,20 @@ export async function local(t) {
   }
   async function session(sdk) {
     const challenge=randomBytes(32).toString('hex');
-    const response=await send(sdk?'/sdk/storefront-token':'/v1/tokens',f.opts.keys.standard,
+    const response=await send(sdk?'/sdk/storefront-token':'/v1/tokens',f.opts.keys[mode],
       {qualificationNonce:challenge,...(sdk?{channel:'web',productIds:['tee']}:{product_ids:['tee'],scopes:['api:tryon']})});
     assert.equal(response.status,200);
     const token=sdk?response.json().token:response.json().access_token;
     const queueNonce=sha(challenge);
     if(sdk){
-      assert.equal((await send('/sdk/validate',token,{productId:'tee'})).json().subscriptionQuality,'standard');
+      const validated=await send('/sdk/validate',token,{productId:'tee',garmentType:garmentType(family)});
+      assert.equal(validated.json().subscriptionQuality,mode);
+      assert.equal(validated.json().garmentType,garmentType(family));
       assert.equal((await send('/sdk/queue',token,{productId:'tee',queueNonce})).json().ready,true);
     }
     const submit=(patch={},person=f.person)=>{
       const form=new FormData();
-      for(const [k,v] of Object.entries({productId:'tee',garment_type:'upper',quality:'standard',
+      for(const [k,v] of Object.entries({productId:'tee',garment_type:garmentType(family),quality:mode,
         privacy_policy_version:'2026-10-18',shopper_consent:'true',...(sdk?{queueNonce}:{}),...patch})) form.set(k,v);
       form.set('person_image',new Blob([person],{type:'image/png'}),'fixture.png');
       return send(sdk?'/sdk/tryon':'/v1/tryons',token,form,
@@ -120,12 +123,13 @@ export async function local(t) {
   return {...f,send,session};
 }
 
-test('paired HTTP transports sign exact matching PNG and RGB, with idempotent, non-billable SDK delivery',async t=>{
-  const {opts:{plan},person,garment,row,jobs,send,session}=await local(t);
+for (const [family,mode] of [['tops','standard'],['one-piece','standard'],['one-piece','hd']])
+test(family+' '+mode+' signs matching PNG and RGB, with idempotent, non-billable SDK delivery',async t=>{
+  const {opts:{plan},person,garment,row,jobs,send,session}=await local(t,family,mode);
   assert.equal((await send('/health')).headers.get('x-drapixai-private-parity'),
     plan.commit+':'+plan.config.apiImageSha256+':sandbox:nonbillable:receipt-v1');
   const data={person,garment,caseHash:row.case_hash,photoType:row.photo_type,
-    profile:profile('tops','standard',parseInt(row.case_hash.slice(0,8),16))};
+    profile:profile(family,mode,parseInt(row.case_hash.slice(0,8),16))};
   const a=await session(false), b=await session(true);
   const direct=await a.submit(), sdk=await b.submit();
   assert.equal(direct.status,200);
@@ -153,6 +157,30 @@ test('paired HTTP transports sign exact matching PNG and RGB, with idempotent, n
     else headers.delete('x-drapixai-qualification-signature');
     assert.throws(()=>verify({...sdk,headers},'sdk',b.challenge),/SIGNATURE/);
   }
+});
+
+test('one-piece approval cannot authorize draped SKUs, another family or a disabled mode',async t=>{
+  const {opts,send,session,jobs}=await local(t,'one-piece');
+  const direct=await local(t,'one-piece');
+  const token=(await send('/sdk/storefront-token',opts.keys.standard,
+    {productIds:['tee'],channel:'web',qualificationNonce:sha('sku')})).json().token;
+  for (const type of [undefined,'upper','lower','saree'])
+    assert.equal((await send('/sdk/validate',token,{productId:'tee',garmentType:type})).status,403);
+  for (const value of ['sari','saree','dupatta','shawl','multi-wrap','multi_wrap','draped']) {
+    const {opts:bad,row}=await fixture('one-piece');
+    bad.plan.config.productIds[row.case_hash]='sku-'+value+'-01';
+    assert.throws(()=>qualificationHandler(bad),/APPROVED_SKUS/);
+    assert.throws(()=>garmentType(value),/GARMENT_FAMILY/);
+    for(const submit of [()=>session(true),()=>direct.session(false)]) {
+      assert.equal((await (await submit()).submit({garment_category:value})).status,403);
+      assert.equal((await (await submit()).submit({garment_type:value})).status,403);
+    }
+  }
+  for(const patch of [{garment_type:'upper'},{garment_type:'lower'},{quality:'hd'}])
+    assert.equal((await (await session(true)).submit(patch)).status,403);
+  assert.equal(jobs.length,0);
+  assert.equal(direct.jobs.length,0);
+  assert.equal((await (await session(true)).submit({garment_category:'dress'})).status,200);
 });
 
 test('private sessions refuse wrong identities, closed tiers, mismatched inputs and flag withdrawal before render',async t=>{

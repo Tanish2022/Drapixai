@@ -441,9 +441,11 @@
         productIdAttribute: options.productIdAttribute || 'data-drapix-product-id',
         buttonTargetSelector: options.buttonTargetSelector || '[data-drapix-button-slot]',
         baseUrl: sanitizeServiceUrl(options.baseUrl || window.DRAPIXAI_API_BASE_URL || window.location.origin),
-        garmentType: (options.garmentType || 'upper').toLowerCase(),
+        garmentType: options.garmentType === undefined ? 'upper'
+          : typeof options.garmentType === 'string' ? options.garmentType.toLowerCase() : '',
         garmentCategory: options.garmentCategory ? String(options.garmentCategory).toLowerCase() : '',
-        enableLowerBody: Boolean(options.enableLowerBody),
+        enableLowerBody: options.enableLowerBody === true,
+        enableOnePiece: options.enableOnePiece === true,
         quality: 'standard',
         buttonText: options.buttonText || 'Try On',
         modalTitle: options.modalTitle || 'DrapixAI Virtual Try-On',
@@ -487,11 +489,20 @@
       }
 
       if (!config.baseUrl) throw reportStartupError('INVALID_SERVICE_URL');
-      if (config.garmentType !== 'upper' && config.garmentType !== 'lower') {
+      if (['upper', 'lower', 'one-piece'].indexOf(config.garmentType) === -1) {
         throw reportStartupError('UNSUPPORTED_GARMENT_TYPE');
+      }
+      var garmentHint = (config.garmentCategory + ' ' + config.productId).normalize('NFKC').toLowerCase();
+      if (/(?:^|[^a-z0-9])(?:sarees?|saris?|dupattas?|shawls?|multi[\W_]*wrap(?:s|ped)?|drape[ds]?|draping)(?:$|[^a-z0-9])/.test(garmentHint) ||
+          (config.garmentType === 'one-piece' && config.garmentCategory &&
+            ['dress', 'jumpsuit', 'one_piece'].indexOf(config.garmentCategory) === -1)) {
+        throw reportStartupError('GARMENT_CATEGORY_UNSUPPORTED');
       }
       if (config.garmentType === 'lower' && !config.enableLowerBody) {
         throw reportStartupError('LOWER_BODY_NOT_ENABLED');
+      }
+      if (config.garmentType === 'one-piece' && !config.enableOnePiece) {
+        throw reportStartupError('ONE_PIECE_NOT_ENABLED');
       }
       if (options.quality && String(options.quality).toLowerCase() !== 'standard') {
         throw reportStartupError('INVALID_QUALITY');
@@ -530,7 +541,8 @@
           var response = await fetch(config.baseUrl + '/sdk/validate', {
             method: 'POST',
             headers: buildAuthorizationHeaders(credential, true),
-            body: JSON.stringify({ productId: config.productId }),
+            body: JSON.stringify({ productId: config.productId,
+              garmentType: config.garmentType === 'upper' ? undefined : config.garmentType }),
             signal: signal,
             redirect: 'error',
             cache: 'no-store'
@@ -549,6 +561,12 @@
       if (!validation.ok) {
         var validateErr = validation.body;
         throw reportStartupError(validateErr && (validateErr.message || validateErr.error) || 'VALIDATION_FAILED');
+      }
+      // Older storefront servers only validate the subscription. An opt-in
+      // alone cannot grant an additional family or even mount its button.
+      if (config.garmentType !== 'upper' && (!validation.body || validation.body.valid !== true ||
+          validation.body.garmentType !== config.garmentType)) {
+        throw reportStartupError(config.garmentType === 'lower' ? 'LOWER_BODY_NOT_ENABLED' : 'ONE_PIECE_NOT_ENABLED');
       }
       // The merchant subscription selects quality. An existing tab cannot
       // override it after a renewal because admission rechecks the account.

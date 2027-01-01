@@ -30,7 +30,7 @@ export const bottomsSummary = bottomsBeta
   ? 'Selected bottoms require private beta access and individual approval.'
   : `Bottoms are ${status(model.bottoms.status).toLowerCase()}.`;
 export const catalogFamilies = Object.values(garmentFamilies).join(', ');
-export const garmentSummary = `You can add ${catalogFamilies} to your catalog. ${qualityName} previews support approved tops. ${bottomsSummary} One-piece previews are ${status(model.dresses.status).toLowerCase()}.`;
+export const garmentSummary = `You can add ${catalogFamilies} to your catalog. ${qualityName} previews support approved tops. Bottoms and one-pieces are catalog only for shoppers. Private tests won’t turn on the try-on button in your store.${bottomsBeta ? '' : ' ' + bottomsSummary}`;
 export const garmentReview = [
   betaTops.length ? `Items that need extra review include ${list(betaTops)}.` : '',
   'Long kurtas are excluded.', unsupportedGarmentNotice,

@@ -118,7 +118,7 @@ export default function DocsPage() {
           </li>)}
         </ul>
         <p className="max-w-3xl text-sm leading-6">{garmentReview}</p>
-        <p className="mt-4 max-w-3xl leading-7">For a spreadsheet, use productId, productName, category and garmentType. For example, enter J01, Blue Jeans, jeans, lower. Use the <Link prefetch={false} href="/dashboard#catalog-import" className="font-semibold underline">dashboard CSV template</Link>. If you see “Catalog only”, upload that photo again when preparation opens.</p>
+        <p className="mt-4 max-w-3xl leading-7">For a spreadsheet, use productId, productName, category and garmentType. For example, enter J01, Blue Jeans, jeans, lower or D01, Blue Dress, dress, one-piece. Use the <Link prefetch={false} href="/dashboard#catalog-import" className="font-semibold underline">dashboard CSV template</Link>. If you see “Catalog only”, upload that photo again when preparation opens.</p>
       </section>
       <AgentInstallGuide />
       <section className="mx-auto max-w-[1440px] px-5 py-16 sm:px-8 lg:px-12">

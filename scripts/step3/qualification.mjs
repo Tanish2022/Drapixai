@@ -2,15 +2,14 @@
 // inference fallback. Only the operator launcher can supply the real worker.
 import { createRequire } from 'node:module';
 import { createPublicKey, randomBytes, randomInt, sign, timingSafeEqual } from 'node:crypto';
-import { check, checkProfile, checkQuality, checkSafety, digest, profile, sha } from './core.mjs';
+import { check, checkProfile, checkQuality, checkSafety, digest, garmentType, profile, sha } from './core.mjs';
 import { authorize, validWindow } from './bindings.mjs';
-import { checkOperatorKeys, requirePrivateWindow, signatureInput } from './qualification-auth.mjs';
+import { checkOperatorKeys, eligibleSku, requirePrivateWindow, signatureInput } from './qualification-auth.mjs';
 
 const require = createRequire(new URL('../../apps/api/package.json',import.meta.url));
 const web = 'https://staging.drapixai.com';
 const apiHost = 'staging-api.drapixai.com';
 const random = () => randomBytes(32).toString('hex');
-const type = {tops:'upper',bottoms:'lower','one-piece':'one-piece'};
 const ttl = 60_000;
 
 export function qualificationHandler({plan, keys, signer, render, env=process.env}) {
@@ -22,9 +21,11 @@ export function qualificationHandler({plan, keys, signer, render, env=process.en
     createPublicKey(signer).export({format:'der',type:'spki'}).toString('base64url')===
       c.receiptPublicKey,'OPERATOR_KEY');
   const express = require('express'), multer = require('multer'), sharp = require('sharp');
-  const upload = multer({storage:multer.memoryStorage(), limits:{
-    files:1,fileSize:10*1024*1024,fields:6,parts:8,fieldSize:256,fieldNameSize:48,
+  const upload = fields => multer({storage:multer.memoryStorage(), limits:{
+    files:1,fileSize:10*1024*1024,fields,parts:fields+2,fieldSize:256,fieldNameSize:48,
   }}).single('person_image');
+  const standardUpload=upload(6);
+  const onePieceUpload=upload(7); // optional dress/jumpsuit/one_piece field plus SDK queue nonce
   const app = express();
   app.disable('x-powered-by');
   app.disable('etag');
@@ -33,13 +34,14 @@ export function qualificationHandler({plan, keys, signer, render, env=process.en
   const catalog = new Map(), sessions = new Map();
   const run = sha(JSON.stringify(c));
   for (const row of pairs) {
+    const type=garmentType(row.family);
     const product = c.productIds[row.case_hash];
     for (const mode of ['standard','hd']) {
       const cell = row.family+'-'+mode;
       if (!scope.fineTunedPackageSha256[cell]) continue;
       const key = mode+':'+product;
-      check(typeof product==='string' && /^[\w.:-]{1,160}$/.test(product) && !catalog.has(key),'APPROVED_SKUS');
-      catalog.set(key,{row,product,mode});
+      check(eligibleSku(product) && !catalog.has(key),'APPROVED_SKUS');
+      catalog.set(key,{row,product,mode,type});
     }
   }
   let busy = false;
@@ -95,9 +97,11 @@ export function qualificationHandler({plan, keys, signer, render, env=process.en
   });
   app.post('/sdk/validate',json,(req,res)=>{
     const s=res.locals.session;
-    if (s.used || req.body?.productId!==s.product) return deny(res);
+    if (s.used || req.body?.productId!==s.product ||
+        (req.body.garmentType===undefined ? 'upper' : req.body.garmentType)!==s.type ||
+        Object.keys(req.body).some(k=>k!=='productId' && k!=='garmentType')) return deny(res);
     s.validated=true;
-    res.json({valid:true,subscriptionQuality:s.mode,queueEnabled:true});
+    res.json({valid:true,garmentType:s.type,subscriptionQuality:s.mode,queueEnabled:true});
   });
   app.post('/sdk/queue',json,(req,res)=>{
     const s=res.locals.session;
@@ -125,7 +129,8 @@ export function qualificationHandler({plan, keys, signer, render, env=process.en
     const release=()=>{busy=false;};
     const aborted=()=>release();
     req.once('aborted',aborted);
-    upload(req,res,error=>{
+    const parse=s.type==='one-piece' && s.path==='sdk' ? onePieceUpload : standardUpload;
+    parse(req,res,error=>{
       req.off('aborted',aborted);
       if (req.aborted) return;
       if (error) { release(); return deny(res); }
@@ -137,10 +142,13 @@ export function qualificationHandler({plan, keys, signer, render, env=process.en
     const {row,product,mode,path,challenge}=s;
     const body=req.body;
     const person=req.file?.buffer;
+    const subcategory=body.garment_category;
+    const hasSubtype=subcategory!==undefined;
+    if (hasSubtype && (s.type!=='one-piece' || !['dress','jumpsuit','one_piece'].includes(subcategory))) return deny(res);
     if (!person || req.file.mimetype!=='image/png' || sha(person)!==row.person_sha256 ||
-      body.productId!==product || body.garment_type!==type[row.family] || body.quality!==mode ||
+      body.productId!==product || body.garment_type!==s.type || body.quality!==mode ||
       body.privacy_policy_version!=='2026-10-18' || body.shopper_consent!=='true' ||
-      body.queueNonce!==s.queue || Object.keys(body).length!==(path==='sdk'?6:5)) return deny(res);
+      body.queueNonce!==s.queue || Object.keys(body).length!==(path==='sdk'?6:5)+Number(hasSubtype)) return deny(res);
     requirePrivateWindow(env,c);
     validWindow(c,12000);
     check(s.until>Date.now(),'SESSION');

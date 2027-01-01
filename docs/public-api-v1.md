@@ -97,7 +97,7 @@ Use these values only for the existing test configuration and reconciliation. Pr
 | Pay-as-you-go API | ₹8 per confirmed REST delivery, billed monthly in INR | Metered, no subscription or base fee |
 | Enterprise | Custom | By agreement |
 
-You can add Tops, Bottoms, Full Body / One-Pieces to your catalog. Standard previews support approved tops. Selected bottoms require private beta access and individual approval. One-piece previews are in development. Items that need extra review include short kurti, hoodie, sweatshirt. Long kurtas are excluded. Not supported in this version: Sarees, dupattas, shawls, and other draped or multi-wrap garments (as well as complex multi-layer outfits and outerwear).
+You can add Tops, Bottoms, Full Body / One-Pieces to your catalog. Standard previews support approved tops. Bottoms and one-pieces are catalog only for shoppers. Private tests won’t turn on the try-on button in your store. Items that need extra review include short kurti, hoodie, sweatshirt. Long kurtas are excluded. Not supported in this version: Sarees, dupattas, shawls, and other draped or multi-wrap garments (as well as complex multi-layer outfits and outerwear).
 <!-- product-catalog:end -->
 
 One unit is consumed on the first valid delivery confirmation for a successful, publishable result. The following do not consume another unit:

@@ -1,8 +1,8 @@
 import { createRequire } from 'node:module';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { authenticateReceipt, checkOperatorKeys } from './qualification-auth.mjs';
+import { authenticateReceipt, checkOperatorKeys, eligibleSku } from './qualification-auth.mjs';
 import { execFileSync } from 'node:child_process';
-import { check, checkProfile, checkQuality, checkSafety, digest, sha } from './core.mjs';
+import { check, checkProfile, checkQuality, checkSafety, digest, garmentType, sha } from './core.mjs';
 import { browserAdapter } from './speed.mjs';
 import { privateFile, repo, takeExecution, validWindow } from './bindings.mjs';
 import { websiteRoutes } from '../lib/website-routes.mjs';
@@ -70,8 +70,7 @@ function parityConfig({scope,config:c,pairs}) {
     const mode=cell.endsWith('-hd')?'hd':'standard';
     check(typeof keys[mode]==='string' && /^dpx_[\w-]{43}$/.test(keys[mode]),'SANDBOX_KEY');
     const ids=pairs.filter(row=>cell===row.family+'-'+mode).map(row=>c.productIds?.[row.case_hash]);
-    check(ids.length===50 && new Set(ids).size===50 && ids.every(id=>typeof id==='string' &&
-      /^[\w.:-]{1,160}$/.test(id)),'APPROVED_SKUS');
+    check(ids.length===50 && new Set(ids).size===50 && ids.every(eligibleSku),'APPROVED_SKUS');
   }
   return keys;
 }
@@ -86,7 +85,9 @@ export async function preflight(plan) {
   }
 }
 
-const garmentType=f=>({'tops':'upper','bottoms':'lower','one-piece':'one-piece'})[f];
+export function sdkGarmentOptions(family) {
+  return {garmentType:garmentType(family),enableLowerBody:family==='bottoms',enableOnePiece:family==='one-piece'};
+}
 export function checkReceipt({bytes,headers},input,path,plan) {
   const raw=headers.get('x-drapixai-qualification-receipt');
   check(raw && /^[\w-]{1,8192}$/.test(raw) && headers.get('content-type')?.split(';')[0]==='image/png' &&
@@ -162,7 +163,7 @@ async function sdk(args,key,productId,browser,sdkHash) {
       document.body.prepend(div);
       await window.DrapixAI.init(options);
     },{storefrontToken:auth.token,productId,baseUrl:api,enableDownload:false,
-      containerId:'step3-sdk',garmentType:garmentType(p.family),enableLowerBody:p.family==='bottoms'});
+      containerId:'step3-sdk',...sdkGarmentOptions(p.family)});
     await page.locator('#step3-sdk [data-drapix-launcher]').click();
     await page.locator('#drapix-person').setInputFiles({name:'input.png',mimeType:'image/png',buffer:args.person});
     await page.locator('#drapix-consent').check();

@@ -4,6 +4,10 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export const families = ['tops', 'bottoms', 'one-piece'];
+export function garmentType(family) {
+  check(families.includes(family),'GARMENT_FAMILY');
+  return {tops:'upper',bottoms:'lower','one-piece':'one-piece'}[family];
+}
 export const modes = ['standard', 'hd'];
 export const cells = families.flatMap(f => modes.map(m => f + '-' + m));
 export const packages = Object.freeze({

@@ -8,9 +8,10 @@ declare global {
     productId: string;
     containerId?: string;
     baseUrl?: string;
-    garmentType?: 'upper' | 'lower';
-    garmentCategory?: 'jeans' | 'pants' | 'trousers' | 'shorts' | 'skirt' | 'leggings' | 'joggers';
+    garmentType?: 'upper' | 'lower' | 'one-piece';
+    garmentCategory?: 'jeans' | 'pants' | 'trousers' | 'shorts' | 'skirt' | 'leggings' | 'joggers' | 'dress' | 'jumpsuit' | 'one_piece';
     enableLowerBody?: boolean;
+    enableOnePiece?: boolean;
     quality?: 'standard';
     autoAttach?: boolean;
     productSelector?: string;

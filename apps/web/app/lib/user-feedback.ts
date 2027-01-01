@@ -47,6 +47,7 @@ const messages: Record<string, string> = {
   GARMENT_CATEGORY_UNSUPPORTED: unsupportedGarmentNotice,
   GARMENT_ID_IN_USE: 'Choose a new label for this photo.',
   LOWER_BODY_NOT_ENABLED: 'Bottoms previews are unavailable for this account. Choose a top to continue.',
+  ONE_PIECE_NOT_ENABLED: 'One-piece outfits are catalog only. Choose an approved top for try-on.',
   GARMENT_NOT_APPROVED: 'This garment needs preparation or review before it can be used.',
   GARMENT_PENDING_APPROVAL: 'This garment is awaiting review. Check its status before continuing.',
   GARMENT_NOT_READY: 'This garment is not ready yet. Check its preparation status.',
