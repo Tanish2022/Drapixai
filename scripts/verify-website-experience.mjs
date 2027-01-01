@@ -162,6 +162,10 @@ const run = async () => {
     ]);
     assert.equal(session.status(), 200);
     assert.equal(document.status(), 200);
+    if (destination === '/admin') {
+      assert.equal(document.headers()['cache-control'], 'no-store, private');
+      assert.equal(document.headers().pragma, 'no-cache');
+    }
   };
   const verifyMerchantSignIn = async () => {
     await go('/dashboard#catalog-import');
@@ -193,6 +197,26 @@ const run = async () => {
     await page.getByRole('region', {name:'Customer lookup'}).getByLabel('Customer ID').waitFor();
     assert.equal(new URL(page.url()).pathname, '/admin');
     pass('Signing in after the protected admin redirect loads a fresh admin document and customer lookup without a manual refresh');
+    // Use a second tab in the signed-in browser so Chromium handles the
+    // secure, HTTP-only session cookie and the original 307 is observable.
+    const probe = await context.newPage();
+    try {
+      for (const [reply, status] of [[{status:503}, 503], [{body:{...terms,accepted:false}}, 307]]) {
+        overrides.set('GET /auth/terms', reply);
+        const [response] = await Promise.all([
+          probe.waitForResponse(r => r.url() === origin + '/admin' && r.request().isNavigationRequest()),
+          probe.goto(origin+'/admin', {waitUntil:'commit'}),
+        ]);
+        assert.equal(response.status(), status);
+        assert.equal(response.headers()['cache-control'], 'no-store, private');
+        assert.equal(response.headers().pragma, 'no-cache');
+        if (status === 307) assert.equal(new URL(response.headers().location, origin).pathname, '/auth/terms');
+      }
+    } finally {
+      overrides.delete('GET /auth/terms');
+      await probe.close();
+    }
+    pass('Admin HTML, terms redirects and access-check outages prevent caching');
   };
   const {publicRoutes,protectedRoutes} = await import('./lib/website-routes.mjs');
   if (process.argv.includes('--speed') || process.argv.includes('--speed-mobile') || process.argv.includes('--with-speed')) {

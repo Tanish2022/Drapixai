@@ -52,8 +52,15 @@ const buildContentSecurityPolicy = (nonce: string, pathname: string) => {
   ].join('; ');
 };
 
+const isAdminRoute = (pathname: string) => pathname === '/admin' || pathname.startsWith('/admin/');
+
 const withCsp = (response: NextResponse, policy: string, pathname: string) => {
   response.headers.set('Content-Security-Policy', policy);
+  // Apply before returning redirects and access errors as well as rendered pages.
+  if (isAdminRoute(pathname) || pathname === '/admin-access' || pathname === '/admin-access/') {
+    response.headers.set('Cache-Control', 'no-store, private');
+    response.headers.set('Pragma', 'no-cache');
+  }
   if (!discoveryPolicy.publicIndexingEnabled() || !discoveryPage(pathname)) {
     response.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
   }
@@ -77,7 +84,7 @@ export async function proxy(req: NextRequest) {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store' },
     }), policy, pathname);
   }
-  const isProtectedAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
+  const isProtectedAdminRoute = isAdminRoute(pathname);
   const isProtectedMerchantRoute = ['/onboarding', '/dashboard', '/settings', '/subscription', '/sdk-install', '/shopify/connect']
     .some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`));
   let accountKey = '';

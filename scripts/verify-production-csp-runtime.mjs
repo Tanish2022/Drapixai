@@ -12,6 +12,11 @@ let serverFailure;
 let serverExited = false;
 let stopped;
 
+function assertPrivateAdminResponse(response) {
+  assert.equal(response.headers.get('cache-control'), 'no-store, private', 'Admin responses must never be cached');
+  assert.equal(response.headers.get('pragma'), 'no-cache', 'Admin responses must disable legacy caches');
+}
+
 try {
   if (origin) {
     const url = new URL(origin);
@@ -55,6 +60,20 @@ try {
     await delay(200);
   }
 
+  // Following the redirect would check the sign-in page instead of the 307.
+  for (const method of ['GET', 'HEAD']) {
+    const response = await fetch(`${origin}/admin`, {
+      method, redirect: 'manual', signal: AbortSignal.timeout(10000),
+    });
+    await response.body?.cancel();
+    assert.equal(response.status, 307, `${method} /admin: expected sign-in redirect`);
+    const target = new URL(response.headers.get('location'), origin);
+    assert.equal(target.pathname, '/admin-access');
+    assert.equal(target.searchParams.get('next'), '/admin');
+    assertPrivateAdminResponse(response);
+  }
+  console.log('PASS /admin: signed-out GET and HEAD redirects are private and never stored');
+
   const nonces = new Set();
   for (const route of ['/', '/privacy', '/pricing', '/auth/login', '/admin-access']) {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -64,6 +83,7 @@ try {
         headers: { 'x-nonce': 'caller-controlled', 'content-security-policy': "script-src 'unsafe-inline'" },
       });
       assert.equal(response.status, 200, `${route}: HTTP status`);
+      if (route === '/admin-access') assertPrivateAdminResponse(response);
       const csp = response.headers.get('content-security-policy') || '';
       assert.ok(!/'unsafe-(?:inline|eval)'/.test(csp), `${route}: unsafe CSP source`);
       assert.match(csp, /frame-ancestors 'none'/);
