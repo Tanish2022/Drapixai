@@ -1564,7 +1564,18 @@ assertIncludes(privateRedisStartup, 'save ""', 'RunPod Redis must not persist qu
 assertIncludes(runpodRedisStart, 'runtime/redis', 'RunPod Redis runtime files must stay outside the source tree');
 assertIncludes(aiRequirements, 'python-multipart==0.0.32', 'Public AI uploads must use the patched multipart parser');
 assertIncludes(aiRequirements, 'requests==2.34.2', 'AI outbound HTTP must use the patched Requests release');
-assertIncludes(aiRequirements, 'pillow==13.0.0', 'Public image decoding must use the patched Pillow release');
+const pillowVersion = '13.1.0';
+for (const [profile, source] of Object.entries({
+  stock: aiRequirements,
+  drapVton: read('drapixai_ai/requirements.drap-vton.txt'),
+  securityCandidate: read('drapixai_ai/requirements.security-candidate.txt'),
+  rtxCandidate: read('drapixai_ai/requirements.rtx-pro-6000.security-candidate.txt'),
+  cpuValidation: launchWorkflow,
+})) {
+  const pins = source.split('\n').map(line => line.trim()).filter(line => /^pillow\b/i.test(line));
+  assert.deepStrictEqual(pins, [`pillow==${pillowVersion}`], `${profile} must pin the reviewed Pillow release exactly once`);
+}
+console.log('PASS Pillow version matches across serving, offline evaluation, security candidates and CPU validation');
 assertIncludes(aiRequirements, 'matplotlib==3.10.8', 'AI runtime must not install the yanked Matplotlib 3.9.1 release');
 assertIncludes(aiRequirements, 'transformers==5.25.0', 'Pin the reviewed transformers runtime');
 assertIncludes(aiRequirements, 'diffusers==0.43.0', 'Pin the reviewed diffusers runtime');
@@ -1875,7 +1886,7 @@ assertIncludes(aiDockerfile, 'apt-get purge -y linux-libc-dev', 'AI serving imag
 assertIncludes(aiDockerfile, '/usr/local/lib/python3.12/dist-packages/pillow-*', 'AI serving images must remove the stale base Pillow distribution.');
 assertIncludes(aiDockerfile, '/usr/local/lib/python3.12/dist-packages/urllib3-*', 'AI serving images must remove the stale base urllib3 distribution.');
 assertIncludes(aiDockerfile, "module_path.is_relative_to(venv)", 'AI image builds must prove security-sensitive Python imports resolve from the patched venv.');
-assertIncludes(aiDockerfile, "'pillow': '13.0.0'", 'AI image builds must assert the patched Pillow version.');
+assertIncludes(aiDockerfile, `'pillow': '${pillowVersion}'`, 'AI image builds must assert the patched Pillow version.');
 assertIncludes(aiDockerfile, "'urllib3': '2.8.1'", 'AI image builds must assert the patched urllib3 version.');
 assertNotIncludes(validateEnv, 'fi  require_equals', 'AI environment validation must keep the RTX guard as valid Bash syntax');
 assertIncludes(validateEnv, 'DRAPIXAI_GPU_PRESET:-}" == "rtx-pro-6000-blackwell', 'Digest pinning must apply to the RTX production preset without breaking the legacy reference runtime');

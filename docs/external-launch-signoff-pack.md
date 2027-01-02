@@ -14,7 +14,7 @@
 
 The 2 January 2027 preparation scorecard at `2e846bc` recorded **0 VERIFIED / 5 PARTIAL / 4 BLOCKED_EXTERNAL / 13 PENDING_LIVE_RUN**. The formal [release evidence gates](../deploy/launch-gates.json) still showed **22 pending**. The checks below apply only to the systems and revisions tested. No approval carries forward to a new commit.
 
-- [ ] **Upstream security fixes — Blocked.** GitHub Actions run `53150436505` at `2e846bc` flagged Pillow `13.0.0` (`GHSA-rr9w-vmjp-9cg9`) in the AI dependency audit and Debian 13 `libc6` `2.41-12+deb13u6` (`CVE-2026-146838`) in both application images. Require patched dependencies and passing dependency and image scans on the release candidate.
+- [ ] **Dependency and image security — Blocked.** The AI requirements now pin [Pillow 13.1.0](https://github.com/python-pillow/Pillow/blob/13.1.0/docs/releasenotes/13.1.0.rst), which addresses `GHSA-rr9w-vmjp-9cg9`. Verify the installed version in the release image and retain the passing dependency audit. Debian 13 `libc6` `2.41-12+deb13u6` remains affected by [CVE-2026-146838](https://security-tracker.debian.org/tracker/CVE-2026-146838) in both application images. Require patched images and passing scans on the exact release candidate.
 
 ## Company and contact
 

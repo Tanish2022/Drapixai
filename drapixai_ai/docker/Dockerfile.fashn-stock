@@ -103,7 +103,7 @@ for distribution, expected in {
     'huggingface_hub': '2.8.0',
     'safetensors': '0.8.0',
     'msgpack': '1.2.4',
-    'pillow': '13.0.0',
+    'pillow': '13.1.0',
     'urllib3': '2.8.1',
 }.items():
     installed = version(distribution)

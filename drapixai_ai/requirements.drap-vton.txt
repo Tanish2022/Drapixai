@@ -9,7 +9,7 @@ transformers==5.25.0
 huggingface-hub==2.8.0
 safetensors==0.8.0
 einops==0.7.0
-pillow==13.0.0
+pillow==13.1.0
 matplotlib==3.10.8
 numpy==2.3.5
 opencv-python==4.13.0.92
