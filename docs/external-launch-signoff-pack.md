@@ -12,9 +12,11 @@
 
 ## Release status · Hold
 
-The 2 January 2027 preparation scorecard at `2e846bc` recorded **0 VERIFIED / 5 PARTIAL / 4 BLOCKED_EXTERNAL / 13 PENDING_LIVE_RUN**. The formal [release evidence gates](../deploy/launch-gates.json) still showed **22 pending**. The checks below apply only to the systems and revisions tested. No approval carries forward to a new commit.
+The [Launch readiness run for `22e4bca`](https://github.com/Tanish2022/Drapixai/actions/runs/53298008741) passed all five active CI jobs (Application, Secret scan, AI contracts, Offline ZAP and Container scan). The checkpoint job was skipped. The two earlier CI blockers are resolved for that revision.
 
-- [ ] **Dependency and image security — Blocked.** The AI requirements now pin [Pillow 13.1.0](https://github.com/python-pillow/Pillow/blob/13.1.0/docs/releasenotes/13.1.0.rst), which addresses `GHSA-rr9w-vmjp-9cg9`. Verify the installed version in the release image and retain the passing dependency audit. Debian 13 `libc6` `2.41-12+deb13u6` remains affected by [CVE-2026-146838](https://security-tracker.debian.org/tracker/CVE-2026-146838) in both application images. Require patched images and passing scans on the exact release candidate.
+- **Pillow.** [`2e58a71`](https://github.com/Tanish2022/Drapixai/commit/2e58a7186b17477e3d21a8fe84732b883e85f4ce) pinned Pillow 13.1.0 for `GHSA-rr9w-vmjp-9cg9`. The AI dependency audit passed on `22e4bca`.
+- **API and web.** [`22e4bca`](https://github.com/Tanish2022/Drapixai/commit/22e4bca42118b0ea6b1729c39856321a3c3fd9dd) moved both runtimes to Ubuntu 24.04 LTS with `libc6 2.39-0ubuntu8.14` for `CVE-2026-146838` and OpenSSL `3.0.13-0ubuntu3.18`. Both image scans found zero HIGH or CRITICAL vulnerabilities.
+- [ ] **Production image approval remains pending.** Verify the installed Pillow version in the standalone AI image. Check its approved base digest, profile and revision. Retain scans of the exact API, web and AI release images and obtain independent review. Recheck all [release evidence gates](../deploy/launch-gates.json) for the final clean commit. CI results do not transfer approvals or authorize launch.
 
 ## Company and contact
 
