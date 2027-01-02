@@ -11,5 +11,5 @@ export function waitlistActive(env: NodeJS.ProcessEnv = process.env): boolean {
   catch { return true; }
 }
 
-export const registrationClosed = () =>
-  process.env.DRAPIXAI_PUBLIC_REGISTRATION_ENABLED !== '1' || waitlistActive();
+export const registrationClosed = (env: NodeJS.ProcessEnv = process.env) =>
+  env.DRAPIXAI_PUBLIC_REGISTRATION_ENABLED !== '1' || waitlistActive(env);

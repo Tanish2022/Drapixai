@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { tmpdir } from 'node:os';
+import { registrationClosed } from '../lib/edge-control';
 import ts from 'typescript';
 import { getSmtpTransportOptions } from '../services/emailer';
 
@@ -40,6 +42,7 @@ export const verifyEmailFailureRoutes = async () => {
       '../lib/rate-limit':{createRateLimitMiddleware:()=>(
         _req: unknown, _res: unknown, next: () => unknown,
       )=>next()},
+      '../lib/edge-control':{registrationClosed:()=>registrationClosed(env)},
       '../lib/verification':verification,
       '../services/emailer':{
         assertSmtpConfiguration:()=>getSmtpTransportOptions(env),
@@ -73,6 +76,18 @@ export const verifyEmailFailureRoutes = async () => {
   assert.equal(pending.length,0);
   assert.equal((await call('/register',{})).status,403);
   env.DRAPIXAI_PUBLIC_REGISTRATION_ENABLED = '1';
+  const control = fs.mkdtempSync(path.join(tmpdir(), 'email-waitlist-'));
+  try {
+    env.DRAPIXAI_EDGE_CONTROL_DIR = control;
+    fs.writeFileSync(path.join(control, 'mode'), 'waitlist\n');
+    assert.deepEqual(await call('/register/request-otp',{email:'waiting@example.invalid'}),generic);
+    assert.equal((await call('/register',{})).status,403);
+    assert.deepEqual({pending:pending.length,lookups,issued},{pending:0,lookups:0,issued:0});
+    console.log('PASS waitlist overrides signup without user lookup, code issuance or queued mail');
+  } finally {
+    delete env.DRAPIXAI_EDGE_CONTROL_DIR;
+    fs.rmSync(control,{recursive:true,force:true});
+  }
   // Control the event loop instead of comparing noisy wall-clock durations.
   for (const host of ['smtp.example.invalid', '']) {
     env.SMTP_HOST = host;
