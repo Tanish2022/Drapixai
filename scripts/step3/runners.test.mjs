@@ -160,7 +160,7 @@ function load(t,patch={}) {
   let now=Date.UTC(2020,0,1);
   const time={now:()=>now,sleep:async ms=>{now+=ms;}};
   const stores=['alpha','beta','gamma'].map(sha);
-  const metric={temperatureC:72,totalMiB:96000,usedMiB:6000,offsetMs:0.3};
+  const metric={temperatureC:72,powerLimitW:600,totalMiB:96000,usedMiB:6000,offsetMs:0.3,...patch.metric};
   let i=0;
   const adapter={stores,sample:async()=>metric,access:async({store})=>
     Object.fromEntries(stores.map(k=>[k,k===store?'owner':'denied'])),
@@ -183,8 +183,9 @@ test('398 of 400 passes with 100 four-client bursts and one image per GPU call',
 });
 test('batching, unsafe delivery, warnings, tenant routing, telemetry and timing fail closed',async t=>{
   for(const receipt of [{batchSize:4},{safe:false},{score:.949},{warnings:['warning']},{store:sha('other')},
-    {transientOnly:false},{resultId:sha('reused')},{peak:{temperatureC:82}},
-    {peak:{temperatureC:71,offsetMs:1}},{peak:{temperatureC:71,offsetMs:0,usedMiB:81,totalMiB:100}}]){
+    {transientOnly:false},{resultId:sha('reused')},
+    {peak:{temperatureC:71,powerLimitW:600,offsetMs:1}},
+    {peak:{temperatureC:71,powerLimitW:600,offsetMs:0,usedMiB:81,totalMiB:100}}]){
     await assert.rejects(runBurst(load(t,{receipt})),/STEP3_/);
   }
   await assert.rejects(runBurst(load(t,{duration:12001})),/LATENCY/);
@@ -196,6 +197,23 @@ test('batching, unsafe delivery, warnings, tenant routing, telemetry and timing 
   const sample=drift.adapter.sample;
   drift.adapter.sample=async()=>({...await sample(),usedMiB:6000+(++count>1?1:0)});
   await assert.rejects(runBurst(drift),/VRAM_GROWTH/);
+});
+test('600 W capacity allows 86°C and rejects thermal faults on the first sample or peak',async t=>{
+  const result=await runBurst(load(t,{metric:{temperatureC:86}}));
+  assert.equal(result.stats.peakC,86);
+  assert.equal(result.stats.completed,400);
+  for(const [temperatureC,error] of [[88,/STEP3_TEMPERATURE/],[89,/STEP3_TEMPERATURE/],
+    [90,/STEP3_THERMAL_HARD_STOP/],[94,/STEP3_THERMAL_HARD_STOP/]]){
+    const f=load(t,{metric:{temperatureC}});
+    f.adapter.request=async()=>assert.fail('unsafe launch');
+    await assert.rejects(runBurst(f),error);
+    const g=load(t);
+    const peak={...await g.adapter.sample(),temperatureC};
+    await assert.rejects(runBurst(load(t,{receipt:{peak}})),error);
+  }
+  for(const powerLimitW of [undefined,450,601]){
+    await assert.rejects(runBurst(load(t,{metric:{temperatureC:86,powerLimitW}})),/STEP3_POWER_LIMIT/);
+  }
 });
 test('stop and resume preserves checkpoints but cannot combine two incomplete windows',async t=>{
   const f=load(t);
@@ -211,8 +229,8 @@ test('stop and resume preserves checkpoints but cannot combine two incomplete wi
 });
 test('telemetry failure leaves a stop record and no completed soak',async t=>{
   const f=load(t);
-  f.adapter.sample=async()=>({temperatureC:82});
-  await assert.rejects(runSoak(f),/TEMPERATURE/);
+  f.adapter.sample=async()=>({temperatureC:90});
+  await assert.rejects(runSoak(f),/THERMAL_HARD_STOP/);
   assert.equal(JSON.parse(readFileSync(join(f.out,'progress.jsonl'),'utf8').trim().split('\n').at(-1)).type,'stop');
 });
 function web(t) {

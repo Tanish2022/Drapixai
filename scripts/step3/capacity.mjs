@@ -16,12 +16,16 @@ function validateStores(adapter) {
 }
 
 function telemetry(t) {
-  const { usedMiB, totalMiB, temperatureC, offsetMs } = t;
-  check(Number.isFinite(temperatureC) && temperatureC > 0 && temperatureC < 82, 'TEMPERATURE');
+  const { usedMiB, totalMiB, temperatureC, powerLimitW, offsetMs } = t;
+  // Match offline_worker.py for both interval peaks and warmed samples.
+  check(Number.isFinite(temperatureC) && temperatureC > 0, 'TEMPERATURE');
+  check(temperatureC < 90, 'THERMAL_HARD_STOP');
+  check(temperatureC < 88, 'TEMPERATURE');
+  check(powerLimitW === 600, 'POWER_LIMIT');
   check(Number.isFinite(offsetMs) && Math.abs(offsetMs) < 1, 'CLOCK_OFFSET');
   check(Number.isFinite(totalMiB) && Number.isFinite(usedMiB) && usedMiB > 0 &&
     usedMiB <= totalMiB * 0.8, 'VRAM_HEADROOM');
-  return { usedMiB, totalMiB, temperatureC, offsetMs };
+  return { usedMiB, totalMiB, temperatureC, powerLimitW, offsetMs };
 }
 
 function start(commit, adapter, out, time, file) {

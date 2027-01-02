@@ -1,5 +1,6 @@
 """Private, stdin-only bridge to the reviewed offline engine. No HTTP or billing."""
 import base64
+import ctypes
 import hashlib
 import io
 import json
@@ -12,6 +13,12 @@ import re
 import subprocess
 import sys
 import threading
+
+
+IDLE_LIMIT_C = 70
+ABORT_C = 88
+HARD_LIMIT_C = 90
+POWER_LIMIT_W = 600
 
 
 def require(condition):
@@ -27,15 +34,63 @@ def command(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=2).strip()
 
 
+class XidEvents:
+    """Subscribe before starting children. No host kernel-log access or CUDA context needed."""
+    # NVIDIA nvml.h, nvmlEventSetWait_v2. Only a timeout means no critical Xid.
+    CRITICAL_XID = 0x8
+    TIMEOUT = 10
+
+    class Data(ctypes.Structure):
+        _fields_ = [("device", ctypes.c_void_p), ("eventType", ctypes.c_ulonglong),
+                    ("eventData", ctypes.c_ulonglong), ("gpuInstanceId", ctypes.c_uint),
+                    ("computeInstanceId", ctypes.c_uint)]
+
+    def __init__(self, uuid):
+        self.lib = ctypes.CDLL("libnvidia-ml.so.1")
+        self.events = ctypes.c_void_p()
+        device = ctypes.c_void_p()
+        require(self.lib.nvmlInit_v2() == 0)
+        try:
+            require(self.lib.nvmlDeviceGetHandleByUUID(uuid.encode("ascii"), ctypes.byref(device)) == 0)
+            require(self.lib.nvmlEventSetCreate(ctypes.byref(self.events)) == 0)
+            require(self.lib.nvmlDeviceRegisterEvents(
+                device, ctypes.c_ulonglong(self.CRITICAL_XID), self.events) == 0)
+        except BaseException:
+            self.close()
+            raise
+
+    def check(self):
+        result = self.lib.nvmlEventSetWait_v2(self.events, ctypes.byref(self.Data()), 0)
+        if result != self.TIMEOUT:
+            raise RuntimeError("STEP3_XID" if result == 0 else "STEP3_XID_MONITOR")
+
+    def close(self):
+        if self.events.value:
+            self.lib.nvmlEventSetFree(self.events)
+        self.lib.nvmlShutdown()
+
+
 def monitor_sample(pids):
     def smi(query):
         return command("nvidia-smi", "--query-" + query, "--format=csv,noheader,nounits")
 
-    raw = smi("gpu=uuid,name,temperature.gpu,memory.used,memory.total,utilization.gpu")
+    raw = smi("gpu=uuid,name,temperature.gpu,memory.used,memory.total,utilization.gpu,"
+              "enforced.power.limit,clocks_event_reasons.hw_slowdown,"
+              "clocks_event_reasons.hw_thermal_slowdown,clocks_event_reasons.hw_power_brake_slowdown,"
+              "clocks_event_reasons.sw_thermal_slowdown")
     require("\n" not in raw)
-    uuid, name, temp, used, total, utilization = (s.strip() for s in raw.split(","))
+    uuid, name, temp, used, total, utilization, power, *slowdowns = (s.strip() for s in raw.split(","))
+    temp = int(temp)
+    # Stop on the first reading. Never wait for the independent host guard's 15 s timer.
+    if temp >= HARD_LIMIT_C:
+        raise RuntimeError("STEP3_THERMAL_HARD_STOP")
+    if temp >= ABORT_C:
+        raise RuntimeError("STEP3_TEMPERATURE")
+    require(temp > 0 and (pids or temp < IDLE_LIMIT_C))
     require("RTX PRO 6000" in name.upper() and 0 <= int(utilization) <= 100)
-    require(0 < int(temp) < (82 if pids else 70) and 0 <= int(used) <= int(total) * .8)
+    power = float(power)
+    require(power == POWER_LIMIT_W and slowdowns == ["Not Active"] * 4)
+    require(int(total) > 0 and 0 <= int(used) <= int(total) * .8)
     active = {int(v) for v in smi("compute-apps=pid").splitlines()}
     require(active <= pids and (pids or int(utilization) == 0))
     tracking = command("chronyc", "-n", "tracking")
@@ -43,18 +98,20 @@ def monitor_sample(pids):
     value = re.search(r"System time\s*:\s*([0-9.]+) seconds (slow|fast)", tracking)
     offset = float(value[1]) * (1000 if value[2] == "fast" else -1000)
     require(abs(offset) < 1)
-    return uuid, dict(temperatureC=int(temp), usedMiB=int(used), totalMiB=int(total), offsetMs=offset)
+    return uuid, dict(temperatureC=temp, powerLimitW=int(power),
+                      usedMiB=int(used), totalMiB=int(total), offsetMs=offset)
 
 
 class Watch:
     def __init__(self):
         self.pids = set()
         self.uuid, self.current = monitor_sample(self.pids)
+        self.xids = XidEvents(self.uuid)
         self.lock = threading.Lock()
         self.peak = None
         self.stop = threading.Event()
-        self.watch = threading.Thread(target=self.run, daemon=True)
-        self.watch.start()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
 
     def run(self):
         while not self.stop.wait(.35):
@@ -67,6 +124,7 @@ class Watch:
 
     def refresh(self):
         uuid, sample = monitor_sample(self.pids)
+        self.xids.check()
         require(uuid == self.uuid and sample["totalMiB"] == self.current["totalMiB"])
         self.current = sample
         if self.peak:
@@ -82,6 +140,7 @@ class Watch:
 
     def high(self):
         with self.lock:
+            self.refresh()
             return self.peak.copy()
 
 
@@ -166,7 +225,6 @@ def run_group(pipe, engine, tasks, condition, index, send):
 
 def worker(conn, mode, config, condition, index, parent):
     # The watchdog and JS deadlines must also tear down a worker in a CUDA call.
-    import ctypes
     import signal
     require(ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0) == 0 and os.getppid() == parent)
     from drapixai_ai.engines.drap_vton import OfflineDrapEngine
@@ -257,6 +315,8 @@ def serve(config, emit):
             if child.is_alive():
                 child.kill()
                 child.join()
+        watch.thread.join()
+        watch.xids.close()
         os.close(lock)
 
 
