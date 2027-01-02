@@ -1222,8 +1222,8 @@ assertIncludes(validateEnv, 'ai|ai-reference)', 'AI env validation must expose a
 assertIncludes(validateEnv, 'require_equals DRAPIXAI_ENV "staging"', 'Reference AI validation must reject production classification');
 assertIncludes(validateEnv, 'require_equals DRAPIXAI_GPU_PRESET "runpod-a100"', 'Reference AI validation must require the A100 reference preset');
 assertIncludes(validateEnv, 'if [[ "$profile" == "ai" ]]', 'Only production AI validation may require release-container evidence');
-assertIncludes(validateEnv, 'require_equals DRAPIXAI_TRYON_ENGINE "fashn_vton"', 'AI env validation must enforce stock FASHN');
-assertIncludes(validateEnv, 'DRAPIXAI_TRYON_ENGINE', 'AI validator must verify the stock engine');
+assertIncludes(validateEnv, 'require_equals DRAPIXAI_TRYON_ENGINE "fashn_vton"', 'Reference validation must enforce stock FASHN');
+assertIncludes(validateEnv, 'DRAPIXAI_TRYON_ENGINE', 'AI validator must verify the engine');
 assertIncludes(validateEnv, 'require_equals DRAPIXAI_CANDIDATE_COUNT "1"', 'AI env validation must enforce Standard-only candidate count');
 assertIncludes(validateEnv, 'require_equals DRAPIXAI_REVIEW_RETENTION_DAYS "0"', 'API env validation must prohibit persistent shopper review media');
 assertIncludes(validateEnv, 'DRAPIXAI_TRYON_INTAKE_ENABLED must be 0 or 1', 'API validation must accept explicitly closed intake and reject missing or malformed switches');
@@ -1257,11 +1257,17 @@ assertIncludes(launchSupportPlaybook, 'RTX PRO 6000 production runtime passes', 
 assertIncludes(workstationPreflight, 'rtx-pro-6000-blackwell', 'Workstation preflight must require the primary RTX GPU preset');
 assertIncludes(workstationPreflight, 'DRAPIXAI_EXPECTED_GIT_REF', 'Workstation preflight must pin the exact release commit');
 assertIncludes(workstationPreflight, 'DRAPIXAI_NVIDIA_CUDA_PROBE_IMAGE', 'Workstation preflight must verify Docker GPU access with a digest-pinned probe image');
-assertIncludes(workstationPreflight, 'verify_lower_body_artifacts(root)', 'Workstation preflight must require immutable model-lock evidence');
+assertIncludes(workstationPreflight, 'drap-production-guard.py" preflight', 'Workstation preflight must require immutable model-lock evidence');
 assertIncludes(workstationPreflight, 'verify-standard-release-profile.py', 'Workstation preflight must validate the Standard-only release profile');
 assertIncludes(workstationPreflight, 'Production workstation checkout must be clean.', 'Workstation preflight must reject unreviewed production source changes');
-assertIncludes(aiProductionExample, 'DRAPIXAI_TRYON_ENGINE=fashn_vton', 'Production must select stock FASHN');
-assertIncludes(workstationPreflight, 'verify_output_safety(root)', 'The FASHN artifact verifier must include its output safety assets');
+assertIncludes(aiProductionExample, 'DRAPIXAI_TRYON_ENGINE=drap_vton', 'Production must select standalone DRAP-VTON');
+assertIncludes(validateEnv, 'require_equals DRAPIXAI_TRYON_ENGINE "drap_vton"', 'Reject a stock production engine');
+assertIncludes(aiCompose, './release/drap-vton-standard-v3.env', 'Production must pin the reviewed DRAP-VTON release');
+assertIncludes(aiCompose, 'user: "1001:1001"', 'Production must use the dedicated runtime account');
+assertNotIncludes(aiCompose, 'fashn', 'The stock engine must stay outside production');
+assertIncludes(workstationPreflight, 'ai-api verify', 'The pinned image must verify the DRAP package and all support assets before startup');
+assertIncludes(read('deploy/scripts/drap-production-guard.py'), 'drap_manifest("standard"), public=True', 'Production requires the complete public package verifier');
+assertNotIncludes(workstationPreflight, 'models/fashn-', 'Production cannot mount the stock model tree');
 assertIncludes(aiProductionExample, 'DRAPIXAI_AI_SERVICE_TOKEN=replace-with-the-same-api-ai-service-token', 'AI production example must include matching AI service token');
 assertIncludes(webProductionExample, 'DRAPIXAI_AUTH_SYNC_TOKEN=replace-with-the-same-web-api-auth-sync-token', 'Web production example must include auth sync token');
 assertIncludes(webProductionExample, 'DASHBOARD_SESSION_SECRET=replace-with-a-long-random-secret', 'Web production example must include explicit dashboard session secret');
@@ -1606,8 +1612,8 @@ assertIncludes(stockArtifacts, '7720683168567eb5a2a4c67f15116c6e29c83ded', 'Stoc
 assertIncludes(stockArtifacts, 'model.safetensors', 'The model artifact is required before serving');
 assertIncludes(stockArtifacts, 'human_parser/model.safetensors', 'The parser must be available offline');
 assertIncludes(stockArtifacts, 'dwpose/dw-ll_ucoco_384.onnx', 'Pose artifacts must be verified alongside the model');
-assertIncludes(apiServer, 'response.ok && stockWorkerReady(aiStatus)', 'API intake readiness must verify the loaded stock profile');
-assertIncludes(adminRoute, 'readyResponse.ok && stockWorkerReady(readyPayload)', 'Admin operations must check the same engine identity as intake');
+assertIncludes(apiServer, 'response.ok && servingWorkerReady(aiStatus)', 'API intake readiness must verify the selected serving profile');
+assertIncludes(adminRoute, 'readyResponse.ok && servingWorkerReady(readyPayload)', 'Admin operations must check the same engine identity as intake');
 assertIncludes(stockReceipt, "headers.get('x-drapixai-model-adapter') !== 'none'", 'Unqualified adapter responses must be withheld');
 assertIncludes(runpodStartAll, 'flock -n 9', 'RunPod AI supervisor must reject duplicate service sets');
 assertIncludes(runpodStartAll, '"$DRAPIXAI_AI_VALIDATION_PROFILE"', 'RunPod AI supervisor must use the selected fail-closed validation profile');
@@ -1889,7 +1895,7 @@ assertIncludes(aiDockerfile, "module_path.is_relative_to(venv)", 'AI image build
 assertIncludes(aiDockerfile, `'pillow': '${pillowVersion}'`, 'AI image builds must assert the patched Pillow version.');
 assertIncludes(aiDockerfile, "'urllib3': '2.8.1'", 'AI image builds must assert the patched urllib3 version.');
 assertNotIncludes(validateEnv, 'fi  require_equals', 'AI environment validation must keep the RTX guard as valid Bash syntax');
-assertIncludes(validateEnv, 'DRAPIXAI_GPU_PRESET:-}" == "rtx-pro-6000-blackwell', 'Digest pinning must apply to the RTX production preset without breaking the legacy reference runtime');
+assertIncludes(validateEnv, 'require_equals DRAPIXAI_GPU_PRESET "rtx-pro-6000-blackwell"', 'Digest pinning must apply to the RTX production preset without breaking the legacy reference runtime');
 assertIncludes(publishReleaseImages, 'DRAPIXAI_AI_RUNTIME_IMAGE', 'Release publishing must use the digest-pinned Blackwell AI base image.');
 assertIncludes(storageBucketInitializer, 'PutBucketVersioningCommand', 'Storage initialization must enable bucket versioning before staging traffic.');
 assertIncludes(storageBucketInitializer, 'loadExternalSecrets()', 'Storage initialization must load the mounted staging credential set before creating an S3 client.');
@@ -1899,7 +1905,7 @@ assertBefore(storageBucketInitializer, 'await loadExternalSecrets()', 'const sto
 assertNotIncludes(stagingEdgeCompose, 'minio:', 'Staging must use a separately provisioned managed S3 bucket rather than a MinIO service.');
 assertIncludes(edgeCompose, 'DRAPIXAI_API_RELEASE_IMAGE', 'Production edge Compose must deploy the immutable API release image.');
 assertIncludes(edgeCompose, 'DRAPIXAI_WEB_RELEASE_IMAGE', 'Production edge Compose must deploy the immutable web release image.');
-assertIncludes(aiCompose, 'DRAPIXAI_AI_RELEASE_IMAGE', 'Production AI Compose must deploy the immutable stock FASHN release image.');
+assertIncludes(aiCompose, 'DRAPIXAI_AI_RELEASE_IMAGE', 'Production AI Compose must deploy the immutable DRAP-VTON release image.');
 assertNotIncludes(aiCompose, 'ai-lower-worker:', 'Production AI Compose must exclude uncertified lower-body services.');
 assertNotIncludes(aiCompose, 'Dockerfile.lower-body', 'Production AI Compose must not retain an uncertified lower-body build path.');
 assertNotIncludes(aiCompose, 'build:', 'Production AI Compose must never rebuild application images during deployment.');
@@ -1956,7 +1962,7 @@ assertIncludes(validateEnv, 'require_digest_pinned_release_image', 'Production v
 assertIncludes(apiProductionExample, 'DRAPIXAI_API_RELEASE_IMAGE=', 'API production environment must select an immutable release artifact.');
 assertIncludes(apiProductionExample, 'DRAPIXAI_WEB_RELEASE_IMAGE=', 'Edge Compose inputs must include the immutable web artifact.');
 assertIncludes(webProductionExample, 'DRAPIXAI_WEB_RELEASE_IMAGE=', 'Web production environment must select an immutable release artifact.');
-assertIncludes(aiProductionExample, 'DRAPIXAI_AI_RELEASE_IMAGE=', 'AI production environment must select an immutable stock FASHN artifact.');
+assertIncludes(aiProductionExample, 'DRAPIXAI_AI_RELEASE_IMAGE=', 'AI production environment must select an immutable DRAP-VTON artifact.');
 assertIncludes(workstationPreflight, 'driver_version', 'RTX workstation preflight must check the host NVIDIA driver version');
 assertIncludes(workstationPreflight, 'parts[0] < 570', 'RTX workstation preflight must reject drivers older than the Blackwell-supported release');
 assertIncludes(edgeCompose, 'read_only: true', 'Production edge services must use read-only root filesystems');
@@ -2205,7 +2211,7 @@ assertIncludes(monitoringAlerts, 'DrapixAIGpuQueueCritical', 'Monitoring must pa
 assertIncludes(monitoringAlerts, 'DrapixAIWebhookDeliveryFailures', 'Monitoring must alert on webhook failures');
 assertIncludes(monitoringAlerts, 'DrapixAITryOnIntakePaused', 'Monitoring must page when emergency intake is paused');
 assertIncludes(operationalMetrics, 'drapixai_tryon_intake_enabled', 'Operational metrics must expose the intake state');
-assertIncludes(tryOnIntake, "return configured === '1';", 'Try-on intake must fail closed in every environment without explicit configuration');
+assertIncludes(tryOnIntake, "return configured === '1' && !waitlistActive();", 'Try-on intake must fail closed in every environment without explicit configuration');
 assertIncludes(sdkRoute, "router.post('/tryon', authMiddleware, requireTryOnIntake, limitShopperBuffers, parseShopperUpload,", 'SDK intake must reject requests before parsing private shopper uploads');
 assertIncludes(sdkRoute, "requireDashboardProxy, requireTryOnIntake, garmentUpload.single('cloth_image')", 'Garment preparation intake must reject requests before parsing uploads');
 assertIncludes(sdkRoute, "requireDashboardProxy, requireTryOnIntake, garmentUpload.array('cloth_images', 20)", 'Bulk garment preparation must respect emergency intake containment');

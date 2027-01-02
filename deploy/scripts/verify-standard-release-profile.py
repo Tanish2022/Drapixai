@@ -193,6 +193,24 @@ def main() -> int:
 
     missing_guards = check_quality_wiring(repo_root) + check_render_policy(repo_root, values)
 
+    drap = parse_env(repo_root / "deploy/release/drap-vton-standard-v3.env")
+    template = parse_env(repo_root / "deploy/env/ai.production.example")
+    pinned = {
+        "RELEASE_PROFILE": "drap-vton-standard-v3", "TRYON_ENGINE": "drap_vton",
+        "DRAP_PACKAGE_SHA256": "2e9ad8a6cafe2d55b6776700caa881bdd339cadccf116a4147a1c35635129913",
+        "DRAP_PACKAGE_DIR": "/srv/drapixai/releases/DRAP-VTON-STANDARD",
+        "DRAP_SUPPORT_DIR": "/srv/drapixai/releases/DRAP-VTON-SUPPORT",
+        "ENABLE_HD": "0", "ENABLE_LOWER_BODY": "0", "ENFORCE_UPPER_BODY": "1",
+        "QUALITY_MODE": "standard", "PRECISION": "bf16", "INFERENCE_STEPS": "30",
+        "GUIDANCE_SCALE": "1.5", "OUTPUT_WIDTH": "576", "OUTPUT_HEIGHT": "864",
+        "GPU_BATCH_MAX": "1", "ADAPTIVE_BATCHING": "0", "ENABLE_FINAL_OUTPUT_UPSCALE": "0",
+        "POWER_LIMIT_W": "600", "IDLE_LIMIT_C": "70", "ABORT_C": "88", "HARD_LIMIT_C": "90",
+        "THERMAL_GUARD_POLL_SECONDS": "5", "THERMAL_GUARD_TRIP_SECONDS": "15",
+    }
+    if (any(drap.get("DRAPIXAI_" + k) != v for k, v in pinned.items())
+            or any(template.get(k) != v for k, v in drap.items())
+            or any(k.startswith("DRAPIXAI_FASHN_") for k in drap.keys() | template.keys())):
+        missing_guards.append("production_drap_standard_pins")
     production_compose = (repo_root / "deploy" / "docker-compose.ai.yml").read_text(encoding="utf-8")
     if any(marker in production_compose for marker in ("ai-lower-worker:", "Dockerfile.lower-body", "build:")):
         missing_guards.append("production_compose_standard_only")
@@ -201,7 +219,7 @@ def main() -> int:
         "production_release_profile_precedence": (
             repo_root / "deploy" / "docker-compose.ai.yml",
             "./env/ai.production.env",
-            "./release/standard-fashn-v15-upper-v1.env",
+            "./release/drap-vton-standard-v3.env",
         ),
         "staging_release_profile_precedence": (
             repo_root / "deploy" / "staging" / "docker-compose.ai.yml",

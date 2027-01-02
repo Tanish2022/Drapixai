@@ -1,3 +1,4 @@
+import { waitlistActive } from './edge-control';
 import type { PrismaClient } from '@prisma/client';
 import { ADMISSION_KEYS } from './tryon-concurrency';
 
@@ -78,7 +79,7 @@ export const renderOperationalMetrics = async (
   readGpuQueueDepth: (() => Promise<number>) | null,
 ) => {
   const intakeSetting = String(process.env.DRAPIXAI_TRYON_INTAKE_ENABLED || '').trim();
-  const intakeEnabled = intakeSetting === '1' || (!intakeSetting && process.env.NODE_ENV !== 'production');
+  const intakeEnabled = !waitlistActive() && (intakeSetting === '1' || (!intakeSetting && process.env.NODE_ENV !== 'production'));
   const lines = [
     '# HELP drapixai_home_web_vitals_total Opted-in anonymous homepage speed ratings.',
     '# TYPE drapixai_home_web_vitals_total counter',

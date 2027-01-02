@@ -24,6 +24,8 @@ docs
 **/.env
 **/.env.*
 deploy/env/*.production.env
+deploy/env/edge-control/
+deploy/env/.rollback-*
 !**/*.example
 !**/*.sample
 

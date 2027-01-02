@@ -155,8 +155,6 @@ Write-EnvFile `
     -Replacements @{
         "DRAPIXAI_ADMIN_TOKEN" = $adminToken
         "DRAPIXAI_AI_SERVICE_TOKEN" = $aiServiceToken
-        "DRAPIXAI_S3_BUCKET" = $S3Bucket
-        "DRAPIXAI_S3_REGION" = $AwsRegion
     }
 
 Write-Host ""

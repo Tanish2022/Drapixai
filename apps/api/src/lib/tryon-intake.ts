@@ -1,9 +1,10 @@
+import { waitlistActive } from './edge-control';
 import type { RequestHandler } from 'express';
 import { observeTryOnIntakeRejection } from './operational-metrics';
 
 export const isTryOnIntakeEnabled = () => {
   const configured = String(process.env.DRAPIXAI_TRYON_INTAKE_ENABLED || '').trim();
-  return configured === '1';
+  return configured === '1' && !waitlistActive();
 };
 
 export const requireTryOnIntake: RequestHandler = (_req, res, next) => {

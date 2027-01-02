@@ -1,3 +1,5 @@
+import { waitlistActive } from './edge-control';
+
 export type BillingMode = 'test' | 'live';
 
 // Provider readiness is independent of permission to enroll new merchants.
@@ -21,6 +23,7 @@ export function productionBillingErrors(env: NodeJS.ProcessEnv): string[] {
 // Deployment owners may set the live switch only for the approved release.
 // Existing agreements still need cancellation, invoice reads and reconciliation.
 export function enrollmentAllowed(mode: BillingMode, env = process.env): boolean {
+  if (waitlistActive(env)) return false;
   if (mode === 'test') return env.DRAPIXAI_API_ENVIRONMENT === 'sandbox';
   return mode === 'live' && env.DRAPIXAI_API_ENVIRONMENT === 'live'
     && env.DRAPIXAI_PUBLIC_ENROLLMENT_ENABLED === '1'

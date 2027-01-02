@@ -1,5 +1,6 @@
 import type { FounderAward, Prisma, PrismaClient, SubscriptionChange } from '@prisma/client';
 import { appendSecurityAuditInTransaction } from './audit-log';
+import { registrationClosed } from './edge-control';
 import { lockBillingAccount } from './billing-lock';
 import { DatabaseLockBusy, runDatabaseTransaction } from './database-transaction';
 import { anniversary, founderInvitation, type Tier } from './launch-pricing';
@@ -14,7 +15,7 @@ type Tx = Prisma.TransactionClient;
 // This completes public registration after email and store verification.
 // Only the trusted eligibility import can issue an invitation or set its rank.
 export async function registerFounder(client: PrismaClient, userId: number, tier: Tier) {
-  if (process.env.DRAPIXAI_PUBLIC_REGISTRATION_ENABLED !== '1' ||
+  if (registrationClosed() ||
       process.env.DRAPIXAI_FOUNDER_REGISTRATION_ENABLED !== '1') return {error:'REGISTRATION_CLOSED'};
   if (!['starter','growth','enterprise'].includes(tier)) return {error:'INVALID_PLAN'};
   return runDatabaseTransaction(client, async db => {

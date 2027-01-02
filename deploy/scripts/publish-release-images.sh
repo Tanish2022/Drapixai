@@ -8,7 +8,7 @@ Usage:
   DRAPIXAI_EXPECTED_GIT_REF=<40-character-release-commit> \
   bash deploy/scripts/publish-release-images.sh [deploy/env/ai.production.env]
 
-Builds the API, web, and Standard FASHN v1.5 runtime from one clean release commit,
+Builds the API and web and verifies a prebuilt DRAP-VTON image for the same clean commit,
 blocks publication on HIGH/CRITICAL image findings, pushes the artifacts, and
 writes immutable digest references to runtime/release-images/<commit>.env.
 Registry credentials must be provided by the operator's Docker credential helper.
@@ -68,6 +68,12 @@ current_commit="$(git -C "$repo_root" rev-parse HEAD)"
   exit 1
 }
 
+bash "$repo_root/deploy/scripts/validate-env.sh" ai
+docker pull --platform linux/amd64 "$DRAPIXAI_AI_RELEASE_IMAGE"
+[[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$DRAPIXAI_AI_RELEASE_IMAGE")" == "$current_commit" ]] || exit 1
+[[ "$(docker image inspect --format '{{index .Config.Labels "io.drapixai.profile"}}' "$DRAPIXAI_AI_RELEASE_IMAGE")" == "drap-vton-standard-v3" ]] || exit 1
+[[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.base.digest"}}' "$DRAPIXAI_AI_RELEASE_IMAGE")" == "${DRAPIXAI_AI_RUNTIME_IMAGE##*@}" ]] || exit 1
+
 api_tag="$registry/api:$current_commit"
 web_tag="$registry/web:$current_commit"
 ai_tag="$registry/ai:$current_commit"
@@ -80,10 +86,7 @@ docker build --platform linux/amd64 \
   --build-arg NEXT_PUBLIC_API_BASE_URL="$NEXT_PUBLIC_API_BASE_URL" \
   --build-arg NEXT_PUBLIC_WEB_BASE_URL="$NEXT_PUBLIC_WEB_BASE_URL" \
   -f "$repo_root/apps/web/Dockerfile" -t "$web_tag" "$repo_root"
-docker build --platform linux/amd64 \
-  --label "org.opencontainers.image.revision=$current_commit" \
-  --build-arg "DRAPIXAI_AI_BASE_IMAGE=$DRAPIXAI_AI_RUNTIME_IMAGE" \
-  -f "$repo_root/drapixai_ai/docker/Dockerfile.fashn-stock" -t "$ai_tag" "$repo_root"
+docker tag "$DRAPIXAI_AI_RELEASE_IMAGE" "$ai_tag"
 
 scan_evidence="${DRAPIXAI_CONTAINER_SCAN_EVIDENCE:-$repo_root/runtime/launch-evidence/release-record/container-scan.json}"
 DRAPIXAI_RELEASE_COMMIT="$current_commit" \

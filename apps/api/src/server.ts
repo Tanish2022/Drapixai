@@ -3,7 +3,8 @@ import { releaseMissedDeliveries } from './lib/quota-reservations';
 import { reconcileTryOns } from './services/tryon-reconciliation';
 import { isTryOnIntakeEnabled } from './lib/tryon-intake';
 import { issueMonthlyApiBills } from './lib/metered-api';
-import { stockFashnHeaders, stockWorkerReady, STOCK_UPPER_CACHE, STOCK_UPPER_PROFILE } from './lib/stock-fashn-receipt';
+import { DRAP_STANDARD, DRAP_PROFILE, productionProfileConfigured } from './lib/production-ai';
+import { stockFashnHeaders, servingWorkerReady, STOCK_UPPER_CACHE, STOCK_UPPER_PROFILE } from './lib/stock-fashn-receipt';
 import 'dotenv/config';
 import crypto from 'crypto';
 import express, { NextFunction, Request, Response } from 'express';
@@ -210,7 +211,11 @@ const requireProductionConfig = () => {
   requireExact('DRAPIXAI_SDK_PREFER_ORIGINAL_GARMENT_FOR_TRYON', '0');
   requireExact('DRAPIXAI_SDK_GENERATION_SOURCE', 'cache');
   requireExact('DRAPIXAI_GARMENT_CACHE_VERSION', STOCK_UPPER_CACHE);
-  if (process.env.DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256 !== undefined
+  if (productionProfileConfigured()) {
+    requireExact('DRAPIXAI_PRODUCTION_AI_PROFILE', DRAP_PROFILE);
+    requireExact('DRAPIXAI_DRAP_PACKAGE_SHA256', DRAP_STANDARD);
+    if (process.env.DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256 !== undefined) weak.push('Legacy stock profile in production');
+  } else if (process.env.DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256 !== undefined
     && process.env.DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256 !== STOCK_UPPER_PROFILE) {
     weak.push('DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256 differs from the stock upper-body release');
   }
@@ -435,7 +440,7 @@ app.get('/ready', async (req, res) => {
     (async () => {
       try {
         redisReady = await redis.run(async client => (await client.ping()) === 'PONG'
-          && (process.env.DRAPIXAI_TRYON_INTAKE_ENABLED === '0' || await isTryOnAdmissionAcknowledged(client)), 'REDIS_READY_TIMEOUT');
+          && (!inferenceEnabled || await isTryOnAdmissionAcknowledged(client)), 'REDIS_READY_TIMEOUT');
       } catch {
         redisReady = false;
       }
@@ -448,7 +453,7 @@ app.get('/ready', async (req, res) => {
           signal: AbortSignal.timeout(3000),
         });
         aiStatus = await response.json() as ({ status?: string } & Record<string, unknown>);
-        aiReady = response.ok && stockWorkerReady(aiStatus);
+        aiReady = response.ok && servingWorkerReady(aiStatus);
         if (!aiReady && aiStatus?.status === 'ready') aiStatus = { status: 'engine_mismatch' };
       } catch (error: any) {
         aiReady = false;

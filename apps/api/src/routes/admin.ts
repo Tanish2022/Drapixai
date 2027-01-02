@@ -15,7 +15,7 @@ import { withOperationTimeout } from '../lib/operation-timeout';
 import { appendSecurityAudit } from '../lib/audit-log';
 import { isConfiguredSystemAdmin } from '../lib/authorization';
 import { ADMIN_MFA_SCOPE } from '../lib/admin-mfa';
-import { stockSkuApproved, stockWorkerReady, STOCK_UPPER_CACHE, STOCK_LOWER_CACHE } from '../lib/stock-fashn-receipt';
+import { stockSkuApproved, servingWorkerReady, STOCK_UPPER_CACHE, STOCK_LOWER_CACHE } from '../lib/stock-fashn-receipt';
 
 const router = Router();
 const s3 = createStorageClient();
@@ -291,7 +291,7 @@ router.get('/ops', async (_req, res) => {
       const readyPayload = await readyResponse.json().catch(() => null);
       const readyJson: { status?: string } =
         readyPayload && typeof readyPayload === 'object' ? (readyPayload as { status?: string }) : {};
-      aiReady = readyResponse.ok && stockWorkerReady(readyPayload);
+      aiReady = readyResponse.ok && servingWorkerReady(readyPayload);
       aiStatus = readyJson.status === 'ready' && !aiReady ? 'engine_mismatch' : readyJson.status || 'not_ready';
     } catch {
       aiReachable = false;

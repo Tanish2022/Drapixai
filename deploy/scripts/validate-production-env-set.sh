@@ -133,6 +133,14 @@ fi
 
 require_match DRAPIXAI_AUTH_SYNC_TOKEN "$api_env" "$web_env" api web
 require_match DRAPIXAI_DASHBOARD_PROXY_TOKEN "$api_env" "$web_env" api web
+require_match DRAPIXAI_DRAP_PACKAGE_SHA256 "$api_env" "$ai_env" api ai
+require_match DRAPIXAI_GARMENT_CACHE_VERSION "$api_env" "$ai_env" api ai
+while IFS='=' read -r key value; do
+  [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ && "$(require_value "$ai_env" "$key")" == "${value%$'\r'}" ]] || {
+    echo "Production AI settings differ from the DRAP-VTON release." >&2
+    exit 1
+  }
+done < "$repo_root/deploy/release/drap-vton-standard-v3.env"
 require_match DRAPIXAI_AI_SERVICE_TOKEN "$api_env" "$ai_env" api ai
 require_match DRAPIXAI_ADMIN_TOKEN "$api_env" "$ai_env" api ai
 require_match DRAPIXAI_WEB_RELEASE_IMAGE "$api_env" "$web_env" api web

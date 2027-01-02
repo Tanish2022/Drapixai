@@ -71,6 +71,11 @@ export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const nonce = btoa(crypto.randomUUID());
   const policy = buildContentSecurityPolicy(nonce, pathname);
+  if ((pathname === '/auth/register' || pathname === '/auth/register/') && discoveryPolicy.waitlistActive()) {
+    return withCsp(new NextResponse('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Join the waitlist | DrapixAI</title></head><body><main><h1>Registration is paused</h1><p><a href="/contact">Contact us to join the waitlist</a></p><p>Already a merchant? <a href="/auth/login">Sign in</a></p></main></body></html>', {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, private' },
+    }), policy, pathname);
+  }
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set('x-nonce', nonce);
   // Metadata must use the actual route, never a caller-supplied path or query.

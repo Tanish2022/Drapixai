@@ -21,6 +21,8 @@ import {
 import { getPlanAccessContext, normalizeSelectedPlan, PUBLIC_PLAN_KEYS, inferenceQuality, releasedQuality } from '../lib/plans';
 import { allocate, creditValue, remainingDeliveries } from '../lib/subscription-credits';
 import { getUsagePeriodBounds } from '../lib/usage';
+import { registrationClosed } from '../lib/edge-control';
+import { isTryOnIntakeEnabled } from '../lib/tryon-intake';
 import { enrollmentAllowed, productionBillingErrors } from '../lib/billing-enrollment';
 import { loadExternalSecrets } from '../lib/external-secrets';
 import { assertRazorpayEnvironment, getRazorpayOffers, razorpayMode, razorpayEnrollmentEnabled, verifyRazorpayWebhook,
@@ -95,6 +97,40 @@ check('live enrollment needs explicit approval and cannot override sandbox or st
   assert(!enrollmentAllowed('live', { ...enabled, DRAPIXAI_REQUIRE_NEON_STAGING: '1' }));
   assert(!enrollmentAllowed('live', { ...enabled, DRAPIXAI_API_ENVIRONMENT: 'sandbox' }));
   assert(enrollmentAllowed('test', { DRAPIXAI_API_ENVIRONMENT: 'sandbox' }));
+});
+
+check('a hot waitlist rollback closes signup, intake and checkout while authenticated webhooks continue', () => {
+  const previous = process.env;
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'edge-control-'));
+  const mode = path.join(dir, 'mode');
+  const discovery = require('../../../web/app/lib/discovery-policy.cjs');
+  try {
+    process.env = { NODE_ENV:'production', DRAPIXAI_EDGE_CONTROL_DIR: dir,
+      DRAPIXAI_PUBLIC_INDEXING:'1', NEXT_PUBLIC_WEB_BASE_URL:'https://drapixai.com',
+      DRAPIXAI_API_ENVIRONMENT:'live', DRAPIXAI_PUBLIC_REGISTRATION_ENABLED:'1',
+      DRAPIXAI_TRYON_INTAKE_ENABLED:'1', DRAPIXAI_PUBLIC_ENROLLMENT_ENABLED:'1',
+      DRAPIXAI_RAZORPAY_BILLING_ENABLED:'1', DRAPIXAI_RAZORPAY_KEY_ID:'rzp_live_SyntheticOnly',
+      DRAPIXAI_RAZORPAY_WEBHOOK_SECRET: path.basename(dir) };
+    const raw = Buffer.from('{"event":"invoice.paid"}');
+    const sig = createHmac('sha256', path.basename(dir)).update(raw).digest('hex');
+    for (const state of [null, 'normal\n', 'waitlist\n', 'invalid', '']) {
+      if (state !== null) {
+        fs.writeFileSync(mode + '.new', state);
+        fs.renameSync(mode + '.new', mode);
+      }
+      const open = state === 'normal\n';
+      assert.equal(registrationClosed(), !open);
+      assert.equal(isTryOnIntakeEnabled(), open);
+      assert.equal(razorpayEnrollmentEnabled(), open);
+      assert.equal(discovery.waitlistActive(), !open);
+      assert.equal(discovery.publicIndexingEnabled(), open);
+      assert(verifyRazorpayWebhook(raw, sig));
+      assert(!verifyRazorpayWebhook(Buffer.concat([raw, Buffer.from(' ')]), sig));
+    }
+  } finally {
+    process.env = previous;
+    fs.rmSync(dir, { recursive:true, force:true });
+  }
 });
 
 check('Razorpay mode matches the configured key and closed live offers cannot collect', () => {

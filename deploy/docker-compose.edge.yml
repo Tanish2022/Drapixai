@@ -1,3 +1,12 @@
+# Mount the directory so an atomic rename reaches both running services.
+x-edge-control: &edge-control
+  type: bind
+  source: ./env/edge-control
+  target: /run/drapixai-edge
+  read_only: true
+  bind:
+    create_host_path: false
+
 services:
   redis:
     image: redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
@@ -36,7 +45,11 @@ services:
       REDIS_URL: redis://default:${DRAPIXAI_REDIS_PASSWORD:?set DRAPIXAI_REDIS_PASSWORD}@redis:6379
       DRAPIXAI_TRYON_INTAKE_ENABLED: ${DRAPIXAI_TRYON_INTAKE_ENABLED:?set DRAPIXAI_TRYON_INTAKE_ENABLED to 0 or 1}
       DRAPIXAI_PRIVATE_QUALIFICATION_ENABLED: "0"
+      DRAPIXAI_EDGE_CONTROL_DIR: /run/drapixai-edge
+      DRAPIXAI_PRODUCTION_AI_PROFILE: drap-vton-standard-v3
     volumes:
+      - *edge-control
+      - ./release/launch-scope.json:/app/deploy/release/launch-scope.json:ro
       - ${DRAPIXAI_INTERNAL_TLS_SECRETS_DIR:?set DRAPIXAI_INTERNAL_TLS_SECRETS_DIR}/drapixai-internal-ca.pem:/run/secrets/drapixai-internal-ca.pem:ro
       - ${DRAPIXAI_INTERNAL_TLS_SECRETS_DIR:?set DRAPIXAI_INTERNAL_TLS_SECRETS_DIR}/drapixai-ai-client.crt:/run/secrets/drapixai-ai-client.crt:ro
       - ${DRAPIXAI_INTERNAL_TLS_SECRETS_DIR:?set DRAPIXAI_INTERNAL_TLS_SECRETS_DIR}/drapixai-ai-client.key:/run/secrets/drapixai-ai-client.key:ro
@@ -65,6 +78,10 @@ services:
     pids_limit: 256
     env_file:
       - ./env/web.production.env
+    environment:
+      DRAPIXAI_EDGE_CONTROL_DIR: /run/drapixai-edge
+    volumes:
+      - *edge-control
     depends_on:
       - api
     expose:

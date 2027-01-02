@@ -17,6 +17,9 @@ load_production_fixture() {
 
 load_reference_fixture() {
   load_production_fixture
+  set -a
+  source <(tr -d '\r' < "$repo_root/deploy/release/standard-fashn-v15-upper-v1.env")
+  set +a
   export DRAPIXAI_ENV="staging"
   export DRAPIXAI_GPU_PRESET="runpod-a100"
   export DRAPIXAI_ENABLE_XFORMERS="1"
@@ -70,6 +73,19 @@ reference_with_persistent_spool() (
   export DRAPIXAI_TRANSIENT_SPOOL_DIR="$repo_root/runtime/tryon-spool"
   bash "$validator" ai-reference
 )
+
+production_override() (
+  load_production_fixture
+  export "$1"
+  bash "$validator" ai
+)
+
+for setting in DRAPIXAI_TRYON_ENGINE=fashn_vton DRAPIXAI_GPU_BATCH_MAX=2 DRAPIXAI_INFERENCE_STEPS=50 \
+  DRAPIXAI_POWER_LIMIT_W=450 DRAPIXAI_ABORT_C=89 DRAPIXAI_HARD_LIMIT_C=91 DRAPIXAI_FASHN_WEIGHTS_DIR=/tmp \
+  DRAPIXAI_QUALITY_MODE=hd DRAPIXAI_DRAP_PACKAGE_DIR=/tmp DRAPIXAI_ENABLE_FINAL_OUTPUT_UPSCALE=1 \
+  DRAPIXAI_GARMENT_CACHE_BACKEND=invalid; do
+  expect_fail "production override ${setting%%=*}" production_override "$setting"
+done
 
 expect_pass "production AI profile" production_valid
 expect_fail "production AI profile without immutable release image" production_without_release_image

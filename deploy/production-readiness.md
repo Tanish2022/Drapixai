@@ -12,7 +12,7 @@ The hard public-launch security decision is defined in `docs/security-release-ga
 - Prisma schema is valid, and the initial migration has been deployed successfully to an isolated clean database
 - Web and API builds pass
 - Python compile validation for `drapixai_ai` passes
-- The FASHN quality gate requires the selected Linux serving image.
+- The DRAP-VTON quality gate requires the selected Linux serving image.
 
 ## 1A. Linux GPU Source Of Truth
 
@@ -20,17 +20,17 @@ DrapixAI public quality and reliability are validated on the same Linux GPU runt
 
 - Host OS: Ubuntu Linux with the NVIDIA driver and Docker NVIDIA runtime verified.
 - GPU preset: rtx-pro-6000-blackwell.
-- AI runtime: the stock FASHN image is built on the approved digest of `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime` in `DRAPIXAI_AI_RUNTIME_IMAGE`.
+- AI runtime: use the approved standalone DRAP-VTON serving image pinned by digest. `DRAPIXAI_AI_RUNTIME_IMAGE` pins its reviewed PyTorch base.
 - Host driver: NVIDIA 570 or newer; workstation preflight rejects an older driver before AI services start.
-- Runtime: Blackwell-native Linux image and the stock serving dependencies, promoted only after direct, SDK, quality, latency, and three-tenant tests.
-- Mode: Stock FASHN v1.5 tops, one candidate, 50 steps, 1.5 guidance scale, no adapter.
+- Runtime: Blackwell-native Linux image and verified DRAP-VTON support files, promoted only after direct, SDK, quality, latency, and three-tenant tests.
+- Mode: Standard tops only, 576 × 864 native, 30 steps, eager BF16, guidance 1.5, one candidate, batch one. HD and additional families stay closed.
 - Caches and model locks are immutable for a release; shopper images remain transient under /dev/shm.
 
 Do not approve public quality from Windows/local smoke images or from a different GPU class. The rights-cleared matrix, direct/SDK parity, and three-tenant test must run on the exact RTX workstation image and release commit that will serve traffic.
 
 ## 1B. Immutable Release Artifact Promotion
 
-Production hosts must never rebuild DrapixAI source during a rollout. Build and scan the API, web, and Standard FASHN v1.5 runtime from the exact tagged release commit, then deploy only their registry digests. Provision object storage separately as a managed S3 bucket. This preserves the approved Standard quality configuration while making rollback and forensic review deterministic.
+Production hosts must never rebuild DrapixAI source during a rollout. Build the API and web from the tagged commit. Supply the matching standalone DRAP-VTON release image by digest and scan all three images before promotion. Provision object storage separately as a managed S3 bucket. This preserves the approved Standard quality configuration while making rollback and forensic review deterministic.
 
 1. On an isolated trusted builder with registry login, check out the exact release commit with a clean worktree.
 2. Set `DRAPIXAI_RELEASE_REGISTRY` to the private registry namespace and `DRAPIXAI_EXPECTED_GIT_REF` to that 40-character commit, then run:
@@ -43,7 +43,7 @@ DRAPIXAI_EXPECTED_GIT_REF=<release-commit> \
 bash deploy/scripts/publish-release-images.sh deploy/env/ai.production.env
 ```
 
-The script builds linux/amd64 artifacts, scans each saved image for HIGH/CRITICAL vulnerabilities, pushes only passing images, resolves their registry digests, and writes a private `runtime/release-images/<release-commit>.env` record. Its registry credentials remain in Docker's credential helper, never in source or env templates.
+The script builds linux/amd64 API and web artifacts, checks the prebuilt AI image labels for commit, profile and approved base digest, scans each saved image for HIGH/CRITICAL vulnerabilities, pushes only passing images, resolves their registry digests, and writes a private `runtime/release-images/<release-commit>.env` record. Its registry credentials remain in Docker's credential helper, never in source or env templates.
 
 3. Copy the three generated digest references into the ignored production env files. Keep `DRAPIXAI_WEB_RELEASE_IMAGE` identical in both `api.production.env` and `web.production.env`; the API env provides both edge Compose image inputs before any service env file is loaded. Provision object storage separately as a managed S3 bucket with a restricted runtime IAM role; do not deploy a self-hosted MinIO server.
 4. On the matching clean edge and GPU checkouts, validate the env files, then start only prebuilt artifacts:
@@ -57,6 +57,21 @@ bash deploy/scripts/start-production-release.sh ai deploy/env
 ```
 
 The start script runs `docker compose pull` and `up -d --no-build`; it refuses mutable tags, an unexpected commit, or a dirty checkout. The production AI manifest contains no lower-body service or source build path; lower-body work remains confined to its internal test tooling until separately certified.
+### Emergency return to waitlist
+
+Before deploying the production edge, provision the fixed `deploy/env/` directory under the release operator with no group or other write access. Keep `api.production.env` and `web.production.env` operator-owned and mode 0600. Use single-line assignments and literal 0/1 flags. Create `deploy/env/edge-control/` (0755) and its operator-owned `mode` file (0644) containing `waitlist` followed by one LF. Only this non-secret subdirectory is mounted read-only into both services. Confirm that both services see the same live directory. Older images and independent hosts lacking this shared mount must remain behind the separate edge block. Only an approved cutover may change the file to `normal` plus one LF. All regular gates still apply.
+
+On the active production edge, run as that operator from the deployed release root. Preview first, then apply during authorized containment.
+
+```bash
+python3 -IB deploy/scripts/rollback-waitlist.py --dry-run
+python3 -IB deploy/scripts/rollback-waitlist.py --apply
+```
+
+The atomic rename of `mode` closes new registrations, founder claims, enrollment, checkout and try-on intake, and disables public indexing. The script then persists the four API flags and the web indexing flag as zero using separate atomic file replacements. Neither process restarts. Keep Razorpay enabled for existing agreements and leave signed webhook processing, invoice access, cancellation and support available. The command never edits provider settings, deploys, drains queues or reopens admissions. A missing or unreadable marker closes admission in the configured services.
+
+Exit 0 means a valid preview or verified local files. Exit 2 means invalid usage, lock contention or unsafe input with no writes. Exit 1 means incomplete persistence. Keep the independent edge block in place, check the marker immediately, correct the fault and repeat `--apply`. Never replace the shared directory itself. Avoid concurrent deployments. On every edge, verify the waitlist, denied signup and checkout, paused intake and noindex externally. Verify valid webhook retries reconcile once and invalid signatures fail. Check existing customer access, clear stale page caches and record the time and release. Keep the marker closed through recovery until a separately approved release.
+
 ## 2. Production Env Checklist
 
 Use these three files as the source of truth:
@@ -206,32 +221,16 @@ Required:
 - `DRAPIXAI_DEVICE=cuda`
 - `DRAPIXAI_CUDA_DEVICE=0`
 - `DRAPIXAI_REDIS_URL`
-- `DRAPIXAI_FASHN_WEIGHTS_DIR=/workspace/drapixai/models/fashn-vton-1.5`
-- `DRAPIXAI_TRYON_ENGINE=fashn_vton`
-- `DRAPIXAI_GARMENT_CACHE_DIR=/workspace/drapixai/runtime/garments`
+- `DRAPIXAI_DRAP_PACKAGE_DIR=/srv/drapixai/releases/DRAP-VTON-STANDARD`
+- `DRAPIXAI_DRAP_SUPPORT_DIR=/srv/drapixai/releases/DRAP-VTON-SUPPORT`
+- `DRAPIXAI_TRYON_ENGINE=drap_vton`
+- `DRAPIXAI_GARMENT_CACHE_DIR=/srv/drapixai/runtime/garments`
 - `DRAPIXAI_MIN_QUALITY_SCORE=0.95`
 - `DRAPIXAI_ADMIN_TOKEN`
 - `DRAPIXAI_AI_SERVICE_TOKEN`
-- `DRAPIXAI_AI_PRIVATE_NETWORK=1`
-- `DRAPIXAI_AI_MTLS_ENABLED=1`
-- `DRAPIXAI_AI_MTLS_CERT_FILE` and `DRAPIXAI_AI_MTLS_KEY_FILE`
-- `NODE_EXTRA_CA_CERTS`
+- `DRAPIXAI_AI_RELEASE_IMAGE` and the exact [production profile](release/drap-vton-standard-v3.env) applied last. The edge API must pin the same package digest and cache namespace. Keep the API client and private host reverse proxy on verified mTLS.
 
-Required only when `DRAPIXAI_GARMENT_CACHE_BACKEND=s3`:
-
-- `DRAPIXAI_S3_BUCKET`
-- `DRAPIXAI_S3_REGION`
-- `DRAPIXAI_S3_ACCESS_KEY_ID`
-- `DRAPIXAI_S3_SECRET_ACCESS_KEY`
-
-Recommended defaults match the RTX PRO 6000 Standard path:
-
-- `DRAPIXAI_ENABLE_XFORMERS=0` for the pinned Blackwell runtime. Do not enable it until the exact workstation image passes the direct, SDK, latency, and quality certification suite.
-- `DRAPIXAI_ENABLE_TF32=1`
-- `DRAPIXAI_ENABLE_VAE_TILING=1`
-- `DRAPIXAI_ENABLE_CPU_OFFLOAD=0`
-- `DRAPIXAI_OPENPOSE_DEVICE=cuda`
-- `DRAPIXAI_PRELOAD_MODEL=1`
+Use an encrypted local garment cache restricted to the serving account.
 
 ## 2A. Security Gates
 
@@ -460,11 +459,14 @@ The on-premises RTX PRO 6000 Blackwell workstation is the primary production GPU
 - GPU: RTX PRO 6000 Blackwell Workstation Edition, 96 GB VRAM.
 - OS: supported Ubuntu Linux with a validated NVIDIA driver and Docker NVIDIA Container Toolkit.
 - GPU preset: rtx-pro-6000-blackwell.
-- AI runtime: the stock FASHN image is built on the approved digest of `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime` in `DRAPIXAI_AI_RUNTIME_IMAGE`.
+- AI runtime: use the approved standalone DRAP-VTON serving image pinned by digest. `DRAPIXAI_AI_RUNTIME_IMAGE` pins its reviewed PyTorch base.
 - Host driver: NVIDIA 570 or newer; workstation preflight rejects an older driver before AI services start.
 - Runtime storage: immutable models and a persistent garment cache; transient shopper image spool in /dev/shm only.
 - Queue: private Redis credentials and network segment distinct from public API and database services.
-- Worker: preload stock FASHN v1.5 before opening traffic; begin with adaptive batching disabled, then enable three-user batching only after its acceptance test passes.
+- Run as `drapixai` (1001:1001). Mount the two pre-provisioned release directories read-only. The root filesystem is read-only. Only the private garment cache persists. Keep the shared shopper spool on bounded tmpfs.
+- Preload Standard only, batch one. Check `drapixai-gpu-power.service` and `drapixai-production-thermal-guard.service` are enabled and active. Verify the independent guard targets this production worker, samples every 5 seconds and stops it at 90°C sustained for 15 seconds. The worker requires 600 W enforced and an idle start below 70°C, aborts at 88°C and hard-stops at 90°C without waiting for the independent guard. Review hardware events and memory before any manual restart.
+
+**Blocked until approved.** The current verifier refuses commercial execution and the launch scope is closed. A separately reviewed image must include the installed package verifier and executable `/opt/drapixai/bin/drap-vton-serve` accepting `api` and `worker`, and must satisfy the [API readiness and receipt checks](../apps/api/src/lib/production-ai.ts). The offline evaluator is never started. Verify the real service units, encrypted storage, driver, signed artifacts and production traffic path independently before authorizing deployment.
 
 Before starting the AI Compose project on the workstation, set the exact release
 commit and a reviewed, digest-pinned CUDA probe image, then run:
@@ -479,7 +481,7 @@ bash deploy/workstation/preflight.sh deploy/env/ai.production.env
 - the audited Blackwell-native runtime passes its dependency audit and pinned PyTorch and ONNX CUDA runtime checks on this exact driver;
 - the independent output safety checker stays inside the 12-second warm SDK target without changing accepted-result realism;
 - direct and SDK requests return equivalent, warning-free Standard outputs;
-- the three-tenant batch leaves at least 20% VRAM headroom and has no cross-tenant result mix-up;
+- the three-tenant batch leaves at least 20% VRAM headroom (three concurrent clients, one request per GPU execution) and has no cross-tenant result mix-up;
 - private TLS, workstation firewall, VPN routing, and fail-closed AI service authentication work together on the deployed hosts.
 
 ### Reference RunPod use
@@ -573,14 +575,14 @@ This proves:
 - catalog sync
 - confirmed garment-to-product mapping
 
-It intentionally skips final `/sdk/tryon`. Full image generation, quality score, warnings, and latency must still be proven on RunPod A100 with `DRAPIXAI_SMOKE_SKIP_TRYON` unset.
+It intentionally skips final `/sdk/tryon`. Full image generation, quality score, warnings, and latency must still be proven on the primary RTX PRO 6000 Blackwell runtime with `DRAPIXAI_SMOKE_SKIP_TRYON` unset.
 
 ## 10. Staging Verification
 
 Before calling anything launch-ready, complete this list:
 
 1. Edge host env files filled with real values
-2. Runpod AI env file filled with real values
+2. Production DRAP-VTON profile, host guards and release image verified
 3. Postgres reachable from API
 4. Redis reachable from API and AI
 5. S3 bucket writes confirmed

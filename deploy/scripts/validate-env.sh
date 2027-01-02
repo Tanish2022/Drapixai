@@ -224,7 +224,6 @@ case "$profile" in
       DRAPIXAI_REDIS_URL
       DRAPIXAI_REDIS_PASSWORD
       DRAPIXAI_TRYON_ENGINE
-      DRAPIXAI_FASHN_WEIGHTS_DIR
       DRAPIXAI_GARMENT_CACHE_DIR
       DRAPIXAI_ADMIN_TOKEN
       DRAPIXAI_AI_SERVICE_TOKEN
@@ -365,7 +364,9 @@ PY
   require_equals DRAPIXAI_GARMENT_APPROVAL_REQUIRED "1"
   require_equals DRAPIXAI_SDK_PREFER_ORIGINAL_GARMENT_FOR_TRYON "0"
   require_equals DRAPIXAI_SDK_GENERATION_SOURCE "cache"
-  require_equals DRAPIXAI_EXPECTED_STOCK_FASHN_PROFILE_SHA256 "93a662649c68b7346e192621d653a0ef3e1df6e94a66ee77ffde4af0394d8fe5"
+  require_equals DRAPIXAI_PRODUCTION_AI_PROFILE "drap-vton-standard-v3"
+  require_equals DRAPIXAI_GARMENT_CACHE_VERSION "drap-vton-standard-v3-576x864"
+  require_equals DRAPIXAI_DRAP_PACKAGE_SHA256 "2e9ad8a6cafe2d55b6776700caa881bdd339cadccf116a4147a1c35635129913"
   require_equals DRAPIXAI_AI_PRIVATE_NETWORK "1"
   require_equals DRAPIXAI_AI_MTLS_ENABLED "1"
   require_var DRAPIXAI_AI_MTLS_CERT_FILE
@@ -407,31 +408,39 @@ if [[ "$profile" == "ai" || "$profile" == "ai-reference" ]]; then
   require_min_length DRAPIXAI_REDIS_PASSWORD 32
   require_min_length DRAPIXAI_AI_SERVICE_TOKEN 32
   require_min_length DRAPIXAI_ADMIN_TOKEN 32
-  require_equals DRAPIXAI_TRYON_ENGINE "fashn_vton"
   if [[ "$profile" == "ai" ]]; then
     require_equals DRAPIXAI_ENV "production"
     require_digest_pinned_release_image DRAPIXAI_AI_RELEASE_IMAGE
+    require_equals DRAPIXAI_GPU_PRESET "rtx-pro-6000-blackwell"
+    require_pinned_pytorch_runtime_image
+    require_equals DRAPIXAI_TRYON_ENGINE "drap_vton"
+    require_equals DRAPIXAI_GARMENT_CACHE_BACKEND "local"
+    while IFS='=' read -r key value; do
+      [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ && -n "$value" ]] || exit 1
+      require_equals "$key" "${value%$'\r'}"
+    done < "$(dirname "${BASH_SOURCE[0]}")/../release/drap-vton-standard-v3.env"
+    if compgen -A variable DRAPIXAI_FASHN_ >/dev/null; then
+      echo "Legacy AI settings cannot be mixed into the production profile." >&2
+      exit 1
+    fi
   else
+    require_equals DRAPIXAI_TRYON_ENGINE "fashn_vton"
     require_equals DRAPIXAI_ENV "staging"
     require_equals DRAPIXAI_GPU_PRESET "runpod-a100"
+    require_var DRAPIXAI_FASHN_WEIGHTS_DIR
+    require_equals DRAPIXAI_FASHN_NUM_TIMESTEPS "50"
+    require_equals DRAPIXAI_FASHN_GUIDANCE_SCALE "1.5"
+    require_equals DRAPIXAI_FASHN_ENABLE_POSTPROCESS "0"
+    require_equals DRAPIXAI_GARMENT_CACHE_VERSION "fashn-v15-stock-upper-v1-1024x1365"
+    require_equals DRAPIXAI_GARMENT_TARGET_WIDTH "1024"
+    require_equals DRAPIXAI_GARMENT_TARGET_HEIGHT "1365"
+    require_equals DRAPIXAI_GARMENT_CONDITION_MAX_EDGE "1536"
+    require_equals DRAPIXAI_ENABLE_FINAL_OUTPUT_UPSCALE "1"
+    require_equals DRAPIXAI_OUTPUT_WIDTH "1024"
+    require_equals DRAPIXAI_OUTPUT_HEIGHT "1365"
   fi
-  if [[ "$profile" == "ai" && "${DRAPIXAI_GPU_PRESET:-}" == "rtx-pro-6000-blackwell" ]]; then
-    require_pinned_pytorch_runtime_image
-    require_equals DRAPIXAI_ENABLE_XFORMERS "0"
-  fi
-  require_var DRAPIXAI_FASHN_WEIGHTS_DIR
-  require_equals DRAPIXAI_FASHN_NUM_TIMESTEPS "50"
-  require_equals DRAPIXAI_FASHN_GUIDANCE_SCALE "1.5"
-  require_equals DRAPIXAI_FASHN_ENABLE_POSTPROCESS "0"
   require_equals DRAPIXAI_CANDIDATE_COUNT "1"
   require_number_at_least DRAPIXAI_MIN_QUALITY_SCORE "0.95"
-  require_equals DRAPIXAI_GARMENT_CACHE_VERSION "fashn-v15-stock-upper-v1-1024x1365"
-  require_equals DRAPIXAI_GARMENT_TARGET_WIDTH "1024"
-  require_equals DRAPIXAI_GARMENT_TARGET_HEIGHT "1365"
-  require_equals DRAPIXAI_GARMENT_CONDITION_MAX_EDGE "1536"
-  require_equals DRAPIXAI_ENABLE_FINAL_OUTPUT_UPSCALE "1"
-  require_equals DRAPIXAI_OUTPUT_WIDTH "1024"
-  require_equals DRAPIXAI_OUTPUT_HEIGHT "1365"
   require_equals DRAPIXAI_TRANSIENT_SPOOL_DIR "/dev/shm/drapixai-tryon-spool"
   require_equals DRAPIXAI_TRANSIENT_SPOOL_TTL "900"
 fi

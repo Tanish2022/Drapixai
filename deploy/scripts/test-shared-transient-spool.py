@@ -27,9 +27,10 @@ def probe(phase: str, references: list[str]) -> None:
     from drapixai_ai.services.transient_spool import delete_transient, read_transient_bytes, write_transient_bytes
 
     spool = Path(SPOOL)
-    assert os.getuid() == os.getgid() == 10001
+    uid = int(os.environ["EXPECTED_SPOOL_UID"])
+    assert uid in (1001, 10001) and os.getuid() == os.getgid() == uid
     directory = spool.stat()
-    assert directory.st_uid == directory.st_gid == 10001 and directory.st_mode & 0o777 == 0o700
+    assert directory.st_uid == directory.st_gid == uid and directory.st_mode & 0o777 == 0o700
     mounts = [line.split(" - ") for line in Path("/proc/self/mountinfo").read_text().splitlines()]
     assert any(before.split()[4] == SPOOL and after.split()[0] == "tmpfs" for before, after in mounts)
     if phase == "submit":
@@ -61,7 +62,7 @@ def docker(*args: str, cwd: Path) -> str:
     ).stdout.strip()
 
 
-def fixture_services(config: dict, source: Path) -> dict:
+def fixture_services(config: dict, source: Path, uid: int) -> dict:
     services = {}
     volumes = {}
     for role in ("ai-api", "ai-worker"):
@@ -80,12 +81,13 @@ def fixture_services(config: dict, source: Path) -> dict:
                    for option in options["o"].split(","))
         # Omitting the rendered name ensures Compose creates a new volume unique to this run.
         volumes[key] = {"driver": "local", "driver_opts": options}
+        assert original.get("user", "10001:10001") == f"{uid}:{uid}"
         services[role] = {
-            "image": IMAGE, "user": "10001:10001", "network_mode": "none", "read_only": True,
+            "image": IMAGE, "user": f"{uid}:{uid}", "network_mode": "none", "read_only": True,
             "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
             "mem_limit": "96m", "memswap_limit": "96m", "pids_limit": 32,
             "entrypoint": ["python", "-B", "-c", "import time; time.sleep(300)"],
-            "environment": {"DRAPIXAI_TRANSIENT_SPOOL_DIR": spool_path},
+            "environment": {"DRAPIXAI_TRANSIENT_SPOOL_DIR": spool_path, "EXPECTED_SPOOL_UID": str(uid)},
             "volumes": [mount, {"type": "bind", "source": str(source), "target": "/fixture", "read_only": True}],
         }
     return {"services": services, "volumes": volumes}
@@ -99,7 +101,8 @@ def run() -> None:
         if not endpoint.startswith(("unix:///", "npipe:////./pipe/")):
             raise RuntimeError("Select a local Docker context for this fixture")
         docker("image", "inspect", "--format", "{{.Id}}", IMAGE, cwd=work)
-        for relative in (PRODUCTION, STAGING, WORKSTATION, "deploy/release/standard-fashn-v15-upper-v1.env"):
+        for relative in (PRODUCTION, STAGING, WORKSTATION, "deploy/release/drap-vton-standard-v3.env",
+                         "deploy/release/standard-fashn-v15-upper-v1.env"):
             (work / relative).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root / relative, work / relative)
         (work / "deploy/env").mkdir()
@@ -120,7 +123,7 @@ def run() -> None:
             compose = ["compose", "--env-file", "fixture.env", "--project-name", project]
             inputs = [arg for filename in files for arg in ("-f", filename)]
             rendered = docker(*compose, *inputs, "config", "--format", "json", cwd=work)
-            (work / "fixture.json").write_text(json.dumps(fixture_services(json.loads(rendered), source)))
+            (work / "fixture.json").write_text(json.dumps(fixture_services(json.loads(rendered), source, 1001 if profile == "production" else 10001)))
             fixture = [*compose, "-f", "fixture.json"]
 
             def execute(role: str, phase: str, *refs: str) -> str:

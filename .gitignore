@@ -38,6 +38,8 @@ tmp_*
 tmp/
 *.pem
 deploy/env/*.production.env
+deploy/env/edge-control/
+deploy/env/.rollback-*
 deploy/env/*.staging.env
 deploy/staging/private/
 deploy/staging/certification.env

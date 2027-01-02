@@ -19,6 +19,9 @@ role="$1"
 [[ "$role" == "edge" || "$role" == "ai" ]] || usage
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 env_dir="${2:-$repo_root/deploy/env}"
+[[ "$(cd "$env_dir" && pwd -P)" == "$(cd "$repo_root/deploy/env" && pwd -P)" ]] || {
+  echo "Production Compose uses the fixed deploy/env directory." >&2; exit 1;
+}
 
 require_file() {
   [[ -f "$1" ]] || { echo "Missing production environment file: $1" >&2; exit 1; }
@@ -53,6 +56,7 @@ if [[ "$role" == "edge" ]]; then
   set +a
   bash "$repo_root/deploy/scripts/validate-env.sh" web
   bash "$repo_root/deploy/scripts/validate-production-env-set.sh" "$env_dir"
+  python3 -I -B "$repo_root/deploy/scripts/rollback-waitlist.py" --dry-run
   require_digest_image DRAPIXAI_API_RELEASE_IMAGE
   require_digest_image DRAPIXAI_WEB_RELEASE_IMAGE
   docker compose --env-file "$api_env" -f "$repo_root/deploy/docker-compose.edge.yml" pull
@@ -66,7 +70,16 @@ else
   set +a
   bash "$repo_root/deploy/scripts/validate-env.sh" ai
   require_digest_image DRAPIXAI_AI_RELEASE_IMAGE
+  # No pull, service startup or hardware query before scope and rights pass.
+  python3 -I -B "$repo_root/deploy/scripts/drap-production-guard.py" preflight
+  [[ "$(id -un):$(id -u):$(id -g)" == "drapixai:1001:1001" ]] || exit 1
+  for unit in drapixai-gpu-power.service drapixai-production-thermal-guard.service; do
+    systemctl is-enabled --quiet "$unit" && systemctl is-active --quiet "$unit" || exit 1
+  done
   docker compose --env-file "$ai_env" -f "$repo_root/deploy/docker-compose.ai.yml" pull redis ai-api ai-worker
+  [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$DRAPIXAI_AI_RELEASE_IMAGE")" == "$current_commit" ]] || exit 1
+  [[ "$(docker image inspect --format '{{index .Config.Labels "io.drapixai.profile"}}' "$DRAPIXAI_AI_RELEASE_IMAGE")" == "drap-vton-standard-v3" ]] || exit 1
+  docker compose --env-file "$ai_env" -f "$repo_root/deploy/docker-compose.ai.yml" run --rm --no-deps -T ai-api verify
   docker compose --env-file "$ai_env" -f "$repo_root/deploy/docker-compose.ai.yml" up -d --no-build redis ai-api ai-worker
 fi
 

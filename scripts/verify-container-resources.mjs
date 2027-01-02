@@ -19,7 +19,7 @@ const sources = [
   'deploy/staging/docker-compose.edge.yml', 'deploy/staging/docker-compose.ai.yml',
   'deploy/staging/docker-compose.neon-cpu.yml', 'deploy/release/standard-fashn-v15-upper-v1.env',
   'deploy/scripts/private-redis.sh', 'deploy/staging/docker-compose.workstation-cache.yml',
-  'deploy/release/private-stock-fashn-v15-upper-v1.env',
+  'deploy/release/private-stock-fashn-v15-upper-v1.env', 'deploy/release/drap-vton-standard-v3.env',
   'deploy/staging/docker-compose.fashn-upper-edge.yml', 'deploy/staging/docker-compose.fashn-upper-ai.yml',
 ];
 const env = Object.fromEntries(['SystemRoot', 'WINDIR', 'PATH', 'PATHEXT', 'TEMP', 'TMP', 'USERPROFILE',
@@ -50,6 +50,7 @@ const docker = (args, options) => {
 };
 const pass = message => report.checks.push(message);
 function verifySharedSpool(config, volumeKey) {
+  const uid = volumeKey === 'ai_transient_spool' ? 1001 : 10001;
   const spoolPath = '/dev/shm/drapixai-tryon-spool';
   const volume = config.volumes[volumeKey];
   assert.ok(volume && !volume.external, 'The AI spool must be created for this Compose project');
@@ -58,7 +59,7 @@ function verifySharedSpool(config, volumeKey) {
   assert.equal(volume.driver_opts?.type, 'tmpfs');
   assert.equal(volume.driver_opts?.device, 'tmpfs');
   assert.deepEqual(volume.driver_opts.o.split(',').sort(),
-    ['size=256m', 'uid=10001', 'gid=10001', 'mode=0700', 'nosuid', 'nodev', 'noexec'].sort(),
+    ['size=256m', 'uid=' + uid, 'gid=' + uid, 'mode=0700', 'nosuid', 'nodev', 'noexec'].sort(),
     'The shared in-memory spool must be bounded and private to the non-root AI user');
 
   for (const [name, service] of Object.entries(config.services)) {
@@ -76,7 +77,7 @@ function verifySharedSpool(config, volumeKey) {
     assert.equal(mount.target, spoolPath);
     assert.ok(!mount.read_only, `${name} needs a writable spool`);
     assert.deepEqual(mount.volume, { nocopy: true }, `${name} must mount the same volume root without image copy-up`);
-    assert.ok(!service.user || service.user === '10001:10001', `${name} must run as the image's spool owner`);
+    assert.ok((uid === 10001 && !service.user) || service.user === uid + ':' + uid, `${name} must run as the image's spool owner`);
     assert.ok(!service.tmpfs?.some(item => item.split(':', 1)[0] === spoolPath),
       `${name} must not shadow the shared mount with a private tmpfs`);
   }
@@ -159,7 +160,27 @@ try {
     if (file === 'deploy/staging/docker-compose.ai.yml') verifySharedSpool(config, 'staging_ai_transient_spool');
     let cpus = 0, memory = 0;
     for (const [name, service] of Object.entries(config.services)) {
-      if (name === 'ai-api' || name === 'ai-worker') {
+      if (file === 'deploy/docker-compose.ai.yml' && (name === 'ai-api' || name === 'ai-worker')) {
+        const settings = service.environment;
+        for (const line of fs.readFileSync(path.join(mirror, 'deploy/release/drap-vton-standard-v3.env'), 'utf8').trim().split(/\r?\n/)) {
+          const [key, value] = line.split('=');
+          assert.equal(settings[key], value, key);
+        }
+        assert.equal(settings.DRAPIXAI_TRYON_ENGINE, 'drap_vton');
+        assert.equal(settings.DRAPIXAI_RELEASE_PROFILE, 'drap-vton-standard-v3');
+        assert.equal(settings.DRAPIXAI_GARMENT_CACHE_VERSION, 'drap-vton-standard-v3-576x864');
+        assert.equal(service.read_only, true);
+        assert.equal(service.user, '1001:1001');
+        assert.deepEqual(service.entrypoint, ['python','-I','-B','/opt/drapixai/guard.py']);
+        assert.deepEqual(service.command, [name === 'ai-worker' ? 'worker' : 'api']);
+        assert.equal(Boolean(service.gpus?.length), name === 'ai-worker');
+        assert.ok(!/vtontrain|fashn-vton-1\.5/.test(JSON.stringify(service)));
+        for (const dir of ['DRAP-VTON-STANDARD','DRAP-VTON-SUPPORT']) {
+          const target = '/srv/drapixai/releases/' + dir;
+          const m = service.volumes.find(v => v.target === target);
+          assert.ok(m && m.type === 'bind' && m.read_only && m.source.replaceAll('\\','/').endsWith(target) && !m.bind?.create_host_path);
+        }
+      } else if (name === 'ai-api' || name === 'ai-worker') {
         assert.equal(service.environment.DRAPIXAI_TRYON_ENGINE, 'fashn_vton', file);
         assert.equal(service.environment.DRAPIXAI_RELEASE_PROFILE, 'standard-fashn-v15-upper-v1', file);
         assert.equal(service.environment.DRAPIXAI_GARMENT_CACHE_VERSION, 'fashn-v15-stock-upper-v1-1024x1365', file);

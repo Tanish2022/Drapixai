@@ -1,7 +1,8 @@
 import assert from 'assert';
 import { getTryOnConfidenceBadge, shouldAutoRejectTryOn, TryOnQualityInput } from '../lib/tryon-quality';
 import { acceptPublicDemoOutput } from '../lib/public-demo-result';
-import { stockFashnReceipt, stockSkuApproved, stockWorkerReady, stockPreparationKey, STOCK_UPPER_PROFILE } from '../lib/stock-fashn-receipt';
+import { DRAP_PROFILE, DRAP_STANDARD, matchesDrapWorker } from '../lib/production-ai';
+import { servingWorkerReady, stockFashnReceipt, stockSkuApproved, stockWorkerReady, stockPreparationKey, STOCK_UPPER_PROFILE } from '../lib/stock-fashn-receipt';
 
 const expectedProfile = STOCK_UPPER_PROFILE;
 const stockHeaders = {
@@ -48,6 +49,25 @@ assert.equal(stockPreparationKey(ownPreparation, 'dress', 1, 'shirt', clothHash)
 
 const loaded = { status: 'ready', model_ready: true, worker_ready: true, engine: 'fashn_vton', expected_stock_profile_sha256: STOCK_UPPER_PROFILE };
 assert.ok(stockWorkerReady(loaded));
+assert.ok(servingWorkerReady(loaded));
+const drap = {status:'ready', model_ready:true, worker_ready:true, engine:'drap_vton',
+  release_profile:DRAP_PROFILE, package_digest:DRAP_STANDARD, public_ready:true, gpu_batch_max:1,
+  adaptive_batching:false, output_safety_ready:true, precision:'bf16', inference_steps:30,
+  native_width:576, native_height:864, power_limit_w:600, thermal_guard_ready:true};
+assert.ok(matchesDrapWorker(drap));
+for (const key of Object.keys(drap)) assert(!matchesDrapWorker({...drap, [key]:undefined}), key);
+assert(!matchesDrapWorker({...drap, power_limit_w:450}));
+assert(!matchesDrapWorker({...drap, package_digest:STOCK_UPPER_PROFILE}));
+assert(!servingWorkerReady(drap));
+{
+  const previous = process.env;
+  try {
+    process.env = {...previous, DRAPIXAI_PRODUCTION_AI_PROFILE: DRAP_PROFILE, DRAPIXAI_DRAP_PACKAGE_SHA256: DRAP_STANDARD};
+    assert(!servingWorkerReady(loaded), 'no stock fallback');
+    assert(!servingWorkerReady(drap), 'private scope cannot promote the production worker');
+    assert.equal(stockFashnReceipt(workerReceipt), null);
+  } finally { process.env = previous; }
+}
 for (const key of Object.keys(loaded)) {
   assert.equal(stockWorkerReady({ ...loaded, [key]: undefined }), false, 'Readiness lacks ' + key);
 }

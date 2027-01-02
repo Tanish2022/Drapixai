@@ -314,7 +314,9 @@ jobs:
           python deploy/scripts/test-staging-certification.py
           bash deploy/scripts/test-private-listeners.sh
       - name: Verify production and reference AI environment boundaries
-        run: bash deploy/scripts/test-ai-env-profiles.sh
+        run: |
+          bash deploy/scripts/test-ai-env-profiles.sh
+          python -IB deploy/scripts/test-day1.py
       - name: Compile production Python
         run: |
           python -m compileall -q drapixai_ai deploy/runpod

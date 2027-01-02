@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { prisma } from '../lib/prisma';
 import { formatLogError } from '../lib/security';
 import { createRateLimitMiddleware } from '../lib/rate-limit';
+import { registrationClosed } from '../lib/edge-control';
 import { authRateLimit } from '../lib/auth-rate-limit';
 import { issueApiKeyForUser, applyVerifiedPassword } from '../lib/api-key-auth';
 import { resolveActiveApiKey } from '../lib/api-key-auth';
@@ -26,7 +27,6 @@ const authIdentityRateLimit = createRateLimitMiddleware(5, 15 * 60 * 1000, (req)
 const AUTH_SYNC_TOKEN = process.env.DRAPIXAI_AUTH_SYNC_TOKEN || '';
 
 const localOtpFixture = () => !process.env.SMTP_HOST && ['development', 'test'].includes(process.env.NODE_ENV || '');
-const registrationClosed = () => process.env.DRAPIXAI_PUBLIC_REGISTRATION_ENABLED !== '1';
 
 const hasValidAuthSyncToken = (provided: unknown) => {
   if (!AUTH_SYNC_TOKEN) return false;

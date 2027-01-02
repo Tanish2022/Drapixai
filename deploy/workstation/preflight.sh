@@ -63,6 +63,9 @@ current_commit="$(git -C "$repo_root" rev-parse HEAD)"
   exit 1
 }
 
+python3 -I -B "$repo_root/deploy/scripts/drap-production-guard.py" preflight
+[[ "$(id -un):$(id -u):$(id -g)" == "drapixai:1001:1001" ]] || exit 1
+
 driver_version="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -n 1 | tr -dc '0-9.')"
 gpu_name="$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n 1 | tr '[:upper:]' '[:lower:]')"
 gpu_memory_mib="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n 1 | tr -dc '0-9')"
@@ -86,24 +89,16 @@ probe_image="${DRAPIXAI_NVIDIA_CUDA_PROBE_IMAGE:-}"
   echo "DRAPIXAI_NVIDIA_CUDA_PROBE_IMAGE must be an approved digest-pinned CUDA image." >&2
   exit 1
 }
-docker run --rm --network none --read-only --gpus all "$probe_image" nvidia-smi -L >/dev/null
+docker run --rm --network none --read-only --gpus device=0 "$probe_image" nvidia-smi -L >/dev/null
 
-# Verify the host bytes mounted by Compose using the pinned serving image and its Python dependencies.
-docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --mount "type=bind,src=$repo_root/models/fashn-vton-1.5,dst=/weights,readonly" \
-  --entrypoint python "$DRAPIXAI_AI_RELEASE_IMAGE" -c '
-from pathlib import Path
-from drapixai_ai.services.lower_body_artifacts import verify_lower_body_artifacts
-from drapixai_ai.services.output_safety import verify_output_safety
-root = Path("/weights")
-verify_lower_body_artifacts(root)
-verify_output_safety(root)
-'
+# The CPU-only role verifies the production bind mounts in the pinned image.
+docker compose --env-file "$env_file" -f "$repo_root/deploy/docker-compose.ai.yml" \
+  run --rm --no-deps -T ai-api verify
 
 python3 "$repo_root/deploy/scripts/verify-standard-release-profile.py"
 docker compose --env-file "$env_file" -f "$repo_root/deploy/docker-compose.ai.yml" config --quiet
 
-free_bytes="$(df -PB1 "$repo_root" | awk 'NR == 2 { print $4 }')"
+free_bytes="$(df -PB1 /srv/drapixai/releases | awk 'NR == 2 { print $4 }')"
 [[ "$free_bytes" =~ ^[0-9]+$ && "$free_bytes" -ge 214748364800 ]] || {
   echo "At least 200 GiB free disk is required for models, cache, images, and rollback." >&2
   exit 1

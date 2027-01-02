@@ -16,7 +16,7 @@ fs.mkdirSync(context);
 const excluded = [
   'marketing/16-seven-day-acquisition-plan-2026-12-16.md', 'marketing/private/prospects.csv',
   '.env', 'apps/api/.env', 'apps/web/.env.production',
-  'deploy/env/api.production.env', 'deploy/env/api.staging.env',
+  'deploy/env/api.production.env', 'deploy/env/api.staging.env', 'deploy/env/edge-control/mode', 'deploy/env/.rollback-test',
   'deploy/env/api.sandbox.env', 'deploy/env/web.staging.env',
   'deploy/staging/private/drapixai-api.json',
   'deploy/staging/private/operator.example', 'deploy/private/production.json',
