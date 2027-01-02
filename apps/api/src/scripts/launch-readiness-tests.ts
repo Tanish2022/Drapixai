@@ -1841,10 +1841,19 @@ assertIncludes(auditImmutabilityVerifier, 'I_ACKNOWLEDGE_DISPOSABLE_DATABASE', '
 assertIncludes(auditLog, 'pg_try_advisory_xact_lock', 'Audit hash-chain appends must serialize writers without blocking the connection pool');
 assertIncludes(auditLog, 'throw new DatabaseLockBusy()', 'A busy audit-chain lock must roll back the caller before retry');
 assertIncludes(auditLog, 'verifySecurityAuditChain', 'Operators must be able to verify the immutable audit chain');
-assertIncludes(apiDockerfile, 'USER nonroot', 'API container must run as the distroless non-root user');
-assertIncludes(webDockerfile, 'USER nonroot', 'Web container must run as the distroless non-root user');
-assertIncludes(apiDockerfile, 'gcr.io/distroless/nodejs22-debian13:nonroot', 'API runtime must use a supported distroless Node LTS image');
-assertIncludes(webDockerfile, 'gcr.io/distroless/nodejs22-debian13:nonroot', 'Web runtime must use a supported distroless Node LTS image');
+assertIncludes(apiDockerfile, 'USER nonroot', 'API container must run as the unprivileged runtime user');
+assertIncludes(webDockerfile, 'USER nonroot', 'Web container must run as the unprivileged runtime user');
+const nobleAssembly = read('deploy/scripts/assemble-ubuntu-runtime.sh');
+assertIncludes(nobleAssembly, "ge '2.39-0ubuntu8.14'", 'Require the Ubuntu fix for CVE-2026-146838');
+assertIncludes(nobleAssembly, "ge '3.0.13-0ubuntu3.18'", 'Require patched Noble OpenSSL libraries');
+assertIncludes(nobleAssembly, 'dpkg --print-architecture', 'Select the native Ubuntu architecture');
+assertIncludes(nobleAssembly, 'amd64) triplet=x86_64-linux-gnu ;; arm64) triplet=aarch64-linux-gnu ;; *) exit 1', 'Reject unsupported architectures');
+assertIncludes(nobleAssembly, 'libssl.so.3 libcrypto.so.3', 'Keep the native Prisma TLS libraries');
+assertIncludes(nobleAssembly, 'dpkg-query --status', 'Inventory runtime packages from installed metadata');
+assertIncludes(nobleAssembly, '$pkg:$arch.md5sums', 'Ship package checksums for the selected architecture');
+assertIncludes(nobleAssembly, '/etc/lsb-release', 'Trivy requires an identifiable Ubuntu release');
+assertIncludes(containerScanScript, '--list-all-pkgs', 'Verify scan coverage even on a clean image');
+assertIncludes(containerScanScript, 'Incomplete Ubuntu edge package inventory', 'Do not accept an application-only scan');
 assertNotIncludes(apiDockerfile, 'node:20', 'API container must not reintroduce the EOL Node 20 runtime');
 assertNotIncludes(webDockerfile, 'node:20', 'Web container must not reintroduce the EOL Node 20 runtime');
 assertIncludes(nodeVersion, '22', 'Local and CI runtime selection must target supported Node 22 LTS');
@@ -1858,13 +1867,13 @@ assertIncludes(webDockerfile, 'npm ci --include=dev', 'Web build stage must inst
 assertIncludes(webDockerfile, 'ARG NEXT_PUBLIC_SHOPIFY_APP_INSTALL_URL', 'The storefront install URL must be available at build time');
 assertIncludes(apiDockerfile, 'apt-get install -y --no-install-recommends openssl', 'API container must include the OpenSSL runtime required by Prisma');
 for (const dockerfile of [apiDockerfile, webDockerfile]) {
-  assertIncludes(dockerfile, 'node:22-trixie-slim@sha256:', 'Native dependencies must build on the same Debian release as the runtime');
-  assertIncludes(dockerfile, 'apt-get install -y --no-install-recommends libssl3t64', 'Edge runtimes must overlay the Debian 13 security-patched OpenSSL library');
-  assertIncludes(dockerfile, "ge '3.5.7-1~deb13u3'", 'Edge builds must refuse OpenSSL versions before the CVE-2026-84782 Debian fix');
-  assertIncludes(dockerfile, 'dpkg --print-architecture', 'Select the target Debian architecture when building the OpenSSL layer');
-  assertIncludes(dockerfile, 'amd64) triplet=x86_64-linux-gnu ;; arm64) triplet=aarch64-linux-gnu ;; *) exit 1', 'Use the matching library directory and reject unsupported architectures');
-  assertIncludes(dockerfile, 'libssl3t64:$arch.md5sums', 'Ship package checksums for the selected architecture');
-  assertIncludes(dockerfile, 'COPY --from=patched-openssl /opt/patch/usr/lib/ /usr/lib/', 'Copy the architecture-specific OpenSSL overlay');
+  assert.match(dockerfile, /^FROM node:22-trixie-slim@sha256:[a-f0-9]{64} AS node-binary$/m);
+  assert.match(dockerfile, /^FROM ubuntu:24\.04@sha256:[a-f0-9]{64} AS noble$/m);
+  assertIncludes(dockerfile, 'FROM noble AS build', 'Compile native dependencies on the runtime OS');
+  assertIncludes(dockerfile, 'RUN sh /opt/assemble-ubuntu-runtime.sh', 'Enforce patched libraries and inventory during the build');
+  assertIncludes(dockerfile, 'FROM scratch AS runtime', 'Keep shells and package managers out of the runtime');
+  assertIncludes(dockerfile, 'COPY --from=noble /opt/noble/ /', 'Use the verified Ubuntu filesystem');
+  assertIncludes(dockerfile, 'COPY --from=noble /usr/local/bin/node /nodejs/bin/node', 'Ship only the Node executable from the toolchain');
   assertNotIncludes(dockerfile, 'debian12', 'Edge runtimes must not retain the vulnerable Debian 12 OpenSSL ABI layer');
 }
 assertIncludes(launchWorkflow, 'node scripts/verify-edge-container-runtime.mjs', 'CI must exercise native dependencies and authenticated page protection inside the built edge containers');

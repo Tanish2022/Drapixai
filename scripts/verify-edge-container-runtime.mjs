@@ -47,7 +47,27 @@ const commonProbe = String.raw`
   const fs = require('node:fs');
   assert.notEqual(process.getuid(), 0);
   assert.ok(Number(process.versions.node.split('.')[0]) >= 22 && Number(process.versions.node.split('.')[0]) < 25);
-  assert.match(fs.readFileSync('/etc/os-release', 'utf8'), /VERSION_ID="13"/);
+  const os = fs.readFileSync('/etc/os-release', 'utf8');
+  assert.match(os, /^ID=ubuntu$/m);
+  assert.match(os, /^VERSION_ID="24\.04"$/m);
+  assert.match(fs.readFileSync('/etc/lsb-release', 'utf8'), /^DISTRIB_ID=Ubuntu$/m);
+  assert.equal(process.getuid(), 65532);
+  assert.equal(process.getgid(), 65532);
+  const ca = fs.readFileSync('/etc/ssl/certs/ca-certificates.crt', 'utf8');
+  const roots = ca.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g);
+  assert.ok(roots?.length > 100);
+  for (const root of roots) new (require('node:crypto').X509Certificate)(root);
+  require('node:tls').createSecureContext({ minVersion: 'TLSv1.2', ca });
+  for (const pkg of ['libc6', 'libssl3t64', 'openssl', 'ca-certificates']) {
+    const base = '/var/lib/dpkg/status.d/' + pkg;
+    const status = fs.readFileSync(base, 'utf8');
+    assert.ok(status.includes('Package: ' + pkg + '\n'));
+    assert.match(status, /^Status: install ok installed$/m);
+    assert.ok(fs.statSync(base + '.md5sums').size > 0);
+  }
+  for (const tool of ['/bin/bash','/bin/dash','/bin/busybox','/usr/bin/apt','/usr/bin/apt-get','/usr/bin/dpkg','/sbin/apk','/usr/local/bin/npm','/usr/bin/npm','/nodejs/bin/npm']) {
+    assert.ok(!fs.existsSync(tool), 'Unexpected runtime tool ' + tool);
+  }
   const ssl = fs.readFileSync('/var/lib/dpkg/status.d/libssl3t64', 'utf8');
   assert.match(ssl, /Package: libssl3t64/);
   assert.ok(!fs.existsSync('/bin/sh'), 'Runtime must remain shell-free');
@@ -66,7 +86,9 @@ try {
     if (process.env.GITHUB_SHA) assert.equal(revision, process.env.GITHUB_SHA, 'CI image revision must match the tested commit');
     const runtimeVersions = JSON.parse(docker(['run', '--pull=never', '--rm', ...safety, '--network', 'none', info.Id, '-e', String.raw`console.log(JSON.stringify({node:process.versions.node,openssl:process.versions.openssl,embeddedOpenSSL:process.config.variables.node_shared_openssl?null:process.versions.openssl,sharedOpenSSL:process.config.variables.node_shared_openssl,uid:process.getuid(),systemOpenSSLPackage:require('node:fs').readFileSync('/var/lib/dpkg/status.d/libssl3t64','utf8').split('\n').find(line=>line.startsWith('Version:'))}))`]));
     assert.match(runtimeVersions.systemOpenSSLPackage || '', /^Version: \S+$/);
-    report.images[role] = { image, imageId: info.Id, user: info.Config.User, revision, runtimeVersions };
+    assert.ok(['amd64', 'arm64'].includes(info.Architecture));
+    if (role === 'web') assert.equal(info.Architecture, report.images.api.architecture);
+    report.images[role] = { image, architecture: info.Architecture, imageId: info.Id, user: info.Config.User, revision, runtimeVersions };
   }
   const writable = spawnSync(process.execPath, [path.join(root, 'scripts/verify-container-writable-paths.mjs'), report.images.api.imageId, report.images.web.imageId], {
     cwd: root, encoding: 'utf8', windowsHide: true, timeout: 240000, maxBuffer: 2 * 1024 * 1024,
@@ -121,6 +143,7 @@ try {
       const bytes = await sharp({ create: { width: 16, height: 16, channels: 3, background: '#31725b' } }).png().toBuffer();
       const metadata = await sharp(bytes).metadata();
       assert.equal(metadata.width, 16);
+      assert.equal(require('@prisma/client/package.json').version, '5.22.0');
       const { PrismaClient } = require('@prisma/client');
       const prisma = new PrismaClient();
       try { const result = await prisma.$queryRawUnsafe('SELECT 1 AS result'); assert.equal(result[0].result, 1); }
@@ -129,7 +152,7 @@ try {
       assert.ok(mail.message.length > 0);
       console.log('API native image, Prisma query and offline email fixture passed.');
     })().catch(error => { console.error(error.message); process.exit(1); });`], probeEnv);
-  report.checks.push('api-nonroot-readonly-debian13-native-sharp-prisma-and-offline-mail');
+  report.checks.push('api-nonroot-readonly-ubuntu2404-native-sharp-prisma-and-offline-mail');
   console.log('API native runtime compatibility passed against disposable PostgreSQL.');
   // Share only the owned database's network namespace, so the fixture's strict
   // loopback/disposable-DB guard remains intact. No host port is published.
@@ -148,8 +171,9 @@ try {
   report.checks.push('api-compiled-p0-password-reset-race-rollback-bootstrap-mfa-and-retention');
   console.log('Actual API image passed compiled password/MFA/retention database fixtures.');
   docker(['run', '--pull=never', '--rm', ...safety, '--network', 'none', report.images.web.imageId, '-e', `${commonProbe}
+    assert.equal(require('next/package.json').version, '16.4.5');
     (async () => { const sharp = require('sharp'); const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#31725b' } }).webp().toBuffer(); assert.ok(bytes.length > 0); console.log('Web native image fixture passed.'); })().catch(error => { console.error(error.message); process.exit(1); });`]);
-  report.checks.push('web-nonroot-readonly-debian13-native-sharp');
+  report.checks.push('web-nonroot-readonly-ubuntu2404-native-sharp');
   docker(['run', '--pull=never', '-d', '--name', web, ...safety, '--network', 'none', '-e', 'DASHBOARD_SESSION_SECRET', report.images.web.imageId], probeEnv);
   webCreated = true;
   let htmlPassed = false;
@@ -167,6 +191,13 @@ try {
         const protectedPage = await fetch('http://127.0.0.1:3000/onboarding', { redirect: 'manual', signal: AbortSignal.timeout(5000) });
         assert.equal(protectedPage.status, 307);
         assert.ok(protectedPage.headers.get('location').includes('/auth/login'));
+        for (const route of ['/admin', '/admin-access']) {
+          const res = await fetch('http://127.0.0.1:3000' + route, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+          assert.equal(res.status, route === '/admin' ? 307 : 200);
+          if (route === '/admin') assert.equal(new URL(res.headers.get('location'), res.url).pathname, '/admin-access');
+          assert.equal(res.headers.get('cache-control'), 'no-store, private');
+          assert.equal(res.headers.get('pragma'), 'no-cache');
+        }
       })().catch(error => { console.error(error.message); process.exit(1); });
     `]);
     if (result.status === 0) { htmlPassed = true; break; }

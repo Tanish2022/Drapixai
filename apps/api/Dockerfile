@@ -1,12 +1,20 @@
-FROM node:22-trixie-slim@sha256:2117f713a417f3aff682ac8f5bc2ebbdf1beed51f36e67ab1e0fd3866b6d2d8f AS build
+FROM node:22-trixie-slim@sha256:2117f713a417f3aff682ac8f5bc2ebbdf1beed51f36e67ab1e0fd3866b6d2d8f AS node-binary
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS noble
+RUN apt-get update -o APT::Update::Error-Mode=any \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssl ca-certificates libc6 libssl3t64 libstdc++6 libgcc-s1 libatomic1 zlib1g \
+    && rm -rf /var/lib/apt/lists/*
+COPY deploy/scripts/assemble-ubuntu-runtime.sh /opt/assemble-ubuntu-runtime.sh
+RUN sh /opt/assemble-ubuntu-runtime.sh
+COPY --from=node-binary /usr/local/bin/node /usr/local/bin/node
+
+FROM noble AS build
+COPY --from=node-binary /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 ENV NODE_ENV=production
 
 WORKDIR /app
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends openssl \
-    && rm -rf /var/lib/apt/lists/*
 
 COPY . .
 
@@ -18,33 +26,18 @@ RUN cd apps/api \
 
 WORKDIR /app/apps/api
 
-FROM debian:trixie-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f AS patched-openssl
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libssl3t64 \
-    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libssl3t64)" ge '3.5.7-1~deb13u3' \
-    && mkdir -p /var/lib/dpkg/status.d \
-    && dpkg-query --status libssl3t64 > /var/lib/dpkg/status.d/libssl3t64 \
-    && arch="$(dpkg --print-architecture)" \
-    && case "$arch" in amd64) triplet=x86_64-linux-gnu ;; arm64) triplet=aarch64-linux-gnu ;; *) exit 1 ;; esac \
-    && cp "/var/lib/dpkg/info/libssl3t64:$arch.md5sums" /var/lib/dpkg/status.d/libssl3t64.md5sums \
-    && mkdir -p "/opt/patch/usr/lib/$triplet" \
-    && cd "/usr/lib/$triplet" \
-    && cp -a libcrypto.so.3 libssl.so.3 engines-3 ossl-modules "/opt/patch/usr/lib/$triplet/" \
-    && rm -rf /var/lib/apt/lists/*
-
-FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533 AS runtime
-
+FROM scratch AS runtime
+COPY --from=noble /opt/noble/ /
+COPY --from=noble /usr/local/bin/node /nodejs/bin/node
+ENV PATH=/nodejs/bin HOME=/tmp SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+ENTRYPOINT ["/nodejs/bin/node"]
 ENV NODE_ENV=production
 WORKDIR /app/apps/api
 
-COPY --from=patched-openssl /opt/patch/usr/lib/ /usr/lib/
-COPY --from=patched-openssl /var/lib/dpkg/status.d/libssl3t64 /var/lib/dpkg/status.d/libssl3t64
-COPY --from=patched-openssl /var/lib/dpkg/status.d/libssl3t64.md5sums /var/lib/dpkg/status.d/libssl3t64.md5sums
-COPY --from=build --chown=node:node /app/apps/api/package.json /app/apps/api/package-lock.json ./
-COPY --from=build --chown=node:node /app/apps/api/node_modules ./node_modules
-COPY --from=build --chown=node:node /app/apps/api/dist ./dist
-COPY --from=build --chown=node:node /app/apps/api/prisma ./prisma
+COPY --from=build --chown=65532:65532 /app/apps/api/package.json /app/apps/api/package-lock.json ./
+COPY --from=build --chown=65532:65532 /app/apps/api/node_modules ./node_modules
+COPY --from=build --chown=65532:65532 /app/apps/api/dist ./dist
+COPY --from=build --chown=65532:65532 /app/apps/api/prisma ./prisma
 
 USER nonroot
 EXPOSE 8000

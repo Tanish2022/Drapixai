@@ -38,7 +38,15 @@ elif args[0]=='run':
     if mode=='malformed': print('{'); sys.exit(0)
     if mode=='missing-results': print('{}'); sys.exit(0)
     vulns=[{'VulnerabilityID':'CVE-SYNTHETIC','Severity':'HIGH','PkgName':'fixture','InstalledVersion':'1'}] if mode=='vulnerable' else []
-    print(json.dumps({'Results':[{'Vulnerabilities':vulns}]}))
+    assert '--list-all-pkgs' in args
+    os_info = {} if mode == 'unknown-os' else {'Family':'ubuntu','Name':'24.04'}
+    packages = ['libc6','libssl3t64','openssl','ca-certificates']
+    if mode == 'missing-libc': packages.remove('libc6')
+    if mode == 'missing-ssl': packages.remove('libssl3t64')
+    print(json.dumps({'Metadata':{'OS':os_info},'Results':[
+        {'Class':'os-pkgs','Packages':[{'Name':pkg} for pkg in packages],'Vulnerabilities':vulns},
+        {'Class':'lang-pkgs','Packages':[] if mode=='missing-npm' else [{'Name':'sharp'}]}
+    ]}))
     if mode=='failed-with-json':
         print('TOOMANYREQUESTS: synthetic partial report\n\n',file=sys.stderr)
         sys.exit(37)
@@ -76,7 +84,7 @@ class ScannerBoundaryTests(unittest.TestCase):
                        DRAPIXAI_CONTAINER_SCAN_EVIDENCE=str(evidence),
                        FAKE_CALLS=str(count), FAKE_SCAN_MODE=mode, GITHUB_ACTIONS="true")
             env.update(overrides)
-            result = subprocess.run(["bash", str(scripts / SOURCE.name), "synthetic:image"],
+            result = subprocess.run(["bash", str(scripts / SOURCE.name), "drapixai-api:synthetic"],
                                     env=env, text=True, capture_output=True, timeout=30)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, expected, output)
@@ -104,6 +112,11 @@ class ScannerBoundaryTests(unittest.TestCase):
     def test_clean_report(self): self.scenario("clean", 0)
     def test_high_finding_blocks(self): self.scenario("vulnerable", 10)
     def test_nonzero_with_valid_json_blocks(self): self.scenario("failed-with-json", 20, calls=3, DRAPIXAI_TRIVY_DB_REPOSITORY="ghcr.io/aquasecurity/trivy-db:2")
+    def test_incomplete_runtime_inventory_blocks(self):
+        for mode in ['unknown-os', 'missing-libc', 'missing-ssl', 'missing-npm']:
+            with self.subTest(mode=mode):
+                self.scenario(mode, 20)
+
     def test_empty_report_blocks(self): self.scenario("empty", 20)
     def test_malformed_report_blocks(self): self.scenario("malformed", 20)
     def test_missing_results_blocks(self): self.scenario("missing-results", 20)

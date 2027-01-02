@@ -30,6 +30,10 @@ Do not approve public quality from Windows/local smoke images or from a differen
 
 ## 1B. Immutable Release Artifact Promotion
 
+The API and web runtimes use a shell-free Ubuntu 24.04 filesystem assembled from signed packages. Only the Node executable and build tools come from the pinned Node image. Install native modules on Ubuntu for each target architecture. The build checks the minimum patched versions of glibc and OpenSSL. Keep the release metadata, CA bundle, package status files and checksums in the final image so Trivy can identify and scan the OS.
+
+For each of `linux/amd64` and `linux/arm64`, test the exact API and web image pair with `node scripts/verify-edge-container-runtime.mjs <api-image> <web-image>` on an isolated Docker host. Supply the commit label as in CI. Use read-only roots and the existing bounded writable mounts. Reject a missing Ubuntu package inventory even if the application scan is clean. When updating the base digests or minimum versions, repeat the compatibility and vulnerability checks on both architectures.
+
 Production hosts must never rebuild DrapixAI source during a rollout. Build the API and web from the tagged commit. Supply the matching standalone DRAP-VTON release image by digest and scan all three images before promotion. Provision object storage separately as a managed S3 bucket. This preserves the approved Standard quality configuration while making rollback and forensic review deterministic.
 
 1. On an isolated trusted builder with registry login, check out the exact release commit with a clean worktree.

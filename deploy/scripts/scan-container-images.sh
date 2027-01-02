@@ -208,6 +208,7 @@ scan_image() {
       --format json \
       --severity HIGH,CRITICAL \
       --pkg-types os,library \
+      --list-all-pkgs \
       --scanners vuln \
       --vex /scan/vex.openvex.json \
       --timeout "${TRIVY_TIMEOUT}" \
@@ -247,6 +248,21 @@ if not isinstance(results, list):
     print("Trivy report does not contain a valid Results list.", file=sys.stderr)
     sys.exit(20)
 
+# An unrecognized minimal OS can otherwise pass with only npm packages scanned.
+metadata = report.get("Metadata") or {}
+workdir = ((metadata.get("ImageConfig") or {}).get("config") or {}).get("WorkingDir")
+name = sys.argv[2].rsplit("/", 1)[-1].split(":")[0].split("@")[0]
+if name in {"api", "web", "drapixai-api", "drapixai-web"} or workdir in {"/app/apps/api", "/app/apps/web"}:
+    os_info = metadata.get("OS") or {}
+    def packages(kind):
+        return {pkg.get("Name") for result in results if result.get("Class") == kind
+                for pkg in result.get("Packages") or []}
+    if (os_info.get("Family") != "ubuntu" or os_info.get("Name") != "24.04"
+            or not {"libc6", "libssl3t64", "openssl", "ca-certificates"} <= packages("os-pkgs")
+            or "sharp" not in packages("lang-pkgs")):
+        print("Incomplete Ubuntu edge package inventory.", file=sys.stderr)
+        sys.exit(20)
+
 findings = []
 for result in results:
     vulnerabilities = result.get("Vulnerabilities") or []
@@ -270,7 +286,7 @@ if findings:
     sys.exit(10)
 
 print("No HIGH/CRITICAL OS or library vulnerabilities found.")
-' "${report}"; then
+' "${report}" "${image}"; then
     return 0
   else
     parser_status=$?
