@@ -10,6 +10,12 @@
 - **Decision** ☐ Approved for stated scope  ☐ Changes required  ☐ Unable to verify
 - **Findings, responsible owner, due date and evidence reference** ____________________
 
+## Release status · Hold
+
+The 2 January 2027 preparation scorecard at `2e846bc` recorded **0 VERIFIED / 5 PARTIAL / 4 BLOCKED_EXTERNAL / 13 PENDING_LIVE_RUN**. The formal [release evidence gates](../deploy/launch-gates.json) still showed **22 pending**. The checks below apply only to the systems and revisions tested. No approval carries forward to a new commit.
+
+- [ ] **Upstream security fixes — Blocked.** GitHub Actions run `53150436505` at `2e846bc` flagged Pillow `13.0.0` (`GHSA-rr9w-vmjp-9cg9`) in the AI dependency audit and Debian 13 `libc6` `2.41-12+deb13u6` (`CVE-2026-146838`) in both application images. Require patched dependencies and passing dependency and image scans on the release candidate.
+
 ## Company and contact
 
 **DRAPIXAI SOFTWARE SOLUTIONS LLP** · LLPIN **ADA-5756**
@@ -26,13 +32,13 @@ These are the [published company details](../apps/web/app/lib/business-details.t
 - [ ] Reconcile the privacy notice, consent before upload, age and guardian controls, photo deletion, legal holds, terms, cancellation and refund policy with the deployed service. Confirm applicable DPDP commencement dates and launch markets.
 - [ ] **SGI review — Pending.** Review the 2026 IT Rules on synthetically generated information (SGI). The SDK labels PNG and WebP exports “AI-Generated Virtual Try-On” and embeds XMP provenance. Verify label visibility, identifier and metadata durability across previews, downloads, sharing and direct APIs. Test what happens when platforms re-encode images.
 - [ ] Confirm which complaint and order deadlines apply. Review the [escalation procedure](security-operations-runbook.md#india-complaints-and-urgent-orders) for the 2-hour, 3-hour, 36-hour and 7-day cases and quarterly policy reminders.
-- [ ] **Amazon RDS Mumbai migration — Pending.** Review the proposed move from Neon Singapore. Confirm provider roles, contracts, support access, backups, international transfers and change notices before any cutover.
+- [ ] **Neon Singapore transfer review — Pending.** Retain Neon Singapore as the planned PostgreSQL region. The Amazon RDS Mumbai migration and VPN are deferred. Obtain counsel’s written assessment of data flows, contracts, subprocessors, support access, backups, retention and transfer safeguards before production transfers.
 
 | Provider | Scope in the [subprocessor register](../apps/web/app/privacy/page.tsx) |
 | --- | --- |
 | Oracle Cloud Infrastructure | Staging web and API hosting in Mumbai, India |
-| AWS S3 and KMS | Encrypted archives and key management in Mumbai (`ap-south-1`). Merchant asset storage is planned there. |
-| Neon PostgreSQL | Staging account, store, consent, usage, billing and audit data in Singapore (`ap-southeast-1`) |
+| AWS S3 and KMS | AWS Mumbai (`ap-south-1`) is used only for S3 storage and KMS key management. Merchant asset storage is planned there. |
+| Neon PostgreSQL | Singapore (`ap-southeast-1`) remains the planned region. Staging covers account, store, consent, usage, billing and audit data. Production transfer approval is pending. |
 | Google OAuth and Shopify | Optional sign-in and merchant integration respectively. International processing needs review. |
 | Razorpay | India, hosted checkout and payment processing. Staging uses test mode. |
 | Resend and Zoho Mail | Transactional messages and support correspondence respectively. Locations remain under review. |
@@ -58,14 +64,15 @@ The staging operations team reported the following results after the Oracle Mumb
 | --- | --- |
 | Oracle Mumbai Always Free footprint | The backend and frontend each use one A1.Flex VM with 1 OCPU, 6 GB RAM and a 50 GB boot volume. The micro VM adds 50 GB of storage. Total allocation is **150 of 200 GB**. |
 | CERT-In clock synchronization | **Technically verified on staging.** Both the backend and frontend synchronized to NPL Stratum 1 at `time.nplindia.org`. Each VM’s absolute clock offset was **under 1 ms** at verification. |
-| Metadata-only ICT log archive | **Technically verified on staging.** Both VMs ship compressed logs hourly to Mumbai under `ict-logs/api/` and `ict-logs/web/`. The archive uses SSE-KMS pinned to the designated key and 365-day Object Lock in Governance mode. The restored data matched the original SHA-256 digest. The checked logs contained no sensitive data or image payloads. |
+| Metadata-only ICT log archive | Both VMs ship compressed logs hourly to Mumbai under `ict-logs/api/` and `ict-logs/web/`. The archive uses SSE-KMS pinned to the designated key and 365-day Object Lock in Governance mode. The restored data matched the original SHA-256 digest. The **January 2027 CERT-In monthly retrieval certificate** records successful retrieval and integrity checks for three Mumbai samples (840 records). **The strict zero-identifier check failed.** All 839 access records contained a nonpublic client address and a request identifier. The clock record contained a nonpublic source address. |
+| Isolated staging audit chain and MFA | The 1 January 2027 UTC staging report (`Jan1-Resume-20270101T1407Z`, deployed API `c66d90a`) verified **863/863 audit rows** against the checkpoint with zero broken links or malformed rows. **8/8 MFA records** were readable and aligned. Neon staging used **0.02 of 0.500 CU-hours** for this exercise and returned to idle. These results cover only the isolated history. Original staging row 463 and the audit-chain release gate remain open. |
 
 ### Pending filings and follow-up
 
 - [ ] **CERT-In point of contact (POC) filing — Pending.** Name a primary and deputy with 24-hour coverage. Submit Annexure II particulars to info@cert-in.org.in. Retain the filing receipt and verify reachability. The public grievance designation does not confirm this filing.
 - [ ] Rehearse reporting an Annexure I incident, including an AI/ML incident, to incident@cert-in.org.in within **6 hours** of notice or discovery. Record the first alert, initial report, acknowledgement and follow-up.
 - [ ] **Ongoing monitoring — Pending.** Record time sources and offsets daily and after boot. Test drift and loss-of-sync alerts on both VMs.
-- [ ] Demonstrate continuous coverage of the rolling **180-day** ICT log requirement in Mumbai. Keep redacted evidence of restricted access, ingestion gap alerts and monthly retrieval tests. A single restore verifies the sampled archive only.
+- [ ] Demonstrate continuous coverage of the rolling **180-day** ICT log requirement in Mumbai. Keep redacted evidence of restricted access, ingestion gap alerts and monthly retrieval tests. The January sample leaves continuous coverage and the technical-identifier review open. Record the minimization decision and retest the next export.
 
 Return the filing receipt reference, drill results and control evidence described in the [CERT-In procedure](security-operations-runbook.md#cert-in-incident-response).
 
@@ -84,7 +91,17 @@ Return the filing receipt reference, drill results and control evidence describe
 - [ ] Review all **300 renders** for garment fidelity, wearer anatomy, hems, background and artifacts. Require at least **45 approvals per 50** per qualifying cell and **zero unsafe outputs**. Record case and result hashes and whether each output was shown. Keep failed combinations closed.
 - [ ] Separately verify direct and SDK parity, three-tenant isolation and capacity, at least 398/400 technical completions, a 48-hour load test and route speed evidence. See the [quality checks](../scripts/lib/launch-quality.mjs) and [launch gates](../deploy/launch-gates.json).
 
-**RTX PRO 6000 private soak — Verified at 450 W.** The workstation completed 100 uninterrupted requests (50 Standard and 50 HD) in 542.51 seconds, averaging **11.06 try-ons/min**. Temperature peaked at 75°C and plateaued at a median of **73°C in every 10-request group during the second half**. All 100 outputs passed safety checks, with **0 differing pixels** against references, **0 MiB VRAM growth** and zero routing errors. The private report covers one repeated demo across three tenant IDs. The unseen qualification and 48-hour load test remain separate requirements.
+### Private workstation checks
+
+**Historical 450 W soak.** The RTX PRO 6000 completed 100 uninterrupted requests (50 Standard and 50 HD) in 542.51 seconds, averaging **11.06 try-ons/min**. Temperature peaked at 75°C and plateaued at a median of **73°C in every 10-request group during the second half**. All 100 outputs passed safety checks, with **0 differing pixels** against references, **0 MiB VRAM growth** and zero routing errors. The private report covers one repeated demo across three tenant IDs.
+
+**RTX PRO 6000 · 600 W private benchmark.** The 30 timed requests (15 Standard and 15 HD) took 130.12 seconds, averaging **13.83 try-ons/min** or **830/hr projected**. Estimated GPU energy use was **0.713 Wh/try-on**. Peak temperature was **86°C**. All 30 decoded images matched the 450 W references with **0 differing pixels**. The run recorded **0 MiB VRAM growth** and **zero thermal throttling**. The software power cap was active in 96.3% of samples.
+
+**600 W lock and thermal guard.** On 1 January 2027 UTC, a separate configuration check confirmed an enforced **600 W** limit with persistence on. Both `drapixai-gpu-power.service` and `drapixai-step3-thermal-guard.service` were active and enabled. The guard polls every 5 seconds and trips at **90°C sustained for 15 seconds**. Its synthetic self-test passed 12/12 cases and all five container identity checks.
+
+- [ ] **Qualification temperature limits — Pending.** The [Step 3 worker](../scripts/step3/offline_worker.py) requires temperatures below 70°C at idle and below 82°C during processing. The 86°C benchmark peak exceeds the active limit. Reconcile the limits and retest before qualification. The 300-render review and 48-hour load test remain open.
+
+**Deployment isolation.** The dedicated `drapixai` account (`1001:1001`) uses standalone read-only packages in `/srv/drapixai/releases`, an independent runner in `/srv/drapixai/runner` and a 250 GiB LUKS2 volume at `/srv/drapixai/step3/`. The launcher must set `--user 1001:1001`. Offline checks verified **51/51 SHA-256 digests** and found no dependency on the training or administrator accounts. The private v1 recipe archive was saved (approximately **343 KB**, 343,728 bytes). All **59/59** Python files passed `py_compile`.
 
 ## Return and release control
 
